@@ -4,7 +4,8 @@
  * `<dispatcher> <tool>` runs a plugin's committed tool, so the profiler counts it
  * as one, whichever plugin owns the dispatcher.
  *
- * Read from Claude Code's own files under ~/.claude/plugins/:
+ * Read from Claude Code's own files under ~/.claude/plugins/ ($CLAUDE_CONFIG_DIR/plugins/
+ * when Claude Code's configuration folder is moved):
  *   installed_plugins.json   { plugins: { "<plugin>@<marketplace>": [{ installPath, … }] } }
  *   known_marketplaces.json  { "<marketplace>": { source: { source: "directory", … }, installLocation } }
  * A plugin installed from a directory marketplace runs in place: its root is the
@@ -12,8 +13,9 @@
  * `.claude-plugin/marketplace.json`). Any other plugin runs from its `installPath`.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+
+import { claudeConfigDir } from './projectRoot.mjs';
 
 /**
  * The plugin roots: [{ name, marketplace, root }]. `readMarketplace(installLocation)`
@@ -73,8 +75,8 @@ export function executablesIn(root) {
 }
 
 /** Every installed plugin's dispatcher name; empty when Claude Code's plugin files are absent. */
-export function installedDispatchers(home = homedir()) {
-  const dir = join(home, '.claude', 'plugins');
+export function installedDispatchers(configDir = claudeConfigDir()) {
+  const dir = join(configDir, 'plugins');
   const installed = readJson(join(dir, 'installed_plugins.json'));
   if (!installed) return [];
   const known = readJson(join(dir, 'known_marketplaces.json')) ?? {};

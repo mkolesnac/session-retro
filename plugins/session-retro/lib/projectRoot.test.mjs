@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { addWorktree, cleanup, makeRepo, tempDir } from '../tests/helpers.mjs';
-import { isTranscriptDirOf, mainTree, projectContext, projectRoot, projectsDir, projectSlug, transcriptDirs, userStateDir } from './projectRoot.mjs';
+import { claudeConfigDir, isTranscriptDirOf, mainTree, projectContext, projectRoot, projectsDir, projectSlug, transcriptDirs, userStateDir } from './projectRoot.mjs';
 
 afterAll(cleanup);
 
@@ -68,6 +68,13 @@ describe('the project slug and the transcript folders', () => {
     expect(projectsDir({ EVAL_SESSION_RETRO_PROJECTS_DIR: '/b' }, '/w')).toBe('/b');
     expect(projectsDir({ EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts' }, '/w')).toBe('/w/.transcripts');
     expect(projectsDir({}, '/w')).toBe(join(homedir(), '.claude', 'projects'));
+  });
+
+  test('Claude Code\u2019s configuration folder is CLAUDE_CONFIG_DIR, else ~/.claude, and holds the default projects dir', () => {
+    expect(claudeConfigDir({}, '/h')).toBe('/h/.claude');
+    expect(claudeConfigDir({ CLAUDE_CONFIG_DIR: '/c' }, '/h')).toBe('/c');
+    expect(projectsDir({ CLAUDE_CONFIG_DIR: '/c' }, '/w')).toBe('/c/projects');
+    expect(projectsDir({ CLAUDE_CONFIG_DIR: '/c', EVAL_SESSION_RETRO_PROJECTS_DIR: '/b' }, '/w')).toBe('/b');
   });
 
   test('projectContext reads the transcript folders from a relative EVAL_ projects dir under the working directory', () => {

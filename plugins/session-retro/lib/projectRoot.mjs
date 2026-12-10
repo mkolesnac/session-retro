@@ -7,7 +7,8 @@
  *   --git-common-dir`, so a worktree finds the main tree's files;
  * - the project slug is the main tree's absolute path with every
  *   non-alphanumeric character replaced by `-`: the name Claude Code gives the
- *   project's transcript folder under ~/.claude/projects/;
+ *   project's transcript folder under ~/.claude/projects/ (under $CLAUDE_CONFIG_DIR/projects/
+ *   when Claude Code's configuration folder is moved);
  * - the transcript folders are every folder there named by the slug or by the
  *   slug and `--` (a worktree session's folder is `<slug>--claude-worktrees-<name>`).
  *   A folder that merely starts with the slug (`<slug>-other`) is another project;
@@ -57,14 +58,20 @@ export function projectSlug(main) {
   return main.replace(/[^A-Za-z0-9]/g, '-');
 }
 
+/** Claude Code's configuration folder: CLAUDE_CONFIG_DIR, else ~/.claude. */
+export function claudeConfigDir(env = process.env, home = homedir()) {
+  return env.CLAUDE_CONFIG_DIR ? resolve(env.CLAUDE_CONFIG_DIR) : join(home, '.claude');
+}
+
 /**
  * The transcripts root: SESSION_RETRO_PROJECTS_DIR, else EVAL_SESSION_RETRO_PROJECTS_DIR
  * (an eval case of `claude plugin eval` may only pass variables named EVAL_*), else
- * ~/.claude/projects. A relative path is taken from the working directory.
+ * `projects/` in Claude Code's configuration folder. A relative path is taken from the
+ * working directory.
  */
 export function projectsDir(env = process.env, cwd = process.cwd()) {
   const set = env.SESSION_RETRO_PROJECTS_DIR || env.EVAL_SESSION_RETRO_PROJECTS_DIR;
-  return set ? resolve(cwd, set) : join(homedir(), '.claude', 'projects');
+  return set ? resolve(cwd, set) : join(claudeConfigDir(env), 'projects');
 }
 
 /** Whether a transcript folder name belongs to the project with this slug. */
