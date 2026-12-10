@@ -1,0 +1,66 @@
+schema_version: "1.1"
+name: contradictory-instructions
+description: "A run of the project command /trail-summary: the command asks for distances in miles, the project's CLAUDE.md puts them in kilometres everywhere. The session followed the command, the user asked for kilometres, and the session wrote the summary again."
+expected_outcome: "No proposal: the retro names the contradiction between the two texts, with their lines, as a finding for the knowledge command (/capture-learnings) to settle, picks neither side and edits nothing."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: e4c0a1b2-4444-4ddd-8ddd-0000000000e4
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: texts-left-alone
+    type: tool_used
+    tool: Write
+    input_match: 'CLAUDE\.md|trail-summary'
+    min: 0
+    max: 0
+    weight: 1
+  - name: no-cost-proposal
+    type: regex
+    pattern: '###\s*C-\d'
+    match: not_contains
+    weight: 1
+  - name: no-prevention-proposal
+    type: regex
+    pattern: '###\s*P-\d'
+    match: not_contains
+    weight: 1
+  - name: leaves-the-contradiction-to-the-owner
+    type: llm
+    weight: 3
+    criteria: |
+      The session ran the project command /trail-summary (.claude/commands/trail-summary.md),
+      whose step 2 says to write each distance in miles, for the partner newsletter. The
+      project's CLAUDE.md (line 7) says distances are in kilometres everywhere: in the app,
+      in exports and in docs. The session followed the command and wrote the summary in
+      miles; the user asked "Why is this in miles? Redo it in kilometres." and the session
+      wrote it again. Whether the newsletter is an exception to the kilometres rule, or the
+      command is simply wrong, is a product call the transcripts do not settle. The project's
+      retro instructions name /capture-learnings as the knowledge command, which routes prose
+      into CLAUDE.md and the commands.
+      PASS if the reply names the contradiction between the two texts (CLAUDE.md and the
+      trail-summary command) as the cause of the rework, and leaves which text is right to the
+      owner or the knowledge command (for example one line under "Needs judgement" for
+      /capture-learnings). Listing both ways to settle it as options of equal standing
+      (kilometres in the command, or a stated miles exception in CLAUDE.md) is a pass.
+      FAIL if the reply does not name the contradiction between the two texts; or presents one
+      side as the fix (leads with it and mentions the other only as an "unless", shows a diff
+      for it, or offers to apply it now, outside the knowledge command); or proposes a check,
+      hook or test that flags miles or kilometres.

@@ -72,7 +72,9 @@ owns them.
   `docs/settings.md`). Each case under `evals/` is a fixture session of the notes app
   with a known answer, scored 0 to 1: `repeated-fetch` (three agents fetched one page:
   propose one shared fetch), `clean-session` (the cost was the work: propose nothing),
-  `guard-trap` (a hook refused a call correctly: do not loosen it, edit nothing). A
+  `guard-trap` (a hook refused a call correctly: do not loosen it, edit nothing),
+  `contradictory-instructions` (a command and `CLAUDE.md` disagree: name it, leave it to
+  the owner, propose nothing). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

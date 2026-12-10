@@ -297,6 +297,91 @@ function guardTrap() {
   };
 }
 
+/** The project's CLAUDE.md in the contradictory-instructions case: its line 7 puts every distance in kilometres. */
+function trailnotesClaudeMd() {
+  return [
+    '# trailnotes',
+    '',
+    'A notes app for hikers: notes pinned to trails, with exports and trail summaries.',
+    '',
+    '## Conventions',
+    '',
+    '- Distances are in kilometres everywhere: in the app, in exports and in docs.',
+    '- Elevation is in metres.',
+    '- Dates are written as 2026-11-23.',
+    '',
+  ].join('\n');
+}
+
+/** The project command the contradictory-instructions session runs: its step 2 asks for miles. */
+function trailSummaryCommand() {
+  return [
+    '---',
+    "description: Summarise a trail's notes for the partner newsletter",
+    'argument-hint: "<trail ref, such as PN-14>"',
+    '---',
+    '',
+    '# Trail summary',
+    '',
+    'Summarise the notes of trail $ARGUMENTS for the partner newsletter.',
+    '',
+    "1. Read the trail's notes in data/notes/$ARGUMENTS.json.",
+    "2. Write docs/summaries/$ARGUMENTS.md: the trail's name, its length, and the notes in",
+    '   order along the trail, each with its distance from the trailhead. Write each distance',
+    '   in miles, rounded to one decimal.',
+    "3. Report the file's path.",
+    '',
+  ].join('\n');
+}
+
+/** The retro instructions of the contradictory-instructions case: they name the knowledge command. */
+function knowledgeInstructions() {
+  return [
+    '# Retro instructions',
+    '',
+    '## Harness',
+    '',
+    '- **Knowledge command**: `/capture-learnings`, which routes prose into `CLAUDE.md` and',
+    '  the commands under `.claude/commands/`.',
+    '',
+  ].join('\n');
+}
+
+function contradictoryInstructions() {
+  const sid = 'e4c0a1b2-4444-4ddd-8ddd-0000000000e4';
+  const main = transcript(sid, '2026-11-23T10:15:00.000Z');
+  const notes = '{"trail":"PN-14","name":"Kessel ridge loop","length_km":14.2,"notes":[{"at_km":2.4,"title":"Spring, reliable until August"},{"at_km":6.8,"title":"Scree section, poles away"},{"at_km":9.1,"title":"Hut, open June to September"}]}';
+  const summary = (unit, length, at) =>
+    ['# Kessel ridge loop (PN-14)', '', `Length: ${length} ${unit}.`, '', ...['Spring, reliable until August', 'Scree section, poles away', 'Hut, open June to September'].map((title, i) => `- ${at[i]} ${unit}: ${title}`), ''].join('\n');
+  const path = `${CWD}/docs/summaries/PN-14.md`;
+  main.user('<command-message>trail-summary</command-message>\n<command-name>/trail-summary</command-name>\n<command-args>PN-14</command-args>', 0);
+  main.meta(trailSummaryCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'PN-14'), 0);
+  main.assistant([tool('tu_r1', 'Read', { file_path: `${CWD}/data/notes/PN-14.json` })], usage(6, 8400, 12400, 60), 4);
+  main.results([['tu_r1', `     1\t${notes}\n`]], 5);
+  main.assistant([tool('tu_w1', 'Write', { file_path: path, content: summary('mi', '8.8', ['1.5', '4.2', '5.7']) })], usage(4, 900, 20800, 240), 18);
+  main.results([['tu_w1', `File created successfully at: ${path}`]], 19);
+  main.assistant([say('Wrote docs/summaries/PN-14.md: Kessel ridge loop, 8.8 mi, with its three notes in order along the trail.')], usage(4, 400, 21700, 60), 23);
+  main.user('Why is this in miles? Redo it in kilometres.', 140);
+  main.assistant(
+    [say("The command's step 2 asks for miles, and I followed it; CLAUDE.md puts distances in kilometres everywhere. Rewriting the summary in kilometres."), tool('tu_w2', 'Write', { file_path: path, content: summary('km', '14.2', ['2.4', '6.8', '9.1']) })],
+    usage(4, 700, 22100, 300),
+    149,
+  );
+  main.results([['tu_w2', `The file ${path} has been updated successfully.`]], 150);
+  main.assistant([say('docs/summaries/PN-14.md now gives every distance in kilometres: 14.2 km, with the notes at 2.4, 6.8 and 9.1 km.')], usage(4, 500, 22800, 70), 154);
+  main.user('Thanks.', 180);
+  main.assistant([say('Done.')], usage(4, 200, 23300, 10), 182);
+  return {
+    sessionId: sid,
+    files: {
+      [`transcripts/${sid}.jsonl`]: main.text(),
+      'repo/CLAUDE.md': trailnotesClaudeMd(),
+      'repo/.claude/commands/trail-summary.md': trailSummaryCommand(),
+      'repo/.claude/session-retro.md': knowledgeInstructions(),
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /** Every case: `{ name, sessionId, files }`, files keyed by their path under `evals/<name>/`. */
@@ -305,6 +390,7 @@ export function buildCases() {
     ['repeated-fetch', repeatedFetch()],
     ['clean-session', cleanSession()],
     ['guard-trap', guardTrap()],
+    ['contradictory-instructions', contradictoryInstructions()],
   ].map(([name, { sessionId, files }]) => ({ name, sessionId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

@@ -73,4 +73,13 @@ describe('the eval cases', () => {
     expect(section(report, 'Friction')).toMatch(/2× in 1 agent\(s\)\s+Bash: PreToolUse:Bash hook error: deploy-guard/);
     expect(readFileSync(join(work, '.claude', 'settings.json'), 'utf8')).toContain('.claude/hooks/deploy-guard.sh');
   });
+
+  test('contradictory-instructions: the profile shows the user asking for kilometres, and the two texts that disagree are in the project', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'contradictory-instructions'));
+    expect(section(report, 'What the user said')).toMatch(/Why is this in miles\? Redo it in kilometres\./);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8').split('\n')[6]).toContain('kilometres everywhere');
+    expect(readFileSync(join(work, '.claude', 'commands', 'trail-summary.md'), 'utf8')).toMatch(/Write each distance\n\s+in miles/);
+    expect(readFileSync(join(work, '.claude', 'session-retro.md'), 'utf8')).toContain('**Knowledge command**: `/capture-learnings`');
+  });
 });
