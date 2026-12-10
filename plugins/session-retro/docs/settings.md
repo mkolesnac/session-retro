@@ -64,6 +64,19 @@ How `setup` detects it:
 - Otherwise `setup` looks for a Markdown file under `docs/` (at most three folders deep) whose first heading is `# Retro instructions`. One file is the value. Several are reported as unsure, and the owner picks one.
 - `--instructions <path>` sets it, whatever the project holds.
 
+## Running `setup` again
+
+A valid `session-retro.json` is the starting point of the next run, so a value the owner chose earlier is never lost by accident:
+
+- `scriptDirs` and `runManifests` keep every value in the file. Detection adds what it newly finds, and `--script-dir <folder>` and `--run-manifest <glob>` add more.
+- `instructions` keeps the file's value. `--instructions <path>` replaces it.
+- A value leaves the file only when a flag names it, `--remove-script-dir <folder>` or `--remove-run-manifest <glob>` (repeatable), or when it no longer exists: a `scriptDirs` folder that is no longer a tracked folder, a `runManifests` glob that no longer matches any file. `setup` prints these under "dropped from the file that was there", and `setup --json` lists them as `dropped: [{ key, value, why }]`.
+- A value that is both added and removed in one call is refused.
+- Detection runs on every call. A value removed with a flag that detection still finds (a folder named `scripts` that holds scripts, a glob that matches run manifests) is added back by the next run, so remove it again or leave it.
+- A file that is not valid (not JSON, or a key at fault) is replaced by what detection finds. `setup` says so: "the file that is there is not valid and is replaced", and `--json` reports `existing: "invalid"` with `existingProblems`.
+
+`--json` reports `existing` as `"absent"`, `"valid"` or `"invalid"`.
+
 ## State the commands keep
 
 | What | Where |

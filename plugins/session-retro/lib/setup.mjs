@@ -6,6 +6,7 @@
  *
  *   session-retro setup [--print] [--json] [--instructions <path>]
  *                       [--script-dir <dir>]... [--run-manifest <glob>]...
+ *                       [--remove-script-dir <dir>]... [--remove-run-manifest <glob>]...
  *
  *   --print               detect and print; write nothing
  *   --json                print { settings, effective, settingsFile, unsure } as JSON, for the
@@ -15,6 +16,8 @@
  *                         `unsure` scriptDirs item); repeatable
  *   --run-manifest <glob> a run manifest glob to add to the detected ones (an answer to an
  *                         `unsure` runManifests item); repeatable
+ *   --remove-script-dir <dir>, --remove-run-manifest <glob>
+ *                         take a value out of the settings; repeatable
  *   --help                this text
  *
  * What it detects, for each settings key (docs/settings.md has the same in prose):
@@ -32,7 +35,10 @@
  *                 "# Retro instructions" lies under docs/ (or --instructions names one).
  *
  * The file is written with sorted keys and leaves out every key equal to its default. Run again,
- * setup detects afresh and rewrites the file; an invalid file is simply replaced.
+ * a valid file that is already there is the starting point: detection adds to its scriptDirs and
+ * runManifests, --instructions replaces its instructions, and a value leaves it only through a
+ * --remove flag or because its folder (no longer tracked) or glob (no longer matching a file)
+ * is gone, which setup reports as `dropped`. An invalid file is replaced, and setup says so.
  *
  * Exit codes: 0 done, 1 an answer that is not valid (a path outside the project, a folder that
  * is not tracked), 2 used wrongly.
@@ -40,7 +46,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { defaultScriptDirs, trackedDirsOf, trackedFiles as listTrackedFiles, validateSettings } from './config.mjs';
+import { defaultScriptDirs, trackedDirsOf, readSettingsFile, trackedFiles as listTrackedFiles, validateSettings } from './config.mjs';
 import {
   DEFAULTS,
   INSTRUCTIONS_HEADING,
@@ -51,6 +57,7 @@ import {
   SETUP_SCRIPT_DIR_NAMES,
 } from './defaults.mjs';
 import { RetroError, UsageError } from './errors.mjs';
+import { expandGlob, matchGlob } from './glob.mjs';
 import { projectContext, projectRoots } from './projectRoot.mjs';
 import { allTranscripts, sessionFiles } from './transcripts.mjs';
 import { scriptRunsIn } from '../tools/profile/scriptHistoryLib.mjs';
@@ -64,10 +71,14 @@ export const SETUP_USAGE = [
   '  --instructions <path>   the retro instructions file, relative to the main tree',
   '  --script-dir <dir>      add a script folder to the detected ones (repeatable)',
   '  --run-manifest <glob>   add a run manifest glob to the detected ones (repeatable)',
+  '  --remove-script-dir <dir>      take a script folder out of the settings (repeatable)',
+  '  --remove-run-manifest <glob>   take a run manifest glob out of the settings (repeatable)',
   '  --help                  this text',
   '',
   'Without --print and --json it writes session-retro.json at the main tree root, leaving out',
-  'every key equal to its default. The flags answer what detection was unsure of.',
+  'every key equal to its default. The flags answer what detection was unsure of. A valid file that',
+  'is already there is the starting point: nothing in it is dropped unless a --remove flag names it',
+  'or its folder or glob no longer exists (reported as dropped); an invalid file is replaced.',
 ].join('\n');
 
 const SCRIPT_EXT_RE = new RegExp(`\\.(?:${SCRIPT_EXTENSIONS.join('|')})$`);
@@ -329,25 +340,69 @@ export function detect({ trackedFiles, evidence = new Map(), manifests = [], ins
 }
 
 /** The result shape from the effective values: `settings` leaves out defaults. */
-function finish(effective, unsure, trackedFiles) {
+function finish(effective, unsure, trackedFiles, extra = {}) {
   const defaultDirs = [...defaultScriptDirs(trackedDirsOf(trackedFiles))].sort();
   const settings = {};
   if (JSON.stringify(effective.instructions) !== JSON.stringify(DEFAULTS.instructions)) settings.instructions = effective.instructions;
   if (effective.runManifests.length) settings.runManifests = effective.runManifests;
   if (JSON.stringify([...effective.scriptDirs].sort()) !== JSON.stringify(defaultDirs)) settings.scriptDirs = effective.scriptDirs;
-  return { settings, effective, unsure, trackedFiles };
+  return { settings, effective, unsure, trackedFiles, dropped: extra.dropped ?? [], existing: extra.existing ?? 'absent', existingProblems: extra.existingProblems ?? [] };
+}
+
+/** The unsure items an effective value set has answered: a candidate already in it (or, for a manifest, matched by one of its globs) settles the item's candidate. */
+function settle(unsure, effective) {
+  return unsure
+    .map((u) => {
+      if (u.key === 'instructions') return u;
+      const have = effective[u.key];
+      const covered = (c) => have.includes(c) || (u.key === 'runManifests' && have.some((g) => matchGlob(g, c)));
+      return { ...u, candidates: u.candidates.filter((c) => !covered(c)) };
+    })
+    .filter((u) => u.key === 'instructions' || u.candidates.length);
+}
+
+/**
+ * Starts from the settings file that is already there (`existing`, a valid raw settings object,
+ * or null): its values are the owner's earlier choices, so detection only adds to them. A
+ * `scriptDirs` entry whose folder is no longer tracked (`isTrackedDir`) and a `runManifests`
+ * glob that no longer matches a file (`globMatches`) are dropped and listed in `dropped`;
+ * `instructions` in the file replaces the detected one.
+ */
+export function mergeExisting(detection, existing, { isTrackedDir, globMatches }) {
+  if (!existing) return detection;
+  const dropped = [];
+  const keep = (key, values, alive, why) =>
+    (values ?? []).filter((v) => {
+      if (alive(v)) return true;
+      dropped.push({ key, value: v, why });
+      return false;
+    });
+  const kept = {
+    scriptDirs: keep('scriptDirs', existing.scriptDirs, isTrackedDir, 'the folder is no longer a tracked folder of the project'),
+    runManifests: keep('runManifests', existing.runManifests, globMatches, 'the glob no longer matches any file'),
+  };
+  const union = (list, more) => [...new Set([...list, ...more])].sort();
+  const effective = {
+    scriptDirs: union(detection.effective.scriptDirs, kept.scriptDirs),
+    runManifests: union(detection.effective.runManifests, kept.runManifests),
+    instructions: existing.instructions ?? detection.effective.instructions,
+  };
+  const unsure = settle(detection.unsure, effective).filter((u) => !(u.key === 'instructions' && existing.instructions !== undefined));
+  return finish(effective, unsure, detection.trackedFiles, { dropped, existing: 'valid' });
 }
 
 /**
  * Applies the owner's answers (the flags) to a detection: `scriptDirs` and `runManifests` are
- * added to the detected values, `instructions` replaces the detected one. An `unsure` item is
- * settled when an answer is one of its candidates (any `--instructions` settles its key).
+ * added to the detected values, `removeScriptDirs` and `removeRunManifests` take values out,
+ * `instructions` replaces the detected one. An `unsure` item is settled when an answer is one of
+ * its candidates (any `--instructions` settles its key).
  */
 export function applyAnswers(detection, answers) {
   const add = (list, more) => [...new Set([...list, ...more])].sort();
+  const without = (list, gone) => list.filter((v) => !gone.includes(v));
   const effective = {
-    scriptDirs: add(detection.effective.scriptDirs, answers.scriptDirs ?? []),
-    runManifests: add(detection.effective.runManifests, answers.runManifests ?? []),
+    scriptDirs: without(add(detection.effective.scriptDirs, answers.scriptDirs ?? []), answers.removeScriptDirs ?? []),
+    runManifests: without(add(detection.effective.runManifests, answers.runManifests ?? []), answers.removeRunManifests ?? []),
     instructions: answers.instructions ?? detection.effective.instructions,
   };
   const given = { scriptDirs: answers.scriptDirs ?? [], runManifests: answers.runManifests ?? [] };
@@ -355,7 +410,7 @@ export function applyAnswers(detection, answers) {
     if (u.key === 'instructions') return answers.instructions === undefined;
     return !u.candidates.some((c) => given[u.key].includes(c));
   });
-  return finish(effective, unsure, detection.trackedFiles);
+  return finish(effective, unsure, detection.trackedFiles, detection);
 }
 
 /** The file's text: version 1 and the non-default keys, sorted. */
@@ -370,7 +425,7 @@ const cleanPath = (p) => p.trim().replace(/^\.\//, '').replace(/\/+$/, '');
 
 /** Parses the `setup` arguments; throws a UsageError for one it does not know. */
 export function parseSetupArgs(args) {
-  const a = { print: false, json: false, help: false, scriptDirs: [], runManifests: [] };
+  const a = { print: false, json: false, help: false, scriptDirs: [], runManifests: [], removeScriptDirs: [], removeRunManifests: [] };
   for (let i = 0; i < args.length; i++) {
     const t = args[i];
     const value = () => {
@@ -383,6 +438,8 @@ export function parseSetupArgs(args) {
     else if (t === '--instructions') a.instructions = cleanPath(value());
     else if (t === '--script-dir') a.scriptDirs.push(cleanPath(value()));
     else if (t === '--run-manifest') a.runManifests.push(cleanPath(value()));
+    else if (t === '--remove-script-dir') a.removeScriptDirs.push(cleanPath(value()));
+    else if (t === '--remove-run-manifest') a.removeRunManifests.push(cleanPath(value()));
     else throw new UsageError(`setup: unknown argument "${t}"\n${SETUP_USAGE}`);
   }
   return a;
@@ -444,6 +501,13 @@ export function describeDetection(detection, { wrote = null, settingsFile }) {
     `runManifests    ${list(detection.effective.runManifests)}${mark('runManifests')}`,
     `instructions    ${detection.effective.instructions}${mark('instructions')}`,
   ];
+  if (detection.existing === 'invalid') {
+    lines.push('', `the file that is there is not valid and is replaced (${detection.existingProblems.join('; ')})`);
+  }
+  if (detection.dropped.length) {
+    lines.push('', 'dropped from the file that was there:');
+    for (const d of detection.dropped) lines.push(`  ${d.key}: ${d.value}  (${d.why})`);
+  }
   if (detection.unsure.length) {
     lines.push('', 'unsure (left out; answer with --script-dir, --run-manifest or --instructions):');
     for (const u of detection.unsure) lines.push(`  ${u.key}: ${u.candidates.join(' | ')}`, `    ${u.why}`);
@@ -459,8 +523,24 @@ function checkAnswers(answers, trackedDirs) {
     ...(answers.runManifests.length ? { runManifests: answers.runManifests } : {}),
     ...(answers.instructions !== undefined ? { instructions: answers.instructions } : {}),
   }).map((e) => `${e.path}: ${e.message}`);
+  for (const v of answers.scriptDirs) if (answers.removeScriptDirs.includes(v)) problems.push(`${v}: named by both --script-dir and --remove-script-dir`);
+  for (const v of answers.runManifests) if (answers.removeRunManifests.includes(v)) problems.push(`${v}: named by both --run-manifest and --remove-run-manifest`);
   for (const d of answers.scriptDirs) if (!trackedDirs.has(d)) problems.push(`--script-dir ${d}: not a tracked folder of this project`);
   if (problems.length) throw new RetroError('setup: an answer is not valid:', { details: problems });
+}
+
+/** The arguments of `mergeExisting` for the file at the project's settings path; an invalid file is marked and counts as absent. */
+function withExisting(detection, ctx) {
+  let existing = null;
+  let marked = detection;
+  try {
+    existing = readSettingsFile(ctx.settingsPath);
+  } catch (err) {
+    if (!(err instanceof RetroError)) throw err;
+    marked = { ...detection, existing: 'invalid', existingProblems: err.details.length ? err.details : [err.message] };
+  }
+  const trackedDirs = trackedDirsOf(detection.trackedFiles);
+  return [marked, existing, { isTrackedDir: (d) => trackedDirs.has(d), globMatches: (g) => expandGlob(ctx.mainTree, g).length > 0 }];
 }
 
 /** `session-retro setup`: returns the exit code. `io` carries cwd, env and the writers. */
@@ -473,21 +553,21 @@ export function setupCommand(args, io) {
   const ctx = projectContext(io.cwd, io.env);
   const detection = collect(ctx);
   checkAnswers(a, trackedDirsOf(detection.trackedFiles));
-  const result = applyAnswers(detection, a);
+  const merged = mergeExisting(...withExisting(detection, ctx));
+  const result = applyAnswers(merged, a);
   const validation = validateSettings({ version: SETTINGS_VERSION, ...result.settings });
   if (validation.length) throw new RetroError('setup: the settings are not valid:', { details: validation.map((e) => `${e.path}: ${e.message}`) });
 
   if (a.json) {
-    io.out(JSON.stringify({ settings: { version: SETTINGS_VERSION, ...result.settings }, effective: result.effective, settingsFile: ctx.settingsPath, unsure: result.unsure }, null, 2));
+    io.out(JSON.stringify({ settings: { version: SETTINGS_VERSION, ...result.settings }, effective: result.effective, settingsFile: ctx.settingsPath, existing: result.existing, ...(result.existing === 'invalid' ? { existingProblems: result.existingProblems } : {}), dropped: result.dropped, unsure: result.unsure }, null, 2));
     return 0;
   }
   if (a.print) {
     describeDetection(result, { settingsFile: ctx.settingsPath }).forEach(io.out);
     return 0;
   }
-  const replaced = existsSync(ctx.settingsPath);
   mkdirSync(ctx.mainTree, { recursive: true });
   writeFileSync(ctx.settingsPath, settingsFileText(result.settings));
-  describeDetection(result, { wrote: `${ctx.settingsPath}${replaced ? ' (replaced the file that was there)' : ''}`, settingsFile: ctx.settingsPath }).forEach(io.out);
+  describeDetection(result, { wrote: `${ctx.settingsPath}${result.existing === 'valid' ? ' (updated the file that was there)' : result.existing === 'invalid' ? ' (replaced the invalid file that was there)' : ''}`, settingsFile: ctx.settingsPath }).forEach(io.out);
   return 0;
 }

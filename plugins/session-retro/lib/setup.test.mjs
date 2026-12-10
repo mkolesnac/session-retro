@@ -17,6 +17,7 @@ import {
   groupManifestPaths,
   isRetroInstructions,
   isRunManifest,
+  mergeExisting,
   loneManifestCandidates,
   parseSetupArgs,
   scriptDirCandidates,
@@ -287,6 +288,49 @@ describe('detect and applyAnswers', () => {
   });
 });
 
+describe('mergeExisting and removals', () => {
+  const trackedFiles = ['scripts/build.mjs', 'ops/deploy.sh', 'tools/lint.mjs'];
+  const env = { isTrackedDir: (d) => ['scripts', 'ops', 'tools'].includes(d), globMatches: (g) => g.startsWith('runs/') };
+
+  test('the existing values are the start; detection adds; instructions in the file win', () => {
+    const detection = detect({ trackedFiles, manifests: ['batches/a/m.json', 'batches/b/m.json'], instructions: { atDefault: false, underDocs: ['docs/a.md', 'docs/b.md'] } });
+    const merged = mergeExisting(detection, { version: 1, scriptDirs: ['ops'], runManifests: ['runs/*/run.json'], instructions: 'docs/mine.md' }, env);
+    expect(merged.effective).toEqual({ scriptDirs: ['ops', 'scripts', 'tools'], runManifests: ['batches/*/m.json', 'runs/*/run.json'], instructions: 'docs/mine.md' });
+    expect(merged.unsure).toEqual([]);
+    expect(merged.dropped).toEqual([]);
+    expect(merged.existing).toBe('valid');
+  });
+
+  test('a folder that is no longer tracked and a glob that matches nothing are dropped, with the reason', () => {
+    const merged = mergeExisting(detect({ trackedFiles }), { version: 1, scriptDirs: ['gone', 'ops'], runManifests: ['old/*/run.json'] }, env);
+    expect(merged.effective.scriptDirs).toEqual(['ops', 'scripts', 'tools']);
+    expect(merged.effective.runManifests).toEqual([]);
+    expect(merged.dropped).toEqual([
+      { key: 'scriptDirs', value: 'gone', why: expect.stringContaining('no longer a tracked folder') },
+      { key: 'runManifests', value: 'old/*/run.json', why: expect.stringContaining('no longer matches') },
+    ]);
+  });
+
+  test('an unsure candidate the file already holds, or a glob of the file already covers, is not asked again', () => {
+    const detection = detect({ trackedFiles, evidence: new Map([['ops', new Set(['a', 'b', 'c'])]]), manifests: ['runs/x/run.json'] });
+    expect(detection.unsure.map((u) => u.key)).toEqual(['scriptDirs', 'runManifests']);
+    expect(mergeExisting(detection, { version: 1, scriptDirs: ['ops'], runManifests: ['runs/*/run.json'] }, env).unsure).toEqual([]);
+  });
+
+  test('without a file, the detection is unchanged', () => {
+    const detection = detect({ trackedFiles });
+    expect(mergeExisting(detection, null, env)).toBe(detection);
+  });
+
+  test('a remove flag takes out a value, whether detected, kept from the file or added', () => {
+    const merged = mergeExisting(detect({ trackedFiles }), { version: 1, scriptDirs: ['ops'], runManifests: ['runs/*/run.json'] }, env);
+    const out = applyAnswers(merged, { removeScriptDirs: ['ops', 'tools'], removeRunManifests: ['runs/*/run.json'] });
+    expect(out.effective).toEqual({ scriptDirs: ['scripts'], runManifests: [], instructions: '.claude/session-retro.md' });
+    expect(out.settings).toEqual({ scriptDirs: ['scripts'] });
+    expect(out.dropped).toEqual([]);
+  });
+});
+
 describe('parseSetupArgs', () => {
   test('flags, repeated answers, cleaned paths', () => {
     expect(parseSetupArgs(['--print', '--json', '--instructions', './docs/retro.md', '--script-dir', 'apps/site/scripts/', '--script-dir', 'ops', '--run-manifest', 'runs/*/run.json'])).toEqual({
@@ -296,7 +340,10 @@ describe('parseSetupArgs', () => {
       instructions: 'docs/retro.md',
       scriptDirs: ['apps/site/scripts', 'ops'],
       runManifests: ['runs/*/run.json'],
+      removeScriptDirs: [],
+      removeRunManifests: [],
     });
+    expect(parseSetupArgs(['--remove-script-dir', 'ops/', '--remove-run-manifest', 'runs/*/run.json'])).toMatchObject({ removeScriptDirs: ['ops'], removeRunManifests: ['runs/*/run.json'] });
     expect(parseSetupArgs(['-h']).help).toBe(true);
   });
 
@@ -397,7 +444,7 @@ describe('session-retro setup', () => {
     writeFileSync(join(p.repo, 'session-retro.json'), '{ broken');
     const again = run(p, '--script-dir', 'apps/site/scripts');
     expect(again.status).toBe(0);
-    expect(again.stdout).toContain('replaced the file that was there');
+    expect(again.stdout).toContain('replaced the invalid file that was there');
     expect(JSON.parse(readFileSync(join(p.repo, 'session-retro.json'), 'utf8')).scriptDirs).toEqual(['apps/site/scripts', 'scripts']);
   });
 
@@ -451,6 +498,58 @@ describe('session-retro setup', () => {
     expect(help.status).toBe(0);
     expect(help.stdout).toContain('--run-manifest <glob>');
     expect(run(p, '--bogus').status).toBe(2);
+  });
+
+  test('a re-run keeps what the file holds, reports what vanished, and removes only on request', () => {
+    const p = project({ files: { ...base, 'cron/run.sh': 'x\n' }, calls: every('cd apps/site && node scripts/export.mjs') });
+    const file = join(p.repo, 'session-retro.json');
+    const read = () => JSON.parse(readFileSync(file, 'utf8'));
+    // the owner's earlier choices, two of which have since gone
+    writeFileSync(file, JSON.stringify({ version: 1, scriptDirs: ['cron', 'retired'], runManifests: ['runs/*/run.json', 'old/*/run.json'], instructions: 'docs/mine.md' }));
+    const preview = JSON.parse(run(p, '--json').stdout);
+    expect(preview.existing).toBe('valid');
+    expect(preview.settings).toEqual({ instructions: 'docs/mine.md', runManifests: ['runs/*/run.json'], scriptDirs: ['cron', 'scripts'], version: 1 });
+    expect(preview.dropped).toEqual([
+      { key: 'scriptDirs', value: 'retired', why: expect.any(String) },
+      { key: 'runManifests', value: 'old/*/run.json', why: expect.any(String) },
+    ]);
+    expect(preview.unsure.map((u) => u.key)).toEqual(['scriptDirs']);
+    expect(read().scriptDirs).toEqual(['cron', 'retired']); // --json wrote nothing
+
+    const r = run(p, '--script-dir', 'apps/site/scripts');
+    expect(r.stdout).toContain('updated the file that was there');
+    expect(r.stdout).toContain('dropped from the file that was there');
+    expect(r.stdout).toContain('scriptDirs: retired');
+    expect(read()).toEqual({ instructions: 'docs/mine.md', runManifests: ['runs/*/run.json'], scriptDirs: ['apps/site/scripts', 'cron', 'scripts'], version: 1 });
+
+    // a run with no flag keeps the folder added before
+    expect(run(p).status).toBe(0);
+    expect(read().scriptDirs).toEqual(['apps/site/scripts', 'cron', 'scripts']);
+
+    const removed = run(p, '--remove-script-dir', 'cron', '--remove-script-dir', 'apps/site/scripts', '--remove-run-manifest', 'runs/*/run.json');
+    expect(removed.status, removed.stderr).toBe(0);
+    expect(read()).toEqual({ instructions: 'docs/mine.md', version: 1 }); // scripts is the default, so it is left out
+    expect(run(p, '--instructions', 'docs/other.md').status).toBe(0);
+    expect(read().instructions).toBe('docs/other.md');
+  });
+
+  test('an invalid file is replaced and the output says why', () => {
+    const p = project({ files: base });
+    writeFileSync(join(p.repo, 'session-retro.json'), JSON.stringify({ version: 1, scriptDirs: 'scripts' }));
+    const preview = JSON.parse(run(p, '--json').stdout);
+    expect(preview.existing).toBe('invalid');
+    expect(preview.existingProblems[0]).toMatch(/^scriptDirs: expected array/);
+    const r = run(p);
+    expect(r.stdout).toContain('replaced the invalid file that was there');
+    expect(r.stdout).toContain('is not valid and is replaced');
+    expect(JSON.parse(readFileSync(join(p.repo, 'session-retro.json'), 'utf8'))).toEqual({ version: 1 });
+  });
+
+  test('a value named by both an add and a remove flag is refused', () => {
+    const p = project({ files: base });
+    const r = run(p, '--script-dir', 'ops', '--remove-script-dir', 'ops');
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('named by both');
   });
 
   test('a project outside git still works, on whatever its folder holds', () => {
