@@ -36,6 +36,16 @@ export const COST_WEIGHTS = {
   output: 5,
 };
 
+/**
+ * The session to profile: SESSION_RETRO_SESSION_ID, else EVAL_SESSION_RETRO_SESSION_ID (an
+ * eval case of `claude plugin eval` may only pass variables named EVAL_*, and names its
+ * fixture session so), else CLAUDE_CODE_SESSION_ID, the session the command runs in. Null
+ * when none is set.
+ */
+export function sessionToProfile(env) {
+  return env.SESSION_RETRO_SESSION_ID || env.EVAL_SESSION_RETRO_SESSION_ID || env.CLAUDE_CODE_SESSION_ID || null;
+}
+
 /** One transcript line → object, or null for a truncated / non-JSON line. */
 export function parseLine(line) {
   if (!line || line[0] !== '{') return null;

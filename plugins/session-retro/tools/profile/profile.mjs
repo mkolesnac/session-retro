@@ -16,7 +16,9 @@
  *
  * The session is the one Claude Code names in `CLAUDE_CODE_SESSION_ID`, which every
  * Bash call inherits, so the command takes no session id and profiles only the
- * session that invoked it. Run it from the project's directory. The transcript on
+ * session that invoked it. `SESSION_RETRO_SESSION_ID` (or
+ * `EVAL_SESSION_RETRO_SESSION_ID`, in an eval case) names another one: a test's or an
+ * eval case's fixture session. Run it from the project's directory. The transcript on
  * disk is complete even after compaction, which is why the profile, not the
  * session's memory, is the evidence.
  *
@@ -82,6 +84,7 @@ import {
   profileTranscript,
   parseLine,
   selectRun,
+  sessionToProfile,
   toolTotals,
 } from './sessionLib.mjs';
 import {
@@ -511,7 +514,7 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
+const sessionId = sessionToProfile(process.env);
 if (!sessionId) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session');
 try {
   project = loadConfig({ settingsFile: args.settings ?? null });

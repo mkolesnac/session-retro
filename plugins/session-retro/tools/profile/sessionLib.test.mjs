@@ -4,8 +4,8 @@ import {
   briefOverlap,
   callKey,
   classifyCommand,
-  findErrorLoops,
   errorKeyText,
+  findErrorLoops,
   findRepeatedErrors,
   findRepeats,
   normalizeCommand,
@@ -13,6 +13,7 @@ import {
   profileTranscript,
   promptText,
   selectRun,
+  sessionToProfile,
   usageBuckets,
   weightedCost,
 } from './sessionLib.mjs';
@@ -230,5 +231,14 @@ describe('selectRun', () => {
     expect(selectRun([m('runs/a.json', 1, ['s1'])], 's1')).toBeNull();
     expect(selectRun([m('runs/a.json', 1, 'oops'), m('runs/b.json', 1, undefined), m('runs/c.json', 1, [1, 2])], 's1')).toBeNull();
     expect(selectRun([], 's1')).toBeNull();
+  });
+});
+
+describe('the session to profile', () => {
+  it('is SESSION_RETRO_SESSION_ID, else its EVAL_ copy, else the session the command runs in', () => {
+    expect(sessionToProfile({ SESSION_RETRO_SESSION_ID: 'a', EVAL_SESSION_RETRO_SESSION_ID: 'b', CLAUDE_CODE_SESSION_ID: 'c' })).toBe('a');
+    expect(sessionToProfile({ EVAL_SESSION_RETRO_SESSION_ID: 'b', CLAUDE_CODE_SESSION_ID: 'c' })).toBe('b');
+    expect(sessionToProfile({ CLAUDE_CODE_SESSION_ID: 'c' })).toBe('c');
+    expect(sessionToProfile({})).toBeNull();
   });
 });
