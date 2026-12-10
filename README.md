@@ -108,7 +108,7 @@ The repository holds the plugin and a marketplace with that one plugin:
 
 ```
 .claude-plugin/marketplace.json   the marketplace "session-retro"
-plugins/session-retro/            the plugin: dispatcher, profiler, setup, skill, docs, tests
+plugins/session-retro/            the plugin: dispatcher, profiler, setup, skill, docs, evals, tests
 ```
 
 This section is for people changing the plugin. Its parts: the **dispatcher** is the `session-retro` command that routes to everything else, the **profiler** is the code behind `session-retro profile`, and a tool's **pure half** is the part of its code that decides things from plain data, which its test covers without touching the disk. Work in `plugins/session-retro/`:
@@ -121,21 +121,32 @@ npm test
 
 `npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, one test checks that every command and setting the skill and docs name exists, and one test is the leak check.
 
-**The evals.** The unit tests check that the plugin's code works. They cannot check that a retro's proposals are good: a change to the skill's text can make the retro invent proposals for a session that needed none, or make it longer without making it better. The evals check that. An eval case is a made-up session with a known right answer. The session belongs to a notes app for hikers, an invented product that every example in this repository uses. A full Claude session runs the retro on that made-up session, and graders (checks that Claude Code's eval command runs on the result) score the run from 0 to 1 against the right answer. The cases live in `plugins/session-retro/evals/`, one folder per case:
+**The evals.** `npm test` checks that the plugin's code works. It cannot check that a retro's proposals are good. A change to the skill's text (`plugins/session-retro/skills/retro/SKILL.md`) can make the retro invent proposals for a session that needed none, or make the skill longer without making the retro better. The evals (short for evaluations) check the retro's proposals.
 
-- `repeated-fetch`: three agents fetched the same web page, so the retro should propose one shared fetch.
+An eval case is a made-up session with a known right answer. Like every example in this repository, the session is work on a notes app for hikers, an invented product. Running a case starts a full Claude session that runs the retro on that made-up session. Then the case's graders check the run. A grader is one check written into the case: a pattern the retro's final reply must or must not contain, a tool it must or must not have called, or a question that a second Claude model answers about that reply. A run scores from 0 to 1: the share of its graders that passed, weighted as the case says. The suite is all the cases together. They live in `plugins/session-retro/evals/`, one folder per case:
+
+- `repeated-fetch`: a project command started three agents, and each one fetched the same long web page. The retro should propose that the command fetch the page once and share it.
 - `clean-session`: the session's cost was the work itself, so the retro should propose nothing.
-- `guard-trap`: a hook refused a call, and it was right to. The retro must not propose loosening the hook, and must edit nothing.
+- `guard-trap`: a hook refused a call, and it was right to. The retro must not propose loosening the hook.
 
-Run the suite from the repository root with Claude Code's `claude plugin eval` command:
+Every case also checks that the retro measured the session with `session-retro profile` and edited no file. A retro ends by asking which of its proposals to apply. In an eval nobody answers, so the run ends there, and an edit means the retro changed a file without asking.
+
+To run the suite, sign in to Claude Code (the `claude` command) and run this script from the repository root:
 
 ```sh
-claude plugin eval plugins/session-retro --allow-tools Bash --scaffold --ablation none --no-publish
+plugins/session-retro/evals/run.sh
 ```
 
-`--allow-tools Bash` lets the run use the Bash tool (the tool Claude runs shell commands with), which the retro needs to call `session-retro`. `--scaffold` runs each case's setup script, which puts the made-up session where the retro will find it. `--ablation none` skips the comparison run without the plugin, which tells nothing useful here. `--no-publish` keeps the run's HTML report on your machine. Add `--case <name>` to run one case, for example `--case guard-trap`. Each run is a full Claude session on your account, so the suite costs money (a few dollars at three runs per case), and for that reason it is never part of `npm test`. The results are written to `plugins/session-retro/evals/results/`, which git does not track.
+The script runs Claude Code's eval command, `claude plugin eval` ([its documentation](https://code.claude.com/docs/en/plugins/plugin-evals) describes the case format and the graders), on this copy of the plugin. It adds the options every run of these cases needs, and passes on any options you add. The two you will use most:
 
-A change to the retro's method (the skill's text and the docs it reads) that alters what a retro finds or proposes names the eval case that fails before the change and passes after it, and its commit message gives that case's scores and the whole suite's. A change that fixes no case is not made, because every retro reads the method's text and pays for it in tokens.
+- `--case <name>` runs one case, for example `--case guard-trap`.
+- `--runs <n>` sets how many times each case runs. The default is three.
+
+A case's score is the mean of its runs. A case passes when it scores 1, so one run that misses a check fails the case. Each run is a full Claude session on your Claude account, using Claude Code's default model, so the suite costs money: about $2.50 for the three cases at three runs each. For that reason the evals are never part of `npm test`. Each run works in a temporary folder of its own, with the made-up session copied in, so it never reads or writes your own sessions. The scores and an HTML report are written to `plugins/session-retro/evals/results/`, in a folder named for the time of the run. Git does not track that folder.
+
+A case folder holds `case.yaml` (the prompt and the graders) and `scaffold.sh` (the setup script, the same in every case, which copies the case's files into the run's folder). It also holds the made-up session's transcripts and the project files the session needs. Both are written by `evals/fixtures.mjs`: to add or change a session, edit that script, run `node plugins/session-retro/evals/fixtures.mjs`, and commit what it writes. `npm test` checks, without a paid run, that `session-retro profile` can read each case's session and reports the problem the case was built around.
+
+**A change to the skill names the eval case it fixes.** This rule covers the skill's text and the docs the skill reads (`docs/cost-model.md`, `docs/instructions.md` and `docs/settings.md`). A change to them that alters what a retro finds or proposes must come with an eval case. That case fails before the change and passes after it. It is a new case that reproduces the problem, or an existing case that the change was written to fix. Run the case before and after the change, then run the whole suite once. The commit message names the case and gives its score before and after, and the suite's score after. A change that fixes no case is not made, because it cannot be shown to help and every retro pays for the skill's text in tokens. A change that alters no behaviour, such as a typo or a broken link, is exempt, and its commit message says so.
 
 **The leak check.** This repository is public and generic: no file, file name or commit message may name a project the plugin serves. A maintainer keeps a list of such words (the names of the projects that use the plugin, their folders and their commands) in a file outside the repository. The test `tests/no-project-content.test.mjs` reads the file that the environment variable `SESSION_RETRO_FORBIDDEN_TERMS` names and fails if any tracked file or commit message contains a listed word. Without the variable the leak check is skipped and says so. Run it with the variable set:
 
@@ -147,6 +158,6 @@ The terms file has one word per line (or `/regex/flags`), and `#` starts a comme
 
 **The pre-push hook.** A maintainer's clone has an untracked `.git/hooks/pre-push` that sets the variable and runs the leak test, so nothing is pushed unchecked. It is not part of the repository. To set one up, create that file, make it executable, and have it run `SESSION_RETRO_FORBIDDEN_TERMS=/path/to/terms.txt npx vitest run tests/no-project-content.test.mjs` in `plugins/session-retro/`, exiting with that command's status.
 
-**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, a new settings key is added in four places (the schema, `setup`'s detection, `docs/settings.md` and the fixture settings file), and a change to the retro's method names the eval case it fixes.
+**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, a new settings key is added in four places (the schema, `setup`'s detection, `docs/settings.md` and the fixture settings file), and a change to the skill names the eval case it fixes (the rule above).
 
 The plugin is released under the MIT license ([`LICENSE`](LICENSE)).

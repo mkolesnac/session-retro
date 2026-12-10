@@ -83,11 +83,15 @@ owns them.
   alters no behaviour (a typo, a broken link, a renamed heading a test follows) is
   exempt, and its message says so. A run is a paid Claude session, never part of
   `npm test`; results go to `evals/results/` (not tracked); `git` does not run in the
-  eval sandbox on macOS, so no case relies on committed scripts. From the repository
-  root:
+  eval sandbox on macOS, so no case relies on committed scripts. Run the suite with
+  `evals/run.sh`, which passes `claude plugin eval` the flags every run needs and puts
+  this plugin's `bin/` first on `PATH` (an eval run does not add it); further flags go
+  through (`--case <name>`, `--runs <n>`). A case's fixture session is written by
+  `evals/fixtures.mjs` and checked for free by `tests/evals.test.mjs`. From the
+  repository root:
 
   ```
-  claude plugin eval plugins/session-retro --allow-tools Bash --scaffold --ablation none --no-publish
+  plugins/session-retro/evals/run.sh
   ```
 - **A settings key** is added in four places: `schema/session-retro.schema.json`, its
   detection in `lib/setup.mjs`, `docs/settings.md` (a test fails without its heading), and
