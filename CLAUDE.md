@@ -8,6 +8,9 @@ marketplace. `README.md` says how it is installed and developed.
 ```
 .claude-plugin/marketplace.json     the marketplace; one plugin, source ./plugins/session-retro
 .claude/commands/commit.md          this repository's own commit gate
+.claude/commands/implement.md       builds agreed or described changes in lanes, lands them
+.claude/commands/land.md            brings a worktree's branch onto main
+.claude/settings.json               worktree.baseRef: head (worktrees branch from local main)
 plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at install)
   .claude-plugin/plugin.json        name, description, author, license, repository — no "version": the commit is the version
   package.json, package-lock.json   "type": "module"; no runtime dependencies; vitest only; lockfileVersion 3
@@ -67,6 +70,16 @@ owns them.
   detection in `lib/setup.mjs`, `docs/settings.md` (a test fails without its heading), and
   the fixture settings file, which sets every key to a non-default value. A project's
   file is written by `setup`, never by hand.
+- **Parallel sessions.** Sessions that change the plugin at the same time each work in a
+  git worktree of their own, and the main tree only receives what lands. A session started
+  in the main tree enters one with `EnterWorktree`: `.claude/settings.json` sets
+  `worktree.baseRef` to `head`, so it branches from the local `main`, not from `origin`.
+  `/commit` commits in the worktree; `/land` rebases the branch onto `main`, runs the tests
+  and the leak check on the combined text, fast-forwards `main` and removes the worktree.
+  `/implement` builds a session's agreed proposals, or a described change, as items: which
+  run side by side is fixed by `tests/lanes.mjs`, not judged (items that change the same
+  file share a lane), this session builds the largest lane, agents in worktrees build the
+  rest from self-contained briefs, and the lanes land one at a time.
 - **State.** Project state a tool writes goes under `<main tree>/.session-retro/` (none
   today); user state goes under `~/.cache/session-retro/<project-slug>/`.
 - **No runtime dependencies.** `vitest` is the only dependency, and a dev one. A plugin

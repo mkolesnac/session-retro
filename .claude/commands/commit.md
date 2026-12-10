@@ -9,6 +9,14 @@ Commit the work of this session on the branch that is checked out, after the che
 `CLAUDE.md` asks of every commit. This command never pushes: the pre-push hook guards the
 push. `$ARGUMENTS`, if present, is the commit message.
 
+The leak check is the main tree's hook, `"$(git rev-parse --git-common-dir)/hooks/pre-push"`,
+in the main tree and in a git worktree alike (a worktree is where `git rev-parse --git-dir`
+differs from `git rev-parse --git-common-dir`); below it is called `<hook>`. In a worktree,
+resolve it once and call it by its absolute path, and run git as plain, separate commands:
+an isolated session refuses a chain, a heredoc or a command substitution around a git
+command. A worktree starts without `node_modules`: run `npm ci` in `plugins/session-retro/`
+first if it is missing.
+
 ## Step 1: What is being committed
 
 Run `git status --porcelain` and list the changes grouped by area (the dispatcher, the
@@ -37,10 +45,9 @@ asked before committing past it. Never commit past a red test because it "looks 
 The repository is public. With the files staged, run the maintainer's leak check:
 
 ```
-.git/hooks/pre-push
+<hook>
 ```
 
-(In a git worktree, the hook is `"$(git rev-parse --git-common-dir)/hooks/pre-push"`.)
 It runs `tests/no-project-content.test.mjs` with the word list it names, over every tracked
 file and every commit message. A hit is removed from the file and the check run again. If
 the hook is not there (a clone without it), say in the report that the leak check did not
@@ -58,6 +65,10 @@ that file, with no access to the repository. It answers the questions a newcomer
 of it and names every term it met unexplained, everything it had to guess, and every place
 it got lost. Each finding is fixed in the doc and staged.
 
+An agent building a lane of `/implement` cannot start that reader: it skips this step and
+says in its report that `README.md` changed. The session that lands the lane runs this
+step on the lane's diff before `/land`.
+
 ## Step 5: Commit
 
 The message, unless `$ARGUMENTS` gives one, follows this repository's history
@@ -71,7 +82,7 @@ The message, unless `$ARGUMENTS` gives one, follows this repository's history
 Pass the message through a file (`git commit -F <file in the scratchpad>`) so its quotes and
 line breaks survive.
 
-Then run the pre-push hook again: it now reads the new message. A hit is fixed with
+Then run `<hook>` again: it now reads the new message. A hit is fixed with
 `git commit --amend`; the commit is not pushed yet.
 
 ## Step 6: Report
