@@ -5,6 +5,8 @@
  * Every command is Claude's: the owner starts the plugin's skill, and the skill
  * calls these.
  *
+ *   session-retro config show [--json] [--settings <file>]
+ *                                       the effective settings, paths absolute, defaults marked
  *   session-retro docs path <name>      the absolute path of a plugin doc
  *   session-retro <tool> [args]         one row of lib/tools.mjs each
  *   session-retro <tool> --help         the tool's header comment
@@ -19,17 +21,20 @@ import { existsSync, readFileSync } from 'node:fs';
 import { constants } from 'node:os';
 import { join } from 'node:path';
 
+import { configAsJson, describeConfig, loadConfig } from './config.mjs';
 import { docPath } from './docs.mjs';
 import { RetroError, UsageError } from './errors.mjs';
 import { TOOLS } from './tools.mjs';
 
-export const BUILTINS = ['docs', 'help'];
+export const BUILTINS = ['config', 'docs', 'help'];
 
 export function usage(pluginRoot, tools = TOOLS) {
   const width = Math.max(10, ...tools.map((t) => t.name.length));
   return [
     'usage: session-retro <command> [args]',
     '',
+    '  config show [--json] [--settings <file>]',
+    '                       the effective settings: paths absolute, defaults marked',
     '  docs path <name>     the absolute path of a plugin doc (settings, instructions, cost-model, …)',
     '  help                 this text',
     '',
@@ -83,6 +88,22 @@ function docsCommand(args, io) {
   if (sub !== 'path') throw new UsageError(`docs: unknown subcommand "${sub ?? ''}" (path)`);
   if (rest.length !== 1) throw new UsageError('usage: session-retro docs path <name>');
   io.out(docPath(io.pluginRoot, rest[0]));
+  return 0;
+}
+
+/** `config show`: the effective settings of the project the command runs in. */
+function configCommand(args, io) {
+  const [sub, ...rest] = args;
+  if (sub !== 'show') throw new UsageError(`config: unknown subcommand "${sub ?? ''}" (show)`);
+  let json = false;
+  let settingsFile = null;
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--json') json = true;
+    else if (rest[i] === '--settings' && rest[i + 1]) settingsFile = rest[++i];
+    else throw new UsageError(`config show: unknown argument "${rest[i]}" (takes --json, --settings <file>)`);
+  }
+  const config = loadConfig({ cwd: io.cwd, env: io.env, settingsFile });
+  io.out(json ? JSON.stringify(configAsJson(config), null, 2) : describeConfig(config).join('\n'));
   return 0;
 }
 
@@ -146,6 +167,7 @@ export async function main(argv, io) {
       return 0;
     }
     if (r.kind === 'tool') return await runTool(r.tool, r.args, { pluginRoot: ctx.pluginRoot, cwd: ctx.cwd, env: ctx.env, stdio: ctx.stdio });
+    if (r.command === 'config') return configCommand(r.args, ctx);
     if (r.command === 'docs') return docsCommand(r.args, ctx);
     throw new Error(`unrouted command ${r.command}`);
   } catch (err) {

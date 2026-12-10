@@ -15,4 +15,11 @@
  * arguments and stdio; SESSION_RETRO_PLUGIN_ROOT is set to the plugin root.
  * Its exit code is the dispatcher's.
  */
-export const TOOLS = [];
+export const TOOLS = [
+  {
+    name: 'profile',
+    run: 'node',
+    path: 'tools/profile/profile.mjs',
+    summary: 'cost and wait profile of this session: per-agent tokens, repeats, friction, script history',
+  },
+];

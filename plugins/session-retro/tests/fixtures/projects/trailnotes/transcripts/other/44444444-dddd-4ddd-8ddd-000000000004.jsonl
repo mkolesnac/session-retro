@@ -1,0 +1,2 @@
+{"type":"user","timestamp":"2025-03-04T10:00:00Z","message":{"role":"user","content":"unrelated project"}}
+{"type":"assistant","timestamp":"2025-03-04T10:00:05Z","message":{"id":"msg_10","model":"model-large","usage":{"input_tokens":20,"cache_creation_input_tokens":400,"cache_read_input_tokens":6000,"output_tokens":150},"content":[{"type":"text","text":"Done."}]}}

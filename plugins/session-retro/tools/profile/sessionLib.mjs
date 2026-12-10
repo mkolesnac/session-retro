@@ -1,0 +1,423 @@
+/**
+ * Pure halves of `profile.mjs` — the transcript readers and the waste
+ * detectors, kept free of the filesystem so they can be unit-tested.
+ *
+ * A Claude Code transcript is JSONL. The lines this module reads:
+ *   - `type: 'assistant'` — `message.id`, `message.model`, `message.usage`,
+ *     and `message.content[]` blocks, among them `{ type: 'tool_use', id,
+ *     name, input }`. One API response is split across several lines (one
+ *     per content block) that all repeat the same `message.id` and the same
+ *     `usage`, so usage is counted once per `message.id`, never per line.
+ *   - `type: 'user'` — `message.content[]` may hold `{ type: 'tool_result',
+ *     tool_use_id, content, is_error }`; `content` is a string or a list of
+ *     `{ type: 'text', text }` / image blocks. A line with no tool_result and
+ *     no `isMeta` is a prompt — a person's message on the main thread, the
+ *     brief on a subagent's.
+ *   - `type: 'attachment'` with `attachment.type === 'hook_blocking_error'`
+ *     — a PreToolUse/Stop hook refused something.
+ *   - `type: 'system'` with `subtype === 'compact_boundary'` — a compaction.
+ *   - every line carries an ISO `timestamp`.
+ */
+
+/**
+ * Relative price of each usage bucket in "input-token equivalents". These are
+ * the ratios Anthropic's list prices have kept across model generations
+ * (cache write 5 min 1.25×, 1 h 2×, cache read 0.1×, output 5× the input
+ * price), so one number ranks agents and waste by cost without pinning a
+ * model's dollar price that will go stale.
+ */
+export const COST_WEIGHTS = {
+  input: 1,
+  cacheWrite5m: 1.25,
+  cacheWrite1h: 2,
+  cacheRead: 0.1,
+  output: 5,
+};
+
+/** One transcript line → object, or null for a truncated / non-JSON line. */
+export function parseLine(line) {
+  if (!line || line[0] !== '{') return null;
+  try {
+    return JSON.parse(line);
+  } catch {
+    return null;
+  }
+}
+
+/** Text of a tool_result's `content` (string or block list); images count as a fixed 1 000 chars. */
+export function resultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((b) => (b?.type === 'text' ? (b.text ?? '') : b?.type === 'image' ? 'x'.repeat(1000) : ''))
+    .join('');
+}
+
+/**
+ * The words of a prompt line, or null when the line carries none: a tool
+ * result, a local-command echo, or only harness-injected reminders. Reminder
+ * blocks inside a typed message are cut out so what remains is what was said.
+ */
+export function promptText(content) {
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
+  if (blocks.some((b) => b?.type === 'tool_result')) return null;
+  const text = blocks
+    .filter((b) => b?.type === 'text')
+    .map((b) => String(b.text ?? '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ''))
+    .join('\n')
+    .trim();
+  return text && !text.startsWith('<local-command') ? text : null;
+}
+
+/** `usage` → buckets, with the 5 min / 1 h cache-write split when the API reported it. */
+export function usageBuckets(usage) {
+  const u = usage ?? {};
+  const write = u.cache_creation_input_tokens ?? 0;
+  const write1h = u.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+  const write5m = u.cache_creation ? (u.cache_creation.ephemeral_5m_input_tokens ?? 0) : write;
+  return {
+    input: u.input_tokens ?? 0,
+    cacheWrite5m: write5m,
+    cacheWrite1h: write1h,
+    cacheRead: u.cache_read_input_tokens ?? 0,
+    output: u.output_tokens ?? 0,
+  };
+}
+
+export function weightedCost(b) {
+  return Object.entries(COST_WEIGHTS).reduce((sum, [k, w]) => sum + (b[k] ?? 0) * w, 0);
+}
+
+function addBuckets(into, b) {
+  for (const k of Object.keys(COST_WEIGHTS)) into[k] = (into[k] ?? 0) + (b[k] ?? 0);
+  return into;
+}
+
+const emptyBuckets = () => ({ input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 });
+
+/**
+ * One transcript (the main session or one subagent) → its profile:
+ * usage, turns, context size, tool calls with their result sizes and
+ * durations, hook blocks, compactions, first prompt.
+ */
+export function profileTranscript(lines) {
+  const seenMessages = new Set();
+  const usage = emptyBuckets();
+  let turns = 0;
+  let maxContext = 0;
+  let contextSum = 0;
+  const models = new Set();
+  const calls = new Map(); // tool_use id → call
+  let firstTs = null;
+  let lastTs = null;
+  let firstPrompt = null;
+  const prompts = [];
+  let hookBlocks = 0;
+  const hookBlockSamples = [];
+  let compactions = 0;
+
+  for (const line of lines) {
+    const o = typeof line === 'string' ? parseLine(line) : line;
+    if (!o) continue;
+    const ts = o.timestamp ? Date.parse(o.timestamp) : NaN;
+    if (Number.isFinite(ts)) {
+      if (firstTs === null || ts < firstTs) firstTs = ts;
+      if (lastTs === null || ts > lastTs) lastTs = ts;
+    }
+
+    if (o.type === 'system' && o.subtype === 'compact_boundary') compactions++;
+    if (o.type === 'attachment' && o.attachment?.type === 'hook_blocking_error') {
+      hookBlocks++;
+      if (hookBlockSamples.length < 5) {
+        const text = String(o.attachment.blockingError?.blockingError ?? o.attachment.content ?? '').slice(0, 160);
+        hookBlockSamples.push(`${o.attachment.hookName ?? 'hook'}: ${text}`);
+      }
+    }
+
+    if (o.type === 'assistant' && o.message) {
+      const m = o.message;
+      if (m.model && m.model !== '<synthetic>') models.add(m.model);
+      if (m.id && !seenMessages.has(m.id) && m.usage) {
+        seenMessages.add(m.id);
+        const b = usageBuckets(m.usage);
+        addBuckets(usage, b);
+        turns++;
+        const ctx = b.input + b.cacheWrite5m + b.cacheWrite1h + b.cacheRead;
+        contextSum += ctx;
+        if (ctx > maxContext) maxContext = ctx;
+      }
+      for (const block of Array.isArray(m.content) ? m.content : []) {
+        if (block?.type === 'tool_use' && block.id && !calls.has(block.id)) {
+          calls.set(block.id, {
+            id: block.id,
+            name: block.name,
+            input: block.input ?? {},
+            startedAt: Number.isFinite(ts) ? ts : null,
+            resultChars: null,
+            isError: false,
+            errorText: null,
+            durationMs: null,
+          });
+        }
+      }
+    }
+
+    if (o.type === 'user' && o.message) {
+      const content = o.message.content;
+      if (!o.isMeta) {
+        const text = promptText(content);
+        if (text) {
+          if (firstPrompt === null) firstPrompt = text;
+          prompts.push({ ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000) });
+        }
+      }
+      for (const block of Array.isArray(content) ? content : []) {
+        if (block?.type !== 'tool_result') continue;
+        const call = calls.get(block.tool_use_id);
+        if (!call) continue;
+        call.resultChars = resultText(block.content).length;
+        call.isError = Boolean(block.is_error);
+        // 400, not less: a refusal's reason often follows a long absolute path
+        // ("...isolated in the tree <path>, but this command runs awk...").
+        if (call.isError) call.errorText = collapse(resultText(block.content)).slice(0, 400);
+        if (call.startedAt !== null && Number.isFinite(ts)) call.durationMs = Math.max(ts - call.startedAt, 0);
+      }
+    }
+  }
+
+  return {
+    usage,
+    cost: weightedCost(usage),
+    turns,
+    maxContext,
+    meanContext: turns ? Math.round(contextSum / turns) : 0,
+    models: [...models],
+    calls: [...calls.values()],
+    wallMs: firstTs !== null && lastTs !== null ? lastTs - firstTs : 0,
+    firstTs,
+    lastTs,
+    firstPrompt,
+    prompts,
+    hookBlocks,
+    hookBlockSamples,
+    compactions,
+  };
+}
+
+// ── What makes two tool calls "the same work" ────────────────────────────────
+
+const collapse = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+
+/** URL without fragment, trailing slash and tracking params; host lower-cased. */
+export function normalizeUrl(raw) {
+  try {
+    const u = new URL(String(raw).trim());
+    u.hash = '';
+    for (const p of [...u.searchParams.keys()]) if (/^utm_|^fbclid$|^gclid$/.test(p)) u.searchParams.delete(p);
+    let s = `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}${u.search}`;
+    return s;
+  } catch {
+    return collapse(raw);
+  }
+}
+
+/** Strip a leading `cd <dir> &&`, env assignments and output redirection so reruns of one command compare equal. */
+export function normalizeCommand(cmd) {
+  let s = collapse(cmd);
+  s = s.replace(/^cd\s+\S+\s*(&&|;)\s*/, '');
+  s = s.replace(/^(?:[A-Z_][A-Z0-9_]*=\S+\s+)+/, '');
+  s = s.replace(/\s*(?:2>&1|[12]?>>?\s*\S+)\s*/g, ' ');
+  s = s.replace(/\s*\|\s*(?:head|tail)(?:\s+-n?\s*\d+|\s+-\d+)?\s*$/, '');
+  return collapse(s);
+}
+
+/**
+ * The identity of a call for duplicate detection: `kind` groups calls that
+ * fetch the same thing; null for calls that are not "fetch a fact" work
+ * (edits, writes, agent spawns, todo updates…).
+ */
+export function callKey(call) {
+  const i = call.input ?? {};
+  switch (call.name) {
+    case 'WebFetch':
+      return { kind: 'web-fetch', key: normalizeUrl(i.url) };
+    case 'WebSearch':
+      return { kind: 'web-search', key: collapse(i.query).toLowerCase() };
+    case 'Read':
+      return { kind: 'read', key: `${i.file_path}${i.offset ? `@${i.offset}` : ''}${i.pages ? `#${i.pages}` : ''}` };
+    case 'Grep':
+      return { kind: 'grep', key: `${i.pattern} :: ${i.path ?? '.'} :: ${i.glob ?? ''}` };
+    case 'Glob':
+      return { kind: 'glob', key: `${i.pattern} :: ${i.path ?? '.'}` };
+    case 'Bash': {
+      const cmd = normalizeCommand(i.command);
+      if (!cmd) return null;
+      return { kind: classifyCommand(cmd), key: cmd };
+    }
+    default:
+      if (typeof call.name === 'string' && call.name.startsWith('mcp__')) {
+        return { kind: 'mcp', key: `${call.name} ${collapse(JSON.stringify(i))}` };
+      }
+      return null;
+  }
+}
+
+/** Bash commands sorted by what they cost when repeated. */
+export function classifyCommand(cmd) {
+  if (/\b(curl|wget)\b/.test(cmd)) return 'bash-fetch';
+  if (/\btsc\b.*--noEmit/.test(cmd)) return 'bash-typecheck';
+  if (/\bvitest\b|npm (run )?test\b/.test(cmd)) return 'bash-test';
+  if (/\bsleep\s+\d/.test(cmd)) return 'bash-sleep';
+  if (/\b(pdftotext|pdfinfo|python3?\b.*pdf)/.test(cmd)) return 'bash-pdf';
+  return 'bash';
+}
+
+/**
+ * Calls whose key recurs: across ≥ 2 agents, or ≥ 3 times inside one.
+ * `agents` is `[{ id, label, calls }]`. Returns groups sorted by the result
+ * characters they re-loaded (the context the repetition cost), largest first.
+ */
+export function findRepeats(agents, { minAgents = 2, minCallsSameAgent = 3 } = {}) {
+  const groups = new Map();
+  for (const agent of agents) {
+    for (const call of agent.calls) {
+      const k = callKey(call);
+      if (!k) continue;
+      const id = `${k.kind}\u0000${k.key}`;
+      let g = groups.get(id);
+      if (!g) {
+        g = { kind: k.kind, key: k.key, calls: 0, agents: new Map(), resultChars: 0, durationMs: 0 };
+        groups.set(id, g);
+      }
+      g.calls++;
+      g.agents.set(agent.id, (g.agents.get(agent.id) ?? 0) + 1);
+      g.resultChars += call.resultChars ?? 0;
+      g.durationMs += call.durationMs ?? 0;
+    }
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    const maxInOne = Math.max(...g.agents.values());
+    if (g.agents.size < minAgents && maxInOne < minCallsSameAgent) continue;
+    // The first call of each key was needed; what repeats is the rest.
+    const firstShare = g.calls ? g.resultChars / g.calls : 0;
+    out.push({
+      kind: g.kind,
+      key: g.key,
+      calls: g.calls,
+      agentCount: g.agents.size,
+      agents: [...g.agents.entries()].map(([id, n]) => ({ id, n })),
+      resultChars: g.resultChars,
+      repeatedChars: Math.round(g.resultChars - firstShare),
+      durationMs: g.durationMs,
+    });
+  }
+  return out.sort((a, b) => b.repeatedChars - a.repeatedChars || b.calls - a.calls);
+}
+
+/**
+ * Runs of the same failing call (same key, is_error) inside one agent — a
+ * session retrying something that will not change, or fighting a hook.
+ */
+export function findErrorLoops(agent, { minRun = 3 } = {}) {
+  const loops = [];
+  const byKey = new Map();
+  for (const call of agent.calls) {
+    if (!call.isError) continue;
+    const k = callKey(call) ?? { kind: call.name, key: collapse(JSON.stringify(call.input)).slice(0, 200) };
+    const id = `${k.kind}\u0000${k.key}`;
+    byKey.set(id, { ...k, n: (byKey.get(id)?.n ?? 0) + 1 });
+  }
+  for (const v of byKey.values()) if (v.n >= minRun) loops.push(v);
+  return loops.sort((a, b) => b.n - a.n);
+}
+
+/** Per-tool totals across agents: calls, errors, result characters, time. */
+export function toolTotals(agents) {
+  const t = new Map();
+  for (const agent of agents) {
+    for (const c of agent.calls) {
+      const row = t.get(c.name) ?? { name: c.name, calls: 0, errors: 0, resultChars: 0, durationMs: 0 };
+      row.calls++;
+      if (c.isError) row.errors++;
+      row.resultChars += c.resultChars ?? 0;
+      row.durationMs += c.durationMs ?? 0;
+      t.set(c.name, row);
+    }
+  }
+  return [...t.values()].sort((a, b) => b.resultChars - a.resultChars);
+}
+
+/**
+ * Word-shingle overlap between two texts (Jaccard over 8-word windows) —
+ * used to spot sibling subagents briefed with near-identical prompts, which
+ * is how overlapping verification usually starts.
+ */
+export function briefOverlap(a, b, size = 8) {
+  const shingles = (s) => {
+    const w = collapse(s).toLowerCase().split(' ');
+    const set = new Set();
+    for (let i = 0; i + size <= w.length; i++) set.add(w.slice(i, i + size).join(' '));
+    return set;
+  };
+  const A = shingles(a);
+  const B = shingles(b);
+  if (A.size === 0 || B.size === 0) return 0;
+  let inter = 0;
+  for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+
+/**
+ * An error message with its absolute paths replaced by `<path>`, so one
+ * refusal raised from different trees or files reads the same and the reason
+ * after the path stays inside the grouping prefix.
+ */
+export function errorKeyText(text) {
+  return text
+    .replace(/\/(?:[^\s/,;:'"()]+\/)+[^\s,;:'"()]*/g, '<path>')
+    .replace(/\(the variable [^)]*\)/g, '(the variable …)');
+}
+
+/**
+ * Errors grouped by their message, paths normalized, across every agent — a
+ * hook refusal or a tool failure the session kept running into with different
+ * inputs, which `findErrorLoops` (same input) cannot see. The prefix is long
+ * enough to keep each refusal's own reason ("...but this command runs awk...",
+ * "...is too complex to verify..."): one guard with several causes is several
+ * groups, never one line that invites one cause for all of them.
+ */
+export function findRepeatedErrors(agents, { minCount = 2, prefix = 160 } = {}) {
+  const groups = new Map();
+  for (const agent of agents) {
+    for (const c of agent.calls) {
+      if (!c.isError || !c.errorText) continue;
+      const key = `${c.name}: ${errorKeyText(c.errorText).slice(0, prefix)}`;
+      const g = groups.get(key) ?? { key, n: 0, agents: new Set() };
+      g.n++;
+      g.agents.add(agent.id);
+      groups.set(key, g);
+    }
+  }
+  return [...groups.values()]
+    .filter((g) => g.n >= minCount)
+    .map((g) => ({ key: g.key, n: g.n, agentCount: g.agents.size }))
+    .sort((a, b) => b.n - a.n);
+}
+
+// ── A run that spans several sessions ────────────────────────────────────────
+
+/**
+ * Of the run manifests (`[{ path, mtimeMs, sessions }]`, the files the settings'
+ * `runManifests` globs matched), the one that lists `sessionId` among more than
+ * one session; the newest by modification time when several do, the later path
+ * on a tie. Returns `{ path, sessions }` or null. A manifest whose `sessions` is
+ * not an array of strings is ignored.
+ */
+export function selectRun(manifests, sessionId) {
+  const spanning = manifests
+    .map((m) => ({ ...m, sessions: Array.isArray(m.sessions) ? m.sessions.filter((x) => typeof x === 'string') : [] }))
+    .filter((m) => m.sessions.length > 1 && m.sessions.includes(sessionId))
+    .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0) || (a.path < b.path ? 1 : -1));
+  return spanning.length ? { path: spanning[0].path, sessions: spanning[0].sessions } : null;
+}

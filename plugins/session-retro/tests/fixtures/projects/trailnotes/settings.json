@@ -1,0 +1,9 @@
+{
+  "runManifests": [
+    "runs/*/run.json"
+  ],
+  "scriptDirs": [
+    "scripts"
+  ],
+  "version": 1
+}

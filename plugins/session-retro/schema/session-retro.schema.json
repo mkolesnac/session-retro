@@ -1,0 +1,34 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "session-retro settings",
+  "description": "session-retro.json at the main tree's root, written by `session-retro setup`. A missing file means every default.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "description": "The settings format. This plugin reads and writes 1.",
+      "const": 1
+    },
+    "scriptDirs": {
+      "description": "The folders holding the project's committed tools, relative to the main tree. Default: whichever of scripts, tools and bin exist as tracked directories.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "runManifests": {
+      "description": "Globs, relative to the main tree, of JSON files whose top-level `sessions` array lists the sessions of one multi-session run.",
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "default": []
+    },
+    "instructions": {
+      "description": "The path, relative to the main tree, of the project's retro instructions file.",
+      "type": "string",
+      "minLength": 1,
+      "default": ".claude/session-retro.md"
+    }
+  }
+}

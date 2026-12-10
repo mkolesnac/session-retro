@@ -1,0 +1,607 @@
+/**
+ * Pure half of the cross-session pass in `profile.mjs`: which throwaway
+ * scripts a session wrote, what each one does, and which earlier sessions —
+ * or which committed script — already did the same thing.
+ *
+ * A session judged alone cannot see that a screenshot loop, a PDF fetcher or
+ * a database helper it wrote by hand is the twentieth of its kind: each copy
+ * is cheap, so no single session's retro ever proposes the shared script.
+ * The transcripts on disk hold every earlier session's scripts, so the
+ * profile compares against them.
+ *
+ * What counts as a throwaway script (`extractScripts`):
+ *   - a `Write` of a code file into a temporary place (scratchpad, /tmp,
+ *     $TMPDIR, /var/folders);
+ *   - a Bash heredoc written to such a file (`cat > "$TMPDIR/x.mjs" <<'EOF'`);
+ *   - an inline interpreter body: `node -e '…'`, `python3 -c '…'`, or a
+ *     heredoc fed straight to node / python / deno / bash.
+ * Bodies under `MIN_BODY_CHARS` are one-liners, not scripts, and are skipped.
+ *
+ * Two scripts are "the same kind" when they do the same things, not when
+ * they share a file name — names drift (`capture-copy3.js`) and hand-written
+ * helpers differ. `scriptTokens` reduces a body to what it calls: method and
+ * function calls (minus the helpers it declares itself), imported modules,
+ * command-line tools, URL hosts with the port dropped (every checkout has its
+ * own), the project's folders it names, and for SQL the tables it touches. Tokens are then
+ * weighted by rarity across sessions (`buildIdf`), so `map` and `push` count
+ * for nothing and `setViewportSize` counts for a lot; a token seen in only
+ * one session cannot match anything and is dropped, so a script's private
+ * names do not dilute its similarity.
+ */
+
+import { createHash } from 'node:crypto';
+
+import { SCRIPT_EXTENSIONS } from '../../lib/defaults.mjs';
+
+export const MIN_BODY_CHARS = 300;
+export const DEFAULT_THRESHOLD = 0.45;
+export const DEFAULT_COMMITTED_THRESHOLD = 0.6;
+
+const CODE_EXT = /\.(?:mjs|cjs|js|ts|py|sh|sql)$/i;
+const TEMP_PATH = /(?:\/scratchpad\/|^\/tmp\/|^\/private\/tmp\/|\$\{?TMPDIR\}?|^\/var\/folders\/|^\/private\/var\/folders\/)/;
+
+const basenameOf = (p) => String(p).replace(/["']/g, '').split('/').pop();
+
+/**
+ * The scripts one tool call wrote or ran. `call` is `{ name, input }` as in
+ * a transcript's tool_use block. Returns `[{ name, kind, body }]`, where
+ * `kind` is `file` (written to a temporary path) or `inline`.
+ */
+export function extractScripts(call) {
+  const i = call?.input ?? {};
+  const out = [];
+  if (call?.name === 'Write') {
+    const path = String(i.file_path ?? '');
+    if (CODE_EXT.test(path) && TEMP_PATH.test(path) && String(i.content ?? '').length >= MIN_BODY_CHARS) {
+      out.push({ name: basenameOf(path), kind: 'file', body: String(i.content) });
+    }
+    return out;
+  }
+  if (call?.name !== 'Bash') return out;
+  const cmd = String(i.command ?? '');
+
+  // Heredocs: the text before `<<` on the same line says where the body goes.
+  const heredoc = /<<-?\s*(['"]?)([A-Za-z_][\w]*)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g;
+  let m;
+  while ((m = heredoc.exec(cmd))) {
+    const lineStart = cmd.lastIndexOf('\n', m.index) + 1;
+    const prefix = cmd.slice(lineStart, m.index);
+    const body = m[3];
+    if (body.length < MIN_BODY_CHARS) continue;
+    const target = prefix.match(/\bcat\s*>>?\s*("?)([^"\s]+)\1\s*$/) ?? prefix.match(/\btee\s+("?)([^"\s]+)\1\s*$/);
+    if (target) {
+      if (CODE_EXT.test(target[2]) && TEMP_PATH.test(target[2])) out.push({ name: basenameOf(target[2]), kind: 'file', body });
+      continue;
+    }
+    const interp = prefix.match(/\b(node|python3?|deno|bash|sh|zsh|psql)\b/);
+    if (interp) out.push({ name: `${interp[1]} heredoc`, kind: 'inline', body });
+  }
+
+  // `node -e '…'` / `python3 -c "…"`: the body runs to the last matching quote.
+  const flag = /\b(node|python3?)\b[^\n|;&]*?\s-(?:e|c|-eval)\s+(['"])/g;
+  while ((m = flag.exec(cmd))) {
+    const start = m.index + m[0].length;
+    const end = cmd.lastIndexOf(m[2]);
+    if (end <= start) continue;
+    const body = cmd.slice(start, end);
+    if (body.length >= MIN_BODY_CHARS) out.push({ name: `${m[1]} ${m[1] === 'node' ? '-e' : '-c'}`, kind: 'inline', body });
+  }
+  return out;
+}
+
+/**
+ * Calls that say nothing about what a script is for: syntax that looks like a
+ * call, and the language's own string, collection, JSON, file and process
+ * plumbing. A script made only of these (read a file, regex it, write it
+ * back) is ordinary work, not a tool someone keeps rewriting, and two such
+ * scripts must not match on them.
+ */
+const GENERIC_CALLS = new Set(
+  `if for while switch catch function return typeof await async new super elif and or not
+  print len range str int float bool dict list set tuple open sorted isinstance enumerate zip type
+  require import resolve reject then finally all allSettled race
+  log error warn info debug dir table assert exit cwd argv env
+  readFileSync writeFileSync appendFileSync existsSync readdirSync statSync lstatSync mkdirSync rmSync unlinkSync renameSync copyFileSync
+  readFile writeFile readdir stat mkdir rm unlink rename copyFile join resolve dirname basename extname relative normalize
+  parse stringify keys values entries assign freeze fromEntries create defineProperty
+  map filter reduce forEach find findIndex findLast some every includes indexOf lastIndexOf push pop shift unshift splice slice
+  concat reverse sort flat flatMap fill at from isArray of keys
+  has get set add delete clear size
+  split replace replaceAll trim trimStart trimEnd match matchAll test exec search substring substr charAt charCodeAt
+  startsWith endsWith padStart padEnd repeat toLowerCase toUpperCase localeCompare normalize toString toFixed valueOf
+  String Number Boolean Array Object Set Map RegExp Error Date Math JSON Promise Symbol BigInt URL
+  parseInt parseFloat isNaN isFinite round floor ceil max min abs pow sqrt random now toISOString getTime
+  setTimeout clearTimeout setInterval encodeURIComponent decodeURIComponent
+  strip lstrip rstrip lower upper format append extend items update loads dumps load dump findall sub compile
+  group groups readlines read write close splitlines encode decode exists makedirs listdir walk glob startswith endswith`.split(/\s+/),
+);
+
+/**
+ * Modules every script imports; they say nothing about its purpose either.
+ * Nor does a relative import (`./lib.mjs`), which names a file only beside
+ * its importer — and turns a patch script that pastes code into a committed
+ * file into a lookalike of that file.
+ */
+const GENERIC_MODULES = new Set(['fs', 'fs/promises', 'path', 'os', 'url', 'util', 'child_process', 'process', 'sys', 're', 'json', 'pathlib', 'subprocess', 'collections', 'datetime', 'glob', 'itertools', 'functools']);
+
+/**
+ * What a script body does, as a set of tokens: `call:`, `mod:`, `cli:`,
+ * `host:`, `path:` and (for SQL) `table:`.
+ *
+ * `path:<dir>` names a folder of the project the script touches. A path-like
+ * string counts when it is repo-relative, or absolute under one of `roots` (the
+ * main tree and its worktrees); `<dir>` is its deepest tracked directory of at
+ * most three segments (`opts.trackedDirs`, the project's tracked directories).
+ * Without `trackedDirs` a script has no path tokens.
+ */
+export function scriptTokens(body, name = '', opts = {}) {
+  const { tokens, paths } = scriptFingerprint(body, name);
+  for (const t of pathTokens(paths, opts)) tokens.add(t);
+  return tokens;
+}
+
+/**
+ * A script's tokens without its path tokens, and the raw path-like strings it
+ * names (`paths`, distinct): the part that depends on nothing but the script, so
+ * it can be cached; `pathTokens` resolves the paths against a project.
+ */
+export function scriptFingerprint(body, name = '') {
+  // Comments are prose; a parenthesis in a sentence would read as a call.
+  const s = String(body ?? '')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:\w"'`\\])\/\/[^\n]*/g, '$1')
+    .replace(/^[ \t]*#(?!!)[^\n]*/gm, '');
+  const tokens = new Set();
+  const own = new Set();
+  for (const m of s.matchAll(/\b(?:function\*?|const|let|var|def|class)\s+([A-Za-z_$][\w$]*)/g)) own.add(m[1]);
+  for (const m of s.matchAll(/(^|[^\w$.])([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/g)) own.add(m[2]);
+
+  for (const m of s.matchAll(/(\.?)([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const fn = m[2];
+    if (GENERIC_CALLS.has(fn) || own.has(fn) || fn.length < 3) continue;
+    tokens.add(`call:${fn}`);
+  }
+  const addModule = (spec) => {
+    if (!GENERIC_MODULES.has(spec) && !spec.startsWith('.')) tokens.add(`mod:${spec}`);
+  };
+  for (const m of s.matchAll(/\bfrom\s+['"]([^'"]+)['"]|\brequire\(\s*['"]([^'"]+)['"]\s*\)|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g)) {
+    addModule((m[1] ?? m[2] ?? m[3]).replace(/^node:/, ''));
+  }
+  for (const m of s.matchAll(/^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/gm)) addModule((m[1] ?? m[2]).split('.')[0]);
+  for (const m of s.matchAll(/\b(playwright-cli|curl|wget|pdftotext|pdfinfo|pdftoppm|psql|jq|ffmpeg|magick|convert|sips|deno|wrangler|gh)\b/g)) {
+    tokens.add(`cli:${m[1]}`);
+  }
+  for (const m of s.matchAll(/\bnpx\s+([\w@/.-]+)(?:\s+([a-z][\w-]*))?/g)) tokens.add(`cli:${m[1]}${m[2] ? ` ${m[2]}` : ''}`);
+  for (const m of s.matchAll(/\bgit\s+([a-z][\w-]*)/g)) tokens.add(`cli:git ${m[1]}`);
+  for (const m of s.matchAll(/https?:\/\/([A-Za-z0-9.-]+)/g)) tokens.add(`host:${m[1].toLowerCase()}`);
+  const paths = new Set();
+  for (const m of s.matchAll(PATH_LIKE_RE)) {
+    const p = m[1].replace(/[.,;:]+$/, '');
+    if (p.includes('/') && !p.split('/').includes('..')) paths.add(p);
+  }
+  if (/\.sql$/i.test(name) || /\bpsql\b/.test(name)) {
+    for (const m of s.matchAll(/\b(?:from|join|update|into)\s+(?:public\.)?([a-z_][a-z0-9_]*)/gi)) tokens.add(`table:${m[1].toLowerCase()}`);
+  }
+  return { tokens, paths: [...paths].sort() };
+}
+
+/** A path-like string: slash-separated name characters, not the tail of a URL or a longer word. */
+const PATH_LIKE_RE = /(?<![\w.:/@~-])((?:\$\{?\w+\}?)?\/?(?:[\w@.-]+\/)+[\w@.-]*)/g;
+
+/** The git worktree folders Claude Code makes inside a project: `<root>/.claude/worktrees/<name>/…`. */
+const WORKTREE_IN_ROOT_RE = /^(.*?)\/\.claude\/worktrees\/[^/]+(?:\/(.*))?$/;
+
+/**
+ * A path made relative to the project: an absolute one must lie under one of `roots`
+ * (or a `.claude/worktrees/<name>` folder of one); a relative one loses a leading
+ * `./` and `../`. Null for any other absolute path.
+ */
+export function projectRelative(path, roots = []) {
+  // A path built on a shell variable (`$ROOT/dir/x`): the variable is taken to hold a project root.
+  const viaVariable = /^\$\{?\w+\}?\/(.*)$/.exec(path);
+  if (viaVariable) return viaVariable[1];
+  if (!path.startsWith('/')) return path.replace(/^(?:\.\.?\/)+/, '');
+  const wt = WORKTREE_IN_ROOT_RE.exec(path);
+  if (wt && roots.includes(wt[1])) return wt[2] ?? '';
+  for (const root of [...roots].sort((a, b) => b.length - a.length)) {
+    if (path === root) return '';
+    if (path.startsWith(`${root}/`)) return path.slice(root.length + 1);
+  }
+  return null;
+}
+
+/**
+ * The `path:<dir>` token of one path-like string: its deepest tracked directory of
+ * at most three segments, or null (outside the project, not under a tracked directory).
+ */
+export function pathToken(path, { trackedDirs, roots = [] } = {}) {
+  if (!trackedDirs) return null;
+  const rel = projectRelative(path, roots);
+  if (!rel) return null;
+  const segs = rel.split('/').filter((x) => x !== '' && x !== '.');
+  for (let n = Math.min(3, segs.length); n >= 1; n--) {
+    const dir = segs.slice(0, n).join('/');
+    if (trackedDirs.has(dir)) return `path:${dir}`;
+  }
+  return null;
+}
+
+/** The distinct path tokens of a list of path-like strings. */
+export function pathTokens(paths, opts) {
+  const out = new Set();
+  for (const p of paths ?? []) {
+    const t = pathToken(p, opts);
+    if (t) out.add(t);
+  }
+  return out;
+}
+
+/**
+ * Inverse document frequency per token, counted over `units` — one entry per
+ * session (and per committed script), each `{ id, tokens: Iterable }`. A
+ * token present in fewer than two units cannot link two of them and is left
+ * out, as is one present in more than `maxShare` of them (it says nothing).
+ */
+export function buildIdf(units, { maxShare = 0.4 } = {}) {
+  const df = new Map();
+  for (const u of units) for (const t of new Set(u.tokens)) df.set(t, (df.get(t) ?? 0) + 1);
+  const n = units.length;
+  const idf = new Map();
+  for (const [t, d] of df) {
+    if (d < 2 || d > Math.max(2, n * maxShare)) continue;
+    idf.set(t, Math.log(n / d));
+  }
+  return idf;
+}
+
+/**
+ * Weighted Jaccard of two token sets under `idf`; tokens without a weight are
+ * ignored. Below `minShared` common tokens it is 0: one shared repository
+ * path or one shared call is a coincidence, not the same script.
+ */
+export function similarity(a, b, idf, { minShared = 2 } = {}) {
+  let inter = 0;
+  let union = 0;
+  let shared = 0;
+  const seen = new Set();
+  for (const t of a) {
+    const w = idf.get(t);
+    if (w === undefined) continue;
+    seen.add(t);
+    union += w;
+    if (b.has(t)) {
+      inter += w;
+      shared++;
+    }
+  }
+  for (const t of b) {
+    if (seen.has(t)) continue;
+    const w = idf.get(t);
+    if (w !== undefined) union += w;
+  }
+  return union && shared >= minShared ? inter / union : 0;
+}
+
+/**
+ * How much of `a`'s weight `b` also carries — for a throwaway script against
+ * a committed tool, which does more than any one script and would score low
+ * on a symmetric measure although it covers everything the script does.
+ */
+export function containment(a, b, idf, { minShared = 2 } = {}) {
+  let inter = 0;
+  let total = 0;
+  let shared = 0;
+  for (const t of a) {
+    const w = idf.get(t);
+    if (w === undefined) continue;
+    total += w;
+    if (b.has(t)) {
+      inter += w;
+      shared++;
+    }
+  }
+  return total && shared >= minShared ? inter / total : 0;
+}
+
+/**
+ * A one-line "does:" description of a group of scripts: the weighted tokens
+ * most of its members share, then the rarest.
+ */
+export function topTokens(members, idf, n = 6) {
+  const count = new Map();
+  for (const m of members) for (const t of m) if (idf.has(t)) count.set(t, (count.get(t) ?? 0) + 1);
+  return [...count.keys()]
+    .sort((x, y) => count.get(y) - count.get(x) || idf.get(y) - idf.get(x) || x.localeCompare(y))
+    .slice(0, n);
+}
+
+/**
+ * Groups the current session's scripts by similarity (single linkage), then
+ * finds for each group the earlier sessions with a script of the same kind
+ * (similarity ≥ `threshold`) and the committed scripts that already do most
+ * of what it does (containment ≥ `committedThreshold`).
+ *
+ *   current:   [{ name, kind, agent, ts, tokens: Set }]
+ *   history:   [{ session, name, kind, agent, ts, path, tokens: Set }]
+ *   committed: [{ path, tokens: Set }]
+ *
+ * Returns groups ordered by how many earlier sessions repeat them.
+ */
+export function matchScriptHistory(current, history, committed, { threshold = DEFAULT_THRESHOLD, committedThreshold = DEFAULT_COMMITTED_THRESHOLD } = {}) {
+  const units = [];
+  const bySession = new Map();
+  for (const h of [...history, ...current.map((c) => ({ ...c, session: '__current__' }))]) {
+    const set = bySession.get(h.session) ?? new Set();
+    for (const t of h.tokens) set.add(t);
+    bySession.set(h.session, set);
+  }
+  for (const [id, tokens] of bySession) units.push({ id, tokens });
+  for (const c of committed) units.push({ id: c.path, tokens: c.tokens });
+  const idf = buildIdf(units);
+
+  // Versions of one script inside the current session (capture.js,
+  // capture2.js …) form one group: each joins the first group whose first
+  // script it resembles. Joining on any member instead chains unrelated
+  // scripts together through a run of small overlaps.
+  const groups = [];
+  for (const c of current) {
+    if (![...c.tokens].some((t) => idf.has(t))) continue; // nothing distinctive to match on
+    const g = groups.find((members) => similarity(members[0].tokens, c.tokens, idf) >= threshold);
+    if (g) g.push(c);
+    else groups.push([c]);
+  }
+
+  const out = [];
+  for (const members of groups) {
+    const best = (cand) => Math.max(...members.map((m) => similarity(m.tokens, cand, idf)));
+    const earlier = new Map();
+    for (const h of history) {
+      const score = best(h.tokens);
+      if (score < threshold) continue;
+      const prev = earlier.get(h.session);
+      if (!prev || score > prev.score) earlier.set(h.session, { session: h.session, name: h.name, ts: h.ts, agent: h.agent, path: h.path, score });
+    }
+    const covered = (cand) => Math.max(...members.map((m) => containment(m.tokens, cand, idf)));
+    const lookalikes = committed
+      .map((c) => ({ path: c.path, score: covered(c.tokens) }))
+      .filter((c) => c.score >= committedThreshold)
+      .sort((a, b) => b.score - a.score);
+    out.push({
+      names: [...new Set(members.map((m) => m.name))],
+      count: members.length,
+      does: topTokens(members.map((m) => m.tokens), idf),
+      earlierSessions: [...earlier.values()].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0)),
+      committed: lookalikes,
+    });
+  }
+  return out.sort((a, b) => b.earlierSessions.length - a.earlierSessions.length || b.count - a.count);
+}
+
+// ── Committed scripts by wall time ───────────────────────────────────────────
+//
+// The other kind of cross-session waste: a committed script every run waits on.
+// A slow script costs minutes but almost no tokens (the agent only waits), so
+// a token-ranked profile never surfaces it, and each session's share of it looks
+// small. Added up over the last 30 days it is the evidence for profiling the
+// script once.
+
+const SCRIPT_EXT = `(?:${SCRIPT_EXTENSIONS.join('|')})`;
+
+/** Path-like words ending in a script extension, each in command position or after a quote or `=`. */
+const SCRIPT_PATH_RE = new RegExp(`(?:^|[\\s'"=(])((?:\\$\\{?\\w+\\}?)?(?:\\/?[\\w@.-]+\\/)*[\\w@.-]+\\.${SCRIPT_EXT})(?=$|[\\s'";|&)])`, 'g');
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * What `committedScriptOf` knows of a project:
+ *   scriptDirs   the project's script folders (settings -> scriptDirs), relative
+ *   dispatchers  the names of the installed plugins' dispatchers (lib/plugins.mjs)
+ *   roots        absolute paths of the main tree and its worktrees
+ */
+const toolReCache = new Map();
+function dispatcherRe(dispatchers) {
+  if (!dispatchers?.length) return null;
+  const key = dispatchers.join('\0');
+  if (!toolReCache.has(key)) {
+    // The dispatcher in command position: at the start or after `;`, `&`, `|` or `(`, behind any
+    // `VAR=value` prefixes, bare or by its path. Only the tool is kept, so `image generate` and
+    // `image animate` count as one tool. A mention that is not a call (`grep <name> ...`,
+    // `<name>.json`, `/<name>:<skill>`) does not match.
+    const names = dispatchers.map(escapeRe).join('|');
+    toolReCache.set(
+      key,
+      new RegExp(`(?:^|[;&|(])\\s*(?:[A-Za-z_]\\w*=(?:"[^"]*"|'[^']*'|[^\\s;&|()]*)\\s+)*(?:[^\\s;&|()'"]*\\/)?(${names})[ \\t]+([a-z][\\w-]*)(?=$|[\\s'";|&)])`),
+    );
+  }
+  return toolReCache.get(key);
+}
+
+/**
+ * The committed script a Bash command runs: the first tracked script it names
+ * under one of `scriptDirs` (a relative path, or an absolute one from any checkout
+ * or worktree of the project), or the first `<dispatcher> <tool>` it calls (an
+ * installed plugin's tools are committed tools too, reached through its
+ * dispatcher): or null. A command chaining several scripts is counted under its
+ * first, since the time of a Bash call cannot be split between the scripts it ran.
+ */
+export function committedScriptOf(command, { scriptDirs = [], dispatchers = [], roots = [] } = {}) {
+  if (typeof command !== 'string') return null;
+  const dirs = scriptDirs.map((d) => d.replace(/\/+$/, ''));
+  let script = null;
+  if (dirs.length) {
+    for (const m of command.matchAll(SCRIPT_PATH_RE)) {
+      const rel = projectRelative(m[1], roots);
+      if (rel && dirs.some((d) => rel.startsWith(`${d}/`))) {
+        script = { index: m.index, path: rel };
+        break;
+      }
+    }
+  }
+  const re = dispatcherRe(dispatchers);
+  const tool = re ? re.exec(command) : null;
+  if (script && (!tool || script.index <= tool.index)) return script.path;
+  return tool ? `${tool[1]} ${tool[2]}` : null;
+}
+
+/**
+ * Wall time per committed script across sessions: calls, sessions, total, median
+ * and longest, and what the given sessions spent on it, ranked by total. `calls`
+ * are `{ script, session, ms }`, a background call (no wait) included as what it
+ * cost the run, which is close to nothing.
+ */
+export function scriptTimeTable(calls, currentSessions = new Set()) {
+  const by = new Map();
+  for (const c of calls) {
+    if (!c?.script || !Number.isFinite(c.ms)) continue;
+    let row = by.get(c.script);
+    if (!row) {
+      row = { script: c.script, calls: 0, totalMs: 0, maxMs: 0, sessions: new Set(), durations: [], currentCalls: 0, currentMs: 0 };
+      by.set(c.script, row);
+    }
+    row.calls += 1;
+    row.totalMs += c.ms;
+    row.maxMs = Math.max(row.maxMs, c.ms);
+    row.sessions.add(c.session);
+    row.durations.push(c.ms);
+    if (currentSessions.has(c.session)) {
+      row.currentCalls += 1;
+      row.currentMs += c.ms;
+    }
+  }
+  return [...by.values()]
+    .map((r) => {
+      const d = r.durations.sort((a, b) => a - b);
+      const mid = Math.floor(d.length / 2);
+      const medianMs = d.length % 2 ? d[mid] : (d[mid - 1] + d[mid]) / 2;
+      return {
+        script: r.script,
+        calls: r.calls,
+        sessions: r.sessions.size,
+        totalMs: r.totalMs,
+        medianMs,
+        maxMs: r.maxMs,
+        currentCalls: r.currentCalls,
+        currentMs: r.currentMs,
+      };
+    })
+    .sort((a, b) => b.totalMs - a.totalMs);
+}
+
+// ── The same external input, fetched again in session after session ──────────
+//
+// A third kind of cross-session waste: a committed script run against the same
+// outside page or service in one session after another, its output kept by
+// nothing, so every run makes it afresh. Each run is cheap and the script is
+// the shared tool, so neither the token ranking, the throwaway-script history
+// nor the wall-time table points at it.
+
+const URL_RE = /\bhttps?:\/\/[^\s'"`<>()|;&]+/g;
+const LOCAL_HOST_RE = /^(?:localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[::1\]|::1)$/i;
+
+/** `host/path` of a URL, `www.` and the trailing slash dropped, query kept off; null for a local or unreadable one. */
+function normalizeTarget(raw) {
+  let u;
+  try {
+    u = new URL(raw.replace(/[.,]+$/, ''));
+  } catch {
+    return null;
+  }
+  if (LOCAL_HOST_RE.test(u.hostname)) return null;
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const path = u.pathname.replace(/\/+$/, '') || '/';
+  return `${host}${path}`;
+}
+
+/**
+ * The outside pages or services a Bash command points a script at: every
+ * non-local http(s) URL in it, and with `--base <url> --pages a,b` each page
+ * under that base. Sorted, each once; empty for a command that reaches nothing
+ * outside this machine.
+ */
+export function externalTargetsOf(command) {
+  if (typeof command !== 'string') return [];
+  const out = new Set();
+  for (const m of command.match(URL_RE) ?? []) {
+    const t = normalizeTarget(m);
+    if (t) out.add(t);
+  }
+  const base = /--base[=\s]+['"]?(https?:\/\/[^\s'"]+)/.exec(command)?.[1];
+  const pages = /--pages[=\s]+['"]?([^\s'"]+)/.exec(command)?.[1];
+  if (base && pages && normalizeTarget(base)) {
+    out.delete(normalizeTarget(base));
+    for (const p of pages.split(',').filter(Boolean)) {
+      let full;
+      try {
+        full = new URL(p, base.endsWith('/') ? base : `${base}/`).href;
+      } catch {
+        continue;
+      }
+      const t = normalizeTarget(full);
+      if (t) out.add(t);
+    }
+  }
+  return [...out].sort();
+}
+
+/**
+ * The same committed script pointed at the same outside target in at least
+ * `minSessions` sessions: script, target, sessions, calls, wall time, the first
+ * and last day, and what the given sessions did of it — ranked by sessions, then
+ * wall time. `calls` are `{ script, session, ts, ms, targets }`.
+ */
+export function repeatedExternalInputs(calls, currentSessions = new Set(), { minSessions = 3 } = {}) {
+  const by = new Map();
+  for (const c of calls) {
+    if (!c?.script || !Array.isArray(c.targets)) continue;
+    for (const target of c.targets) {
+      const key = `${c.script} ${target}`;
+      let row = by.get(key);
+      if (!row) {
+        row = { script: c.script, target, calls: 0, totalMs: 0, sessions: new Set(), firstTs: Infinity, lastTs: -Infinity, currentCalls: 0 };
+        by.set(key, row);
+      }
+      row.calls += 1;
+      row.totalMs += Number.isFinite(c.ms) ? c.ms : 0;
+      row.sessions.add(c.session);
+      if (Number.isFinite(c.ts)) {
+        row.firstTs = Math.min(row.firstTs, c.ts);
+        row.lastTs = Math.max(row.lastTs, c.ts);
+      }
+      if (currentSessions.has(c.session)) row.currentCalls += 1;
+    }
+  }
+  return [...by.values()]
+    .filter((r) => r.sessions.size >= minSessions)
+    .map((r) => ({
+      script: r.script,
+      target: r.target,
+      calls: r.calls,
+      sessions: r.sessions.size,
+      totalMs: r.totalMs,
+      firstTs: Number.isFinite(r.firstTs) ? r.firstTs : null,
+      lastTs: Number.isFinite(r.lastTs) ? r.lastTs : null,
+      currentCalls: r.currentCalls,
+    }))
+    .sort((a, b) => b.sessions - a.sessions || b.totalMs - a.totalMs);
+}
+
+// ── The cache of what each transcript wrote ──────────────────────────────────
+
+/** Bump when the cached entries change shape. */
+export const CACHE_FORMAT = 2;
+
+/**
+ * The key a cache of per-transcript results is valid for: the fingerprint code
+ * (`source`) and every input that changes what a transcript yields (the script
+ * folders and dispatchers decide which Bash calls are committed tools, the main
+ * tree which absolute paths are the project's). A different key rebuilds the cache.
+ */
+export function historyCacheKey({ source, scriptDirs = [], dispatchers = [], mainTree = '' }) {
+  return createHash('sha1')
+    .update(String(CACHE_FORMAT))
+    .update('\0')
+    .update(source)
+    .update('\0')
+    .update(JSON.stringify([[...scriptDirs].sort(), [...dispatchers].sort(), mainTree]))
+    .digest('hex');
+}

@@ -1,0 +1,199 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  briefOverlap,
+  callKey,
+  findErrorLoops,
+  errorKeyText,
+  findRepeatedErrors,
+  findRepeats,
+  normalizeCommand,
+  normalizeUrl,
+  profileTranscript,
+  promptText,
+  selectRun,
+  usageBuckets,
+  weightedCost,
+} from './sessionLib.mjs';
+
+const usage = { input_tokens: 10, cache_creation_input_tokens: 100, cache_read_input_tokens: 1000, output_tokens: 20 };
+
+function assistant(id, content, ts = '2025-03-04T10:00:00Z') {
+  return JSON.stringify({ type: 'assistant', timestamp: ts, message: { id, model: 'model-large', usage, content } });
+}
+function toolResult(toolUseId, text, ts = '2025-03-04T10:00:05Z', isError = false) {
+  return JSON.stringify({
+    type: 'user',
+    timestamp: ts,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content: text, is_error: isError }] },
+  });
+}
+
+describe('usageBuckets / weightedCost', () => {
+  it('treats an unsplit cache write as 5-minute', () => {
+    expect(usageBuckets(usage)).toEqual({ input: 10, cacheWrite5m: 100, cacheWrite1h: 0, cacheRead: 1000, output: 20 });
+  });
+  it('uses the reported 1 h split', () => {
+    const b = usageBuckets({ ...usage, cache_creation: { ephemeral_1h_input_tokens: 100, ephemeral_5m_input_tokens: 0 } });
+    expect(b.cacheWrite1h).toBe(100);
+    expect(b.cacheWrite5m).toBe(0);
+    expect(weightedCost(b)).toBe(10 + 200 + 100 + 100);
+  });
+});
+
+describe('profileTranscript', () => {
+  it('counts usage once per message id although a response spans several lines', () => {
+    const p = profileTranscript([
+      assistant('m1', [{ type: 'text', text: 'hi' }]),
+      assistant('m1', [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/a' } }]),
+      toolResult('t1', 'x'.repeat(50)),
+    ]);
+    expect(p.turns).toBe(1);
+    expect(p.usage.cacheRead).toBe(1000);
+    expect(p.calls).toHaveLength(1);
+    expect(p.calls[0].resultChars).toBe(50);
+    expect(p.calls[0].durationMs).toBe(5000);
+  });
+
+  it('records error text, hook blocks and compactions; skips broken lines', () => {
+    const p = profileTranscript([
+      '{"truncated',
+      assistant('m1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }]),
+      toolResult('t1', 'BLOCKED: nope', undefined, true),
+      JSON.stringify({ type: 'attachment', attachment: { type: 'hook_blocking_error', hookName: 'Stop', blockingError: { blockingError: 'audit first' } } }),
+      JSON.stringify({ type: 'system', subtype: 'compact_boundary' }),
+    ]);
+    expect(p.calls[0].isError).toBe(true);
+    expect(p.calls[0].errorText).toBe('BLOCKED: nope');
+    expect(p.hookBlocks).toBe(1);
+    expect(p.hookBlockSamples[0]).toBe('Stop: audit first');
+    expect(p.compactions).toBe(1);
+  });
+
+  it('keeps every prompt in order, the first as firstPrompt, and skips meta lines and tool results', () => {
+    const say = (content, ts, extra = {}) => JSON.stringify({ type: 'user', timestamp: ts, message: { role: 'user', content }, ...extra });
+    const p = profileTranscript([
+      say('fix the trail map', '2025-03-04T10:00:00Z'),
+      say('<system-reminder>ctx</system-reminder>', '2025-03-04T10:00:01Z', { isMeta: true }),
+      assistant('m1', [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/a' } }], '2025-03-04T10:00:02Z'),
+      toolResult('t1', 'body', '2025-03-04T10:00:03Z'),
+      say([{ type: 'text', text: 'no, revert that' }], '2025-03-04T10:05:00Z'),
+    ]);
+    expect(p.firstPrompt).toBe('fix the trail map');
+    expect(p.prompts.map((x) => x.text)).toEqual(['fix the trail map', 'no, revert that']);
+    expect(p.prompts[1].ts).toBe(Date.parse('2025-03-04T10:05:00Z'));
+  });
+});
+
+describe('promptText', () => {
+  it('cuts injected reminders out of a typed message', () => {
+    expect(promptText([{ type: 'text', text: '<system-reminder>a\nb</system-reminder>' }, { type: 'text', text: 'that is wrong' }])).toBe('that is wrong');
+  });
+  it('is null for a tool result, a reminder alone, or a local-command echo', () => {
+    expect(promptText([{ type: 'tool_result', tool_use_id: 't', content: 'x' }])).toBeNull();
+    expect(promptText('<system-reminder>only</system-reminder>')).toBeNull();
+    expect(promptText('<local-command-stdout>ok</local-command-stdout>')).toBeNull();
+  });
+});
+
+describe('normalisation', () => {
+  it('drops fragment, trailing slash and tracking params from URLs', () => {
+    expect(normalizeUrl('https://Maps.Example.org/a/?utm_source=x#top')).toBe('https://maps.example.org/a');
+  });
+  it('makes reruns of one command compare equal', () => {
+    expect(normalizeCommand('cd /repo && node x.mjs --a 1 > /tmp/out.txt 2>&1')).toBe('node x.mjs --a 1');
+    expect(normalizeCommand('FOO=1 npx vitest run a.test.ts | tail -20')).toBe('npx vitest run a.test.ts');
+  });
+  it('classifies fetches, type checks, test runs and sleeps, and ignores edits', () => {
+    expect(callKey({ name: 'Bash', input: { command: 'curl -s https://maps.example.org/a' } }).kind).toBe('bash-fetch');
+    expect(callKey({ name: 'Bash', input: { command: 'npx tsc --noEmit -p .' } }).kind).toBe('bash-typecheck');
+    expect(callKey({ name: 'Bash', input: { command: 'npm run test' } }).kind).toBe('bash-test');
+    expect(callKey({ name: 'Bash', input: { command: 'sleep 30' } }).kind).toBe('bash-sleep');
+    expect(callKey({ name: 'Bash', input: { command: 'node scripts/export/notes.mjs' } }).kind).toBe('bash');
+    expect(callKey({ name: 'Edit', input: {} })).toBeNull();
+  });
+});
+
+describe('findRepeats', () => {
+  const call = (name, input, resultChars) => ({ name, input, resultChars, durationMs: 0 });
+  it('reports a fetch shared by two agents and counts only the repetition', () => {
+    const agents = [
+      { id: 'a', calls: [call('WebFetch', { url: 'https://x.example/p' }, 100)] },
+      { id: 'b', calls: [call('WebFetch', { url: 'https://x.example/p/' }, 100)] },
+      { id: 'c', calls: [call('WebFetch', { url: 'https://x.example/other' }, 100)] },
+    ];
+    const r = findRepeats(agents);
+    expect(r).toHaveLength(1);
+    expect(r[0]).toMatchObject({ kind: 'web-fetch', calls: 2, agentCount: 2, repeatedChars: 100 });
+  });
+  it('reports a call repeated three times inside one agent', () => {
+    const r = findRepeats([{ id: 'a', calls: [1, 2, 3].map(() => call('Read', { file_path: '/f' }, 10)) }]);
+    expect(r[0]).toMatchObject({ kind: 'read', calls: 3, agentCount: 1 });
+  });
+});
+
+describe('errors', () => {
+  const err = (text, input = { command: 'git status' }) => ({ name: 'Bash', input, isError: true, errorText: text });
+  it('finds the same failing call run three times', () => {
+    expect(findErrorLoops({ calls: [err('x'), err('x'), err('x')] })).toHaveLength(1);
+    expect(findErrorLoops({ calls: [err('x'), err('x')] })).toHaveLength(0);
+  });
+  it('groups one refusal hit with different inputs across agents', () => {
+    const agents = [
+      { id: 'a', calls: [err('isolated in the checkout', { command: 'git a' }), err('isolated in the checkout', { command: 'git b' })] },
+      { id: 'b', calls: [err('isolated in the checkout', { command: 'git c' })] },
+    ];
+    expect(findRepeatedErrors(agents)).toEqual([{ key: 'Bash: isolated in the checkout', n: 3, agentCount: 2 }]);
+  });
+  it('splits one guard by the reason after its path, with paths normalized', () => {
+    const refusal = (tree, reason) =>
+      err(`This session is isolated in the checkout /home/ann/notes/.trees/${tree}, but this command ${reason}. Refusing to run it.`);
+    const agents = [
+      { id: 'a', calls: [refusal('one', 'is too complex to verify'), refusal('two-longer-name', 'is too complex to verify')] },
+      { id: 'b', calls: [refusal('one', 'runs awk with a program'), refusal('one', 'runs awk with a program'), refusal('one', 'redirects git')] },
+    ];
+    const groups = findRepeatedErrors(agents);
+    expect(groups.map((g) => [g.n, g.agentCount])).toEqual([
+      [2, 1],
+      [2, 1],
+    ]);
+    expect(groups[0].key).toContain('checkout <path>, but this command');
+    expect(groups.some((g) => g.key.includes('too complex'))).toBe(true);
+    expect(groups.some((g) => g.key.includes('runs awk'))).toBe(true);
+  });
+  it('normalizes absolute paths in error text', () => {
+    expect(errorKeyText('cannot read /home/ann/b/c.ts: no such file')).toBe('cannot read <path>: no such file');
+    expect(errorKeyText('runs npx with a value computed at runtime (the variable CACHE_DIR) inside')).toBe(
+      'runs npx with a value computed at runtime (the variable …) inside',
+    );
+  });
+});
+
+describe('briefOverlap', () => {
+  it('is 1 for identical briefs and 0 for unrelated ones', () => {
+    const a = 'check every trail marker in section four against the current surveyed route of the ridge';
+    expect(briefOverlap(a, a)).toBe(1);
+    expect(briefOverlap(a, 'open the settings page on a fresh install and photograph each state shown there')).toBe(0);
+  });
+});
+
+describe('selectRun', () => {
+  const m = (path, mtimeMs, sessions) => ({ path, mtimeMs, sessions });
+  it('takes the newest manifest that lists the session with at least one other', () => {
+    const manifests = [
+      m('runs/a/run.json', 100, ['s1', 's2']),
+      m('runs/b/run.json', 300, ['s1', 's3', 's4']),
+      m('runs/c/run.json', 500, ['s1']),
+      m('runs/d/run.json', 400, ['s9', 's8']),
+    ];
+    expect(selectRun(manifests, 's1')).toEqual({ path: 'runs/b/run.json', sessions: ['s1', 's3', 's4'] });
+  });
+  it('breaks a tie on modification time by the later path', () => {
+    expect(selectRun([m('runs/a.json', 1, ['s1', 's2']), m('runs/b.json', 1, ['s1', 's3'])], 's1').path).toBe('runs/b.json');
+  });
+  it('is null when no manifest spans, and ignores a manifest whose sessions is not a list of ids', () => {
+    expect(selectRun([m('runs/a.json', 1, ['s1'])], 's1')).toBeNull();
+    expect(selectRun([m('runs/a.json', 1, 'oops'), m('runs/b.json', 1, undefined), m('runs/c.json', 1, [1, 2])], 's1')).toBeNull();
+    expect(selectRun([], 's1')).toBeNull();
+  });
+});

@@ -1,0 +1,315 @@
+import { describe, expect, it, test } from 'vitest';
+
+import {
+  buildIdf,
+  CACHE_FORMAT,
+  committedScriptOf,
+  containment,
+  externalTargetsOf,
+  extractScripts,
+  historyCacheKey,
+  matchScriptHistory,
+  MIN_BODY_CHARS,
+  pathToken,
+  pathTokens,
+  projectRelative,
+  repeatedExternalInputs,
+  scriptFingerprint,
+  scriptTimeTable,
+  scriptTokens,
+  similarity,
+} from './scriptHistoryLib.mjs';
+
+const pad = (s) => `${s}\n${'// filler\n'.repeat(Math.ceil(MIN_BODY_CHARS / 10))}`;
+
+const SHOT = pad(`async page => {
+  const B = 'http://localhost:4100';
+  const go = async (p) => page.goto(B + p, { waitUntil: 'networkidle' });
+  for (const [w, h] of [[1366, 768], [1920, 1080]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await go('/');
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: '/tmp/x.png', fullPage: true });
+  }
+}`);
+
+describe('extractScripts', () => {
+  it('takes a code file written to a temporary place, not one in the repo or a short one', () => {
+    expect(extractScripts({ name: 'Write', input: { file_path: '/private/tmp/claude-501/x/scratchpad/shots.js', content: SHOT } })).toEqual([
+      { name: 'shots.js', kind: 'file', body: SHOT },
+    ]);
+    expect(extractScripts({ name: 'Write', input: { file_path: '/home/ann/notes/scripts/shots.js', content: SHOT } })).toEqual([]);
+    expect(extractScripts({ name: 'Write', input: { file_path: '/tmp/notes.md', content: SHOT } })).toEqual([]);
+    expect(extractScripts({ name: 'Write', input: { file_path: '/tmp/a.js', content: 'x()' } })).toEqual([]);
+  });
+
+  it('takes a heredoc written to a temporary file or fed to an interpreter', () => {
+    const toFile = extractScripts({ name: 'Bash', input: { command: `cat > "$TMPDIR/scan.mjs" <<'EOF'\n${SHOT}\nEOF\nnode "$TMPDIR/scan.mjs"` } });
+    expect(toFile).toEqual([{ name: 'scan.mjs', kind: 'file', body: SHOT }]);
+    const inline = extractScripts({ name: 'Bash', input: { command: `cd /repo && python3 - <<'EOF'\n${SHOT}\nEOF` } });
+    expect(inline.map((s) => [s.name, s.kind])).toEqual([['python3 heredoc', 'inline']]);
+    expect(extractScripts({ name: 'Bash', input: { command: `cat > src/a.ts <<'EOF'\n${SHOT}\nEOF` } })).toEqual([]);
+  });
+
+  it('takes a long node -e body and skips a short one', () => {
+    const [s] = extractScripts({ name: 'Bash', input: { command: `node -e '${SHOT}' | head` } });
+    expect(s.name).toBe('node -e');
+    expect(s.body).toBe(SHOT);
+    expect(extractScripts({ name: 'Bash', input: { command: `node -e 'console.log(1)'` } })).toEqual([]);
+  });
+});
+
+describe('scriptTokens', () => {
+  it('keeps what the script does and drops plumbing, its own helpers, comments and ports', () => {
+    const t = scriptTokens(SHOT);
+    expect(t).toEqual(new Set(['call:goto', 'call:setViewportSize', 'call:waitForTimeout', 'call:screenshot', 'host:localhost']));
+  });
+
+  it('records modules, tools and SQL tables, but not relative or standard modules', () => {
+    const t = scriptTokens(
+      `import sharp from 'sharp';\nimport { x } from './lib.mjs';\nimport fs from 'node:fs';\nexecSync('npx prisma migrate deploy');\nfs.readFileSync('app/notes/a.ts');`,
+    );
+    expect([...t].sort()).toEqual(['call:execSync', 'cli:prisma migrate', 'mod:sharp']);
+    expect(scriptTokens('select * from public.trails t join trail_marks m on true', 'q.sql')).toEqual(new Set(['table:trails', 'table:trail_marks']));
+  });
+
+  it('adds a path token for a tracked folder the script names, and none without the tracked folders', () => {
+    const body = `fs.readFileSync('app/notes/list/a.ts');\nfs.readFileSync('docs/guide/intro.md');`;
+    const trackedDirs = new Set(['app', 'app/notes', 'app/notes/list', 'docs', 'docs/guide']);
+    expect(scriptTokens(body, 'x.mjs', { trackedDirs, roots: [] })).toEqual(new Set(['path:app/notes/list', 'path:docs/guide']));
+    expect([...scriptTokens(body, 'x.mjs')].filter((t) => t.startsWith('path:'))).toEqual([]);
+  });
+
+  it('scriptFingerprint keeps the raw paths apart from the tokens, so the paths can be resolved later', () => {
+    const f = scriptFingerprint(`read('app/notes/a.ts'); read('../escape/x'); fetch('https://maps.example.org/a/b');`);
+    expect(f.paths).toEqual(['app/notes/a.ts']);
+    expect([...f.tokens].filter((t) => t.startsWith('path:'))).toEqual([]);
+  });
+});
+
+describe('path tokens', () => {
+  const trackedDirs = new Set(['app', 'app/notes', 'app/notes/list', 'app/notes/list/rows', 'scripts', 'scripts/export', 'docs', '.tools', '.tools/hooks']);
+  const roots = ['/home/ann/notes', '/home/ann/notes-wt'];
+
+  it('is the deepest tracked folder of at most three segments', () => {
+    expect(pathToken('app/notes/list/rows/a.ts', { trackedDirs })).toBe('path:app/notes/list');
+    expect(pathToken('app/notes/a.ts', { trackedDirs })).toBe('path:app/notes');
+    expect(pathToken('app/notes', { trackedDirs })).toBe('path:app/notes');
+    expect(pathToken('app/other/a.ts', { trackedDirs })).toBe('path:app');
+    expect(pathToken('scripts/export/notes.mjs', { trackedDirs })).toBe('path:scripts/export');
+    expect(pathToken('.tools/hooks/guard.sh', { trackedDirs })).toBe('path:.tools/hooks');
+  });
+
+  it('is none for a file in the project root, an untracked folder or no tracked folders at all', () => {
+    expect(pathToken('package.json', { trackedDirs })).toBeNull();
+    expect(pathToken('vendor/lib/a.js', { trackedDirs })).toBeNull();
+    expect(pathToken('app/a.ts', {})).toBeNull();
+  });
+
+  it('reads an absolute path under the main tree or a worktree of it, and no other', () => {
+    expect(pathToken('/home/ann/notes/app/notes/a.ts', { trackedDirs, roots })).toBe('path:app/notes');
+    expect(pathToken('/home/ann/notes-wt/scripts/export/x.mjs', { trackedDirs, roots })).toBe('path:scripts/export');
+    expect(pathToken('/home/ann/notes/.claude/worktrees/feature-x/app/notes/a.ts', { trackedDirs, roots })).toBe('path:app/notes');
+    expect(pathToken('/home/bob/other/app/notes/a.ts', { trackedDirs, roots })).toBeNull();
+    expect(pathToken('/tmp/scratch/app/notes/a.ts', { trackedDirs, roots })).toBeNull();
+  });
+
+  it('projectRelative strips a root, a leading ./ or ../ and a shell variable prefix', () => {
+    expect(projectRelative('/home/ann/notes/app/a.ts', roots)).toBe('app/a.ts');
+    expect(projectRelative('./app/a.ts', roots)).toBe('app/a.ts');
+    expect(projectRelative('../../app/a.ts', roots)).toBe('app/a.ts');
+    expect(projectRelative('$ROOT/app/a.ts', roots)).toBe('app/a.ts');
+    expect(projectRelative('${ROOT}/app/a.ts', roots)).toBe('app/a.ts');
+    expect(projectRelative('/etc/app/a.ts', roots)).toBeNull();
+  });
+
+  it('pathTokens collects the distinct tokens of a list of paths', () => {
+    expect(pathTokens(['app/notes/a.ts', 'app/notes/b.ts', 'docs/x.md', 'vendor/y'], { trackedDirs })).toEqual(new Set(['path:app/notes', 'path:docs']));
+  });
+});
+
+describe('weights and similarity', () => {
+  const units = [
+    { id: 's1', tokens: ['a', 'b', 'only1'] },
+    { id: 's2', tokens: ['a', 'b'] },
+    { id: 's3', tokens: ['c'] },
+    { id: 's4', tokens: ['c'] },
+    { id: 's5', tokens: ['d'] },
+    { id: 's6', tokens: ['d'] },
+  ];
+
+  it('drops tokens of a single unit and tokens most units share', () => {
+    const idf = buildIdf([...units, ...units.map((u) => ({ ...u, id: `${u.id}x`, tokens: [...u.tokens, 'everywhere'] }))].concat(units.map((u) => ({ id: `${u.id}y`, tokens: ['everywhere'] }))));
+    expect(idf.has('everywhere')).toBe(false);
+    expect(buildIdf(units).has('only1')).toBe(false);
+    expect(buildIdf(units).has('a')).toBe(true);
+  });
+
+  it('needs two shared tokens before two scripts count as alike', () => {
+    const idf = buildIdf(units);
+    expect(similarity(new Set(['a', 'b']), new Set(['a', 'b']), idf)).toBe(1);
+    expect(similarity(new Set(['a']), new Set(['a']), idf)).toBe(0);
+    expect(containment(new Set(['a', 'b']), new Set(['a', 'b', 'c', 'd']), idf)).toBe(1);
+  });
+});
+
+describe('matchScriptHistory', () => {
+  const shot = scriptTokens(SHOT);
+  const shot2 = new Set([...shot, 'call:scrollTo']);
+  const pdf = new Set(['cli:pdftotext', 'host:maps.example.org', 'call:fetchPdf']);
+  const filler = Array.from({ length: 8 }, (_, k) => ({ session: `f${k}`, name: 'x.js', ts: k, tokens: new Set([`call:only${k}`, 'call:shared', `call:pair${k % 4}`]) }));
+  const history = [
+    { session: 'old1', name: 'capture.js', ts: 1, tokens: shot2 },
+    { session: 'old2', name: 'trail-shot.js', ts: 2, tokens: shot },
+    { session: 'old3', name: 'get.sh', ts: 3, tokens: pdf },
+    ...filler,
+  ];
+
+  it('groups versions of one script, finds the earlier sessions that wrote it and the committed tool that covers it', () => {
+    const current = [
+      { name: 'shots.js', tokens: shot },
+      { name: 'shots2.js', tokens: shot2 },
+    ];
+    const committed = [{ path: 'scripts/shots/framesLib.mjs', tokens: new Set([...shot2, 'call:planFrames', 'cli:playwright-cli']) }];
+    const [g, ...rest] = matchScriptHistory(current, history, committed);
+    expect(rest).toEqual([]);
+    expect(g.names).toEqual(['shots.js', 'shots2.js']);
+    expect(g.earlierSessions.map((e) => e.session)).toEqual(['old1', 'old2']);
+    expect(g.committed.map((c) => c.path)).toEqual(['scripts/shots/framesLib.mjs']);
+  });
+
+  it('leaves out a script with nothing distinctive to match on', () => {
+    expect(matchScriptHistory([{ name: 'edit.mjs', tokens: new Set() }], history, [])).toEqual([]);
+  });
+});
+
+describe('committed scripts by wall time', () => {
+  const known = { scriptDirs: ['scripts'], roots: ['/home/ann/notes'] };
+
+  test('reads the first committed script a command runs, from any checkout', () => {
+    expect(committedScriptOf('node scripts/shots/capture.mjs --shot x --base http://localhost:4100', known)).toBe('scripts/shots/capture.mjs');
+    expect(committedScriptOf('node /home/ann/notes/.claude/worktrees/w/scripts/export/walk.mjs --out "$S"', known)).toBe('scripts/export/walk.mjs');
+    expect(committedScriptOf('node /home/ann/notes/scripts/export/walk.mjs', known)).toBe('scripts/export/walk.mjs');
+    expect(committedScriptOf('cd site && node ../scripts/checks/lint-copy.mjs; echo ok', known)).toBe('scripts/checks/lint-copy.mjs');
+    expect(committedScriptOf('node $ROOT/scripts/export/walk.mjs', known)).toBe('scripts/export/walk.mjs');
+    expect(committedScriptOf('B=/tmp/b; node scripts/export/walk.mjs --list && node scripts/shots/capture.mjs d', known)).toBe('scripts/export/walk.mjs');
+    expect(committedScriptOf('npx vitest run scripts/export', known)).toBeNull();
+    expect(committedScriptOf('cat scripts/export/README.md', known)).toBeNull();
+    expect(committedScriptOf(undefined, known)).toBeNull();
+  });
+
+  test('does not count a script outside the script folders, in a scratch folder or in another project', () => {
+    expect(committedScriptOf('node /tmp/work/scratchpad/scripts/fetch.mjs', known)).toBeNull();
+    expect(committedScriptOf('node /home/bob/other/scripts/export/walk.mjs', known)).toBeNull();
+    expect(committedScriptOf('node site/scripts/export/walk.mjs', known)).toBeNull();
+    expect(committedScriptOf('node scripts/export/walk.mjs', { scriptDirs: ['tools'], roots: known.roots })).toBeNull();
+    expect(committedScriptOf('node scripts/export/walk.mjs', {})).toBeNull();
+  });
+
+  test('takes the script folders from the settings: several, nested, with a trailing slash', () => {
+    const dirs = { scriptDirs: ['tools/', 'dev/bin'], roots: known.roots };
+    expect(committedScriptOf('python3 tools/fetch.py', dirs)).toBe('tools/fetch.py');
+    expect(committedScriptOf('sh dev/bin/setup.sh', dirs)).toBe('dev/bin/setup.sh');
+    expect(committedScriptOf('sh dev/other.sh', dirs)).toBeNull();
+  });
+
+  test('reads a call of an installed plugin dispatcher as its tool, in command position only', () => {
+    const k = { ...known, dispatchers: ['plotter', 'trail-kit'] };
+    expect(committedScriptOf('plotter render /tmp/x --base http://localhost:4100 --pages /', k)).toBe('plotter render');
+    expect(committedScriptOf('cd site && trail-kit measure --base http://localhost:4100 --pages / --overflow', k)).toBe('trail-kit measure');
+    expect(committedScriptOf('/home/ann/repos/trail-kit/plugins/trail-kit/bin/trail-kit crop a.png b.png --rect 0,0,10,10', k)).toBe('trail-kit crop');
+    expect(committedScriptOf(`PW_SESSION=w PW="npx --no-install playwright-cli" plotter walk 'Next' 'Done'`, k)).toBe('plotter walk');
+    expect(committedScriptOf('B=/tmp/b; plotter image generate scenes "a map" && plotter prepare a.png b.webp', k)).toBe('plotter image');
+    expect(committedScriptOf('node scripts/export/walk.mjs --list; plotter render --routes /', k)).toBe('scripts/export/walk.mjs');
+    expect(committedScriptOf('plotter render --routes / && node scripts/export/walk.mjs --list', k)).toBe('plotter render');
+    expect(committedScriptOf('grep -rn plotter scripts', k)).toBeNull();
+    expect(committedScriptOf('cat plotter.json', k)).toBeNull();
+    expect(committedScriptOf('ls ~/repos/plotter/plugins', k)).toBeNull();
+    expect(committedScriptOf('plotter --help', k)).toBeNull();
+    expect(committedScriptOf('plotter render x', { ...known, dispatchers: [] })).toBeNull();
+  });
+
+  test('escapes a dispatcher name that holds regular-expression characters', () => {
+    expect(committedScriptOf('a.b run x', { dispatchers: ['a.b'] })).toBe('a.b run');
+    expect(committedScriptOf('axb run x', { dispatchers: ['a.b'] })).toBeNull();
+  });
+
+  test('adds the time up per script across sessions, ranks by total, and splits out the current sessions', () => {
+    const rows = scriptTimeTable(
+      [
+        { script: 'plotter render', session: 'a', ms: 90_000 },
+        { script: 'plotter render', session: 'b', ms: 50_000 },
+        { script: 'plotter render', session: 'b', ms: 70_000 },
+        { script: 'plotter crop', session: 'a', ms: 300 },
+        { script: 'plotter crop', session: 'a', ms: Number.NaN },
+      ],
+      new Set(['b']),
+    );
+    expect(rows.map((r) => r.script)).toEqual(['plotter render', 'plotter crop']);
+    expect(rows[0]).toEqual({
+      script: 'plotter render',
+      calls: 3,
+      sessions: 2,
+      totalMs: 210_000,
+      medianMs: 70_000,
+      maxMs: 90_000,
+      currentCalls: 2,
+      currentMs: 120_000,
+    });
+    expect(rows[1].calls).toBe(1);
+  });
+});
+
+describe('externalTargetsOf', () => {
+  test('expands --base and --pages into one target per page, dropping www and the trailing slash', () => {
+    expect(
+      externalTargetsOf('plotter render /s/ref --base https://www.maps.example.org --pages /,/pricing/ --viewports 1366x768 --slices'),
+    ).toEqual(['maps.example.org/', 'maps.example.org/pricing']);
+  });
+
+  test('keeps a bare outside URL with its path and leaves the query off', () => {
+    expect(externalTargetsOf('node scripts/export/fetch.mjs get "https://example.org/a/guide.pdf?x=1"')).toEqual([
+      'example.org/a/guide.pdf',
+    ]);
+  });
+
+  test('ignores local servers, so a run against this checkout reaches nothing outside', () => {
+    expect(externalTargetsOf('plotter render d --base http://localhost:4100 --pages /,/pricing/')).toEqual([]);
+    expect(externalTargetsOf('plotter measure --base http://127.0.0.1:4100 --pages /')).toEqual([]);
+    expect(externalTargetsOf(undefined)).toEqual([]);
+  });
+});
+
+describe('repeatedExternalInputs', () => {
+  const call = (session, target, ms = 1000, ts = 1) => ({ script: 'plotter render', session, ts, ms, targets: [target] });
+
+  test('lists a script and target fetched in at least three sessions, with what this session did of it', () => {
+    const rows = repeatedExternalInputs(
+      [call('a', 'hosted.example/', 1000, 10), call('b', 'hosted.example/', 2000, 30), call('c', 'hosted.example/', 3000, 20), call('c', 'hosted.example/'), call('a', 'other.example/'), call('b', 'other.example/')],
+      new Set(['c']),
+    );
+    expect(rows).toEqual([
+      { script: 'plotter render', target: 'hosted.example/', calls: 4, sessions: 3, totalMs: 7000, firstTs: 1, lastTs: 30, currentCalls: 2 },
+    ]);
+  });
+
+  test('skips calls with no outside target', () => {
+    expect(repeatedExternalInputs([{ script: 's.mjs', session: 'a', ts: 1, ms: 1 }], new Set(), { minSessions: 1 })).toEqual([]);
+  });
+});
+
+describe('historyCacheKey', () => {
+  const base = { source: 'code', scriptDirs: ['scripts', 'tools'], dispatchers: ['plotter'], mainTree: '/home/ann/notes' };
+
+  test('is the same for the same inputs, whatever the order of the lists', () => {
+    expect(historyCacheKey(base)).toBe(historyCacheKey({ ...base, scriptDirs: ['tools', 'scripts'] }));
+  });
+
+  test('changes with the fingerprint code, the script folders, the dispatchers and the main tree', () => {
+    const key = historyCacheKey(base);
+    for (const change of [{ source: 'code2' }, { scriptDirs: ['scripts'] }, { dispatchers: [] }, { mainTree: '/home/ann/other' }]) {
+      expect(historyCacheKey({ ...base, ...change })).not.toBe(key);
+    }
+    expect(CACHE_FORMAT).toBeGreaterThan(1);
+  });
+});

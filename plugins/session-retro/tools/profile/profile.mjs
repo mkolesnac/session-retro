@@ -1,0 +1,575 @@
+#!/usr/bin/env node
+/**
+ * session-retro profile -- cost profile of the session it runs in: the evidence
+ * the retro reasons from. Reads that session's transcript and every subagent
+ * transcript under it, and prints where the tokens and the time went: per-agent
+ * cost, the same fact fetched by several agents, near-identical sibling briefs,
+ * slow and failing calls, hook refusals, oversized tool results, and what the
+ * user said along the way, which is where a mistake that reached them shows up.
+ *
+ * Usage:
+ *   session-retro profile [--top 15] [--history-days 30] [--settings <file>]
+ *
+ *   --top <n>            rows per section (default 15)
+ *   --history-days <n>   days of other sessions the script-history pass reads (default 30)
+ *   --settings <file>    read this settings file instead of <main tree>/session-retro.json
+ *
+ * The session is the one Claude Code names in `CLAUDE_CODE_SESSION_ID`, which every
+ * Bash call inherits, so the command takes no session id and profiles only the
+ * session that invoked it. Run it from the project's directory. The transcript on
+ * disk is complete even after compaction, which is why the profile, not the
+ * session's memory, is the evidence.
+ *
+ * Transcripts live in `~/.claude/projects/<slug>/` (`SESSION_RETRO_PROJECTS_DIR`
+ * replaces the folder above `<slug>`), where `<slug>` is the session's starting
+ * directory with every non-alphanumeric character turned into `-`. A session
+ * started inside a worktree has its own folder (`<slug>--claude-worktrees-<name>`),
+ * so the lookup reads every folder named by the main tree's slug or by it and `--`.
+ *   <session>.jsonl                          the main thread
+ *   <session>/subagents/agent-<id>.jsonl     each subagent, at any depth
+ *   <session>/subagents/agent-<id>.meta.json agentType, description,
+ *                                            parentAgentId, spawnDepth, model
+ *
+ * Cost is reported in input-token equivalents (`COST_WEIGHTS` in sessionLib.mjs),
+ * not dollars: it ranks agents and waste against each other, which is all a retro
+ * needs.
+ *
+ * A run resumed after an interruption spans several sessions. When the invoking
+ * session is listed in a run manifest (a file matched by the settings'
+ * `runManifests` globs, whose `sessions` array lists the run's sessions) the run's
+ * other sessions are loaded too, each main thread as a depth-0 agent `main@<id>`
+ * with its subagents under it, so the profile covers the whole run.
+ *
+ * It also ranks the committed tools (a tracked script under the settings'
+ * `scriptDirs`, or an installed plugin's tool) by the wall time every session of
+ * the last `--history-days` waited on them (a slow tool costs minutes and almost no
+ * tokens, so the token ranking never shows it), lists the outside pages and services
+ * a committed tool was pointed at in three or more sessions (output made afresh each
+ * time that a store could keep), and compares the throwaway scripts the session wrote
+ * (scratchpad and /tmp files, inline `node -e` / heredoc bodies) with every other
+ * session's of the last `--history-days`, and with the project's committed scripts:
+ * the repetition one session cannot see on its own (`scriptHistoryLib.mjs`). That pass
+ * caches what each transcript wrote in
+ * `~/.cache/session-retro/<slug>/script-history-cache.json`, so only the first run
+ * reads the whole history.
+ *
+ * The text report is sized for a model's context (a few hundred lines at most). The
+ * full profile (every call with its input, result size, duration and error text) is
+ * written to `<os tmpdir>/session-retro/<session>.json` for drilling in; its path is
+ * the report's last line.
+ *
+ * Exit codes: 0 done, 1 the profile could not be made (no session id, no transcript,
+ * an invalid settings file), 2 used wrongly.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, relative } from 'node:path';
+
+import { loadConfig } from '../../lib/config.mjs';
+import { RetroError } from '../../lib/errors.mjs';
+import { expandGlob } from '../../lib/glob.mjs';
+import { installedDispatchers } from '../../lib/plugins.mjs';
+import {
+  briefOverlap,
+  callKey,
+  findErrorLoops,
+  findRepeatedErrors,
+  findRepeats,
+  profileTranscript,
+  parseLine,
+  selectRun,
+  toolTotals,
+} from './sessionLib.mjs';
+import {
+  committedScriptOf,
+  externalTargetsOf,
+  extractScripts,
+  historyCacheKey,
+  matchScriptHistory,
+  pathTokens,
+  repeatedExternalInputs,
+  scriptFingerprint,
+  scriptTimeTable,
+  scriptTokens,
+} from './scriptHistoryLib.mjs';
+
+function die(msg, code = 1) {
+  console.error(`session-retro profile: ${msg}`);
+  process.exit(code);
+}
+
+function parseArgs(argv) {
+  const a = {};
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i];
+    if (['--top', '--history-days', '--settings'].includes(t)) {
+      if (argv[i + 1] === undefined) die(`${t} needs a value`, 2);
+      a[t.slice(2)] = argv[++i];
+    } else die(`unexpected argument: ${t} (takes --top <n>, --history-days <n>, --settings <file>; it profiles the session it runs in and takes no id)`, 2);
+  }
+  return a;
+}
+
+/** The project this run is about: its folders, transcripts and settings (set in main). */
+let project;
+
+function projectDirs() {
+  return project.transcriptDirs;
+}
+
+function sessionFiles() {
+  const out = [];
+  for (const dir of projectDirs()) {
+    for (const f of readdirSync(dir)) {
+      if (!f.endsWith('.jsonl')) continue;
+      const path = join(dir, f);
+      out.push({ id: f.slice(0, -'.jsonl'.length), path, dir, stat: statSync(path) });
+    }
+  }
+  return out;
+}
+
+const readLines = (path) => readFileSync(path, 'utf8').split('\n');
+
+const fmtK = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
+const fmtDur = (ms) => {
+  const s = Math.round(ms / 1000);
+  if (s < 90) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 90 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
+};
+const clip = (s, n) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+function loadSession(sessionId) {
+  const session = sessionFiles().find((f) => f.id === sessionId);
+  if (!session) die(`no transcript for session ${sessionId} in ${project.transcriptDirs.length ? project.transcriptDirs.join(', ') : `any folder named ${project.projectSlug} or ${project.projectSlug}-- under the projects folder`}`);
+
+  const agents = [];
+  const main = profileTranscript(readLines(session.path));
+  agents.push({ id: 'main', label: 'main thread', depth: 0, parent: null, agentType: 'main', ...main });
+
+  const subDir = join(session.dir, session.id, 'subagents');
+  if (existsSync(subDir)) {
+    for (const f of readdirSync(subDir)) {
+      if (!f.endsWith('.jsonl')) continue;
+      const id = basename(f, '.jsonl').replace(/^agent-/, '');
+      const metaPath = join(subDir, f.replace(/\.jsonl$/, '.meta.json'));
+      const meta = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {};
+      const p = profileTranscript(readLines(join(subDir, f)));
+      agents.push({
+        id,
+        label: meta.description ?? id,
+        depth: meta.spawnDepth ?? 1,
+        parent: meta.parentAgentId ?? 'main',
+        agentType: meta.agentType ?? '?',
+        spawnToolUseId: meta.toolUseId ?? null,
+        ...p,
+      });
+    }
+  }
+
+  // What each subagent's final report cost its parent: the Agent call's result size.
+  const callById = new Map();
+  for (const a of agents) for (const c of a.calls) callById.set(c.id, c);
+  for (const a of agents) {
+    const spawn = a.spawnToolUseId ? callById.get(a.spawnToolUseId) : null;
+    a.reportChars = spawn?.resultChars ?? null;
+    a.briefChars = a.firstPrompt?.length ?? 0;
+  }
+  return { session, agents };
+}
+
+// ── A run spanning several sessions ──────────────────────────────────────────
+
+/**
+ * The run manifest listing this session among others, or null: every file the settings'
+ * `runManifests` globs match under the main tree, the newest that lists this session
+ * with at least one other (`selectRun`).
+ */
+function runSpanning(sessionId) {
+  const manifests = [];
+  for (const pattern of project.runManifests) {
+    for (const rel of expandGlob(project.mainTree, pattern)) {
+      try {
+        const path = join(project.mainTree, rel);
+        const parsed = JSON.parse(readFileSync(path, 'utf8'));
+        manifests.push({ path: rel, mtimeMs: statSync(path).mtimeMs, sessions: parsed?.sessions });
+      } catch {
+        // unreadable or not JSON: not a manifest
+      }
+    }
+  }
+  return selectRun(manifests, sessionId);
+}
+
+/** Appends another session of the run: its main thread becomes `main@<id>`, its subagents hang under it. */
+function addRunSession(data, otherId) {
+  if (!sessionFiles().some((f) => f.id === otherId)) return false;
+  const other = loadSession(otherId);
+  const mainId = `main@${otherId.slice(0, 8)}`;
+  for (const a of other.agents) {
+    if (a.id === 'main') data.agents.push({ ...a, id: mainId, label: `main thread of earlier session ${otherId.slice(0, 8)}` });
+    else data.agents.push({ ...a, parent: a.parent === 'main' ? mainId : a.parent });
+  }
+  return true;
+}
+
+// ── Throwaway scripts across sessions ────────────────────────────────────────
+
+/** Every transcript (main thread and subagents) under this repo's project dirs. */
+function allTranscripts() {
+  const out = [];
+  const walk = (dir, sessionId) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) walk(path, sessionId ?? e.name);
+      else if (e.name.endsWith('.jsonl')) {
+        const own = sessionId ?? e.name.slice(0, -'.jsonl'.length);
+        out.push({ path, session: own, agent: sessionId ? basename(e.name, '.jsonl').replace(/^agent-/, '') : 'main' });
+      }
+    }
+  };
+  for (const dir of projectDirs()) walk(dir, null);
+  return out;
+}
+
+/** What `committedScriptOf` and the path tokens know of this project. */
+function projectKnowledge() {
+  let worktrees = [];
+  try {
+    worktrees = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: project.projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice('worktree '.length));
+  } catch {
+    // outside git: the project root is the only root
+  }
+  const roots = [...new Set([project.mainTree, project.projectRoot, ...worktrees])];
+  return { roots, scriptDirs: project.scriptDirs, dispatchers: installedDispatchers() };
+}
+
+/**
+ * The scripts every transcript wrote, from a cache keyed by path, size and
+ * mtime: a finished session's transcript never changes, so only the first
+ * run reads the whole history. Tokens are cached, bodies are not.
+ */
+function scriptHistory(days, known) {
+  const cachePath = join(project.userStateDir, 'script-history-cache.json');
+  // Keyed on the fingerprint code and on what decides a committed tool, so a change to either rebuilds the cache.
+  const CACHE_KEY = historyCacheKey({
+    source: readFileSync(new URL('./scriptHistoryLib.mjs', import.meta.url)),
+    scriptDirs: known.scriptDirs,
+    dispatchers: known.dispatchers,
+    mainTree: project.mainTree,
+  });
+  let cache = { version: CACHE_KEY, files: {} };
+  try {
+    const c = JSON.parse(readFileSync(cachePath, 'utf8'));
+    if (c.version === CACHE_KEY) cache = c;
+  } catch {
+    // first run, or an unreadable cache: rebuild
+  }
+  const since = Date.now() - days * 864e5;
+  const files = {};
+  const scripts = [];
+  const scriptCalls = [];
+  const pathOpts = { trackedDirs: project.trackedDirs, roots: known.roots };
+  for (const t of allTranscripts()) {
+    // Other live sessions add and remove transcripts while this runs.
+    let st;
+    let lines;
+    try {
+      st = statSync(t.path);
+      if (st.mtimeMs < since) continue;
+      lines = cache.files[t.path]?.size === st.size && cache.files[t.path]?.mtimeMs === st.mtimeMs ? null : readLines(t.path);
+    } catch {
+      continue;
+    }
+    let entry = cache.files[t.path];
+    if (lines) {
+      const found = [];
+      // Bash calls that run a committed tool, timed from the call to its result.
+      const started = new Map();
+      const timed = [];
+      for (const line of lines) {
+        const isUse = line.includes('"tool_use"');
+        if (!isUse && !line.includes('"tool_result"')) continue;
+        const o = parseLine(line);
+        const ts = o?.timestamp ? Date.parse(o.timestamp) : null;
+        for (const block of Array.isArray(o?.message?.content) ? o.message.content : []) {
+          if (block?.type === 'tool_use') {
+            for (const s of extractScripts(block)) {
+              const f = scriptFingerprint(s.body, s.name);
+              found.push({ name: s.name, kind: s.kind, ts, tokens: [...f.tokens], paths: f.paths });
+            }
+            const script = block.name === 'Bash' ? committedScriptOf(block.input?.command, known) : null;
+            if (script && Number.isFinite(ts)) started.set(block.id, { script, ts, targets: externalTargetsOf(block.input?.command) });
+          } else if (block?.type === 'tool_result' && started.has(block.tool_use_id) && Number.isFinite(ts)) {
+            const s = started.get(block.tool_use_id);
+            timed.push({ script: s.script, ts: s.ts, ms: Math.max(ts - s.ts, 0), targets: s.targets });
+            started.delete(block.tool_use_id);
+          }
+        }
+      }
+      entry = { size: st.size, mtimeMs: st.mtimeMs, scripts: found, scriptCalls: timed };
+    }
+    files[t.path] = entry;
+    // The path tokens depend on the project's tracked folders as they are now, so they are resolved on every run.
+    for (const s of entry.scripts) scripts.push({ ...s, session: t.session, agent: t.agent, path: t.path, tokens: new Set([...s.tokens, ...pathTokens(s.paths, pathOpts)]) });
+    for (const c of entry.scriptCalls ?? []) if (c.ts >= since) scriptCalls.push({ ...c, session: t.session });
+  }
+  mkdirSync(project.userStateDir, { recursive: true });
+  writeFileSync(cachePath, JSON.stringify({ version: CACHE_KEY, files }));
+  return { scripts, scriptCalls };
+}
+
+/** The project's committed scripts (tracked, under `scriptDirs`), the shared tools a throwaway one may duplicate. */
+function committedScripts(known) {
+  const dirs = project.scriptDirs.map((d) => `${d}/`);
+  return project.trackedFiles
+    .filter((p) => dirs.some((d) => p.startsWith(d)) && /\.(?:mjs|cjs|js|ts|py|sh|sql)$/.test(p) && !/\.test\.|__tests__|fixtures?\//.test(p))
+    .map((p) => {
+      try {
+        return { path: p, tokens: scriptTokens(readFileSync(join(project.projectRoot, p), 'utf8'), p, { trackedDirs: project.trackedDirs, roots: known.roots }) };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+function scriptHistoryReport(sessionIds, days) {
+  const known = projectKnowledge();
+  const { scripts: all, scriptCalls } = scriptHistory(days, known);
+  const current = all.filter((s) => sessionIds.has(s.session));
+  const history = all.filter((s) => !sessionIds.has(s.session));
+  const committed = committedScripts(known);
+  const groups = matchScriptHistory(current, history, committed);
+  const timeTable = scriptTimeTable(scriptCalls, sessionIds);
+  const externalRepeats = repeatedExternalInputs(scriptCalls, sessionIds);
+  return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats };
+}
+
+function report({ session, agents }, top, scripts, run = null) {
+  const out = [];
+  const say = (s = '') => out.push(s);
+  const total = agents.reduce((s, a) => s + a.cost, 0);
+  const pct = (x) => `${total ? Math.round((100 * x) / total) : 0}%`;
+  const main = agents[0];
+  const subs = agents.slice(1);
+  const first = Math.min(...agents.map((a) => a.firstTs ?? Infinity));
+  const last = Math.max(...agents.map((a) => a.lastTs ?? -Infinity));
+  const label = new Map(agents.map((a) => [a.id, a.id === 'main' ? 'main' : `${a.id.slice(0, 7)} „${clip(a.label, 40)}"`]));
+
+  say(`# Session ${session.id}`);
+  if (run) say(`run ${run.path} spans ${run.sessions.length} sessions; ${run.loaded.length} earlier one(s) are included as main@<id> (wall time includes the gaps between them)`);
+  say(`wall ${fmtDur(last - first)} · cost ${fmtK(total)} input-eq tokens · main ${pct(main.cost)} · subagents ${subs.length} (${pct(total - main.cost)})`);
+  const byDepth = new Map();
+  for (const a of subs) byDepth.set(a.depth, (byDepth.get(a.depth) ?? 0) + 1);
+  say(`subagents by depth: ${[...byDepth.entries()].sort().map(([d, n]) => `d${d}=${n}`).join(' ') || 'none'} · compactions ${agents.reduce((s, a) => s + a.compactions, 0)} · models ${[...new Set(agents.flatMap((a) => a.models))].join(', ')}`);
+  const u = agents.reduce(
+    (s, a) => {
+      for (const k of Object.keys(s)) s[k] += a.usage[k];
+      return s;
+    },
+    { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 },
+  );
+  say(`usage: cache read ${fmtK(u.cacheRead)} · cache write ${fmtK(u.cacheWrite5m + u.cacheWrite1h)} · uncached in ${fmtK(u.input)} · output ${fmtK(u.output)}`);
+  say(`main thread: ${main.turns} turns · mean context ${fmtK(main.meanContext)} · max ${fmtK(main.maxContext)}`);
+
+  say('\n## Agents by cost');
+  say('share  cost   turns  meanCtx  wall   calls  loaded  brief  report  depth  agent');
+  say('(loaded = tool-result chars pulled into that agent\'s context; cost ≈ turns × meanCtx, so both levers show here)');
+  for (const a of [...agents].sort((x, y) => y.cost - x.cost).slice(0, top)) {
+    say(
+      `${pct(a.cost).padStart(4)}  ${fmtK(a.cost).padStart(5)}  ${String(a.turns).padStart(5)}  ${fmtK(a.meanContext).padStart(7)}  ` +
+        `${fmtDur(a.wallMs).padStart(5)}  ${String(a.calls.length).padStart(5)}  ${fmtK(a.calls.reduce((n, c) => n + (c.resultChars ?? 0), 0)).padStart(6)}  ${fmtK(a.briefChars).padStart(5)}  ` +
+        `${a.reportChars === null ? '    -' : fmtK(a.reportChars).padStart(6)}  ${String(a.depth).padStart(5)}  ${a.id === 'main' ? 'main' : `${a.id.slice(0, 7)} [${a.agentType}] ${clip(a.label, 60)}`}`,
+    );
+  }
+
+  // Same description spawned more than once — a rerun, or a stage fanned out with no partition.
+  // Grouped on the exact description: numbered workers of one stage (T01...T19) are distinct
+  // agents, and collapsing their digits would report a 19-worker fan-out as 19 reruns.
+  const byDesc = new Map();
+  for (const a of subs) {
+    const k = a.label.toLowerCase().trim();
+    const g = byDesc.get(k) ?? { label: a.label, n: 0, cost: 0 };
+    g.n++;
+    g.cost += a.cost;
+    byDesc.set(k, g);
+  }
+  const reruns = [...byDesc.values()].filter((g) => g.n > 1).sort((x, y) => y.cost - x.cost).slice(0, top);
+  if (reruns.length) {
+    say('\n## Subagent descriptions spawned more than once');
+    for (const g of reruns) say(`${String(g.n).padStart(3)}×  ${fmtK(g.cost).padStart(6)}  ${clip(g.label, 90)}`);
+  }
+
+  // Siblings briefed near-identically: the usual start of overlapping verification.
+  const siblings = new Map();
+  for (const a of subs) {
+    const list = siblings.get(a.parent) ?? [];
+    list.push(a);
+    siblings.set(a.parent, list);
+  }
+  const pairs = [];
+  for (const list of siblings.values()) {
+    if (list.length < 2 || list.length > 80) continue;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const o = briefOverlap(list[i].firstPrompt ?? '', list[j].firstPrompt ?? '');
+        if (o >= 0.4) pairs.push({ a: list[i], b: list[j], o });
+      }
+    }
+  }
+  if (pairs.length) {
+    say('\n## Sibling briefs sharing ≥ 40 % of their text (8-word shingles)');
+    say('Shared boilerplate is expected; a shared TASK means two agents were sent after the same facts.');
+    for (const p of pairs.sort((x, y) => y.o - x.o).slice(0, top)) {
+      say(`${Math.round(p.o * 100)}%  ${label.get(p.a.id)}  ↔  ${label.get(p.b.id)}`);
+    }
+  }
+
+  say('\n## Tools (result chars = context loaded)');
+  say('calls  errors  resultChars  time    tool');
+  for (const t of toolTotals(agents).slice(0, top)) {
+    say(`${String(t.calls).padStart(5)}  ${String(t.errors).padStart(6)}  ${fmtK(t.resultChars).padStart(11)}  ${fmtDur(t.durationMs).padStart(6)}  ${t.name}`);
+  }
+
+  const repeats = findRepeats(agents);
+  const kinds = ['web-fetch', 'web-search', 'bash-fetch', 'mcp', 'bash-pdf', 'read', 'grep', 'glob', 'bash-typecheck', 'bash-test', 'bash-sleep', 'bash'];
+  say('\n## Repeated work (same call across ≥ 2 agents, or ≥ 3× in one)');
+  say('repeatedChars = result chars beyond the first call; agents = how many distinct agents ran it');
+  for (const kind of kinds) {
+    const rows = repeats.filter((r) => r.kind === kind);
+    if (!rows.length) continue;
+    const sumRep = rows.reduce((s, r) => s + r.repeatedChars, 0);
+    say(`\n### ${kind} — ${rows.length} repeated key(s), ${fmtK(sumRep)} chars re-loaded, ${fmtDur(rows.reduce((s, r) => s + r.durationMs, 0))}`);
+    for (const r of rows.slice(0, kind === 'bash' || kind === 'read' || kind === 'grep' ? Math.ceil(top / 2) : top)) {
+      const who = r.agents
+        .sort((x, y) => y.n - x.n)
+        .slice(0, 4)
+        .map((x) => `${label.get(x.id)}${x.n > 1 ? `×${x.n}` : ''}`)
+        .join(', ');
+      say(`${String(r.calls).padStart(3)}× / ${String(r.agentCount).padStart(2)} agents  ${fmtK(r.repeatedChars).padStart(6)}  ${clip(r.key, 110)}`);
+      say(`        ${who}${r.agentCount > 4 ? ', …' : ''}`);
+    }
+  }
+
+  const allCalls = agents.flatMap((a) => a.calls.map((c) => ({ ...c, agent: a.id })));
+  const slow = allCalls.filter((c) => c.durationMs !== null && c.name !== 'Agent' && c.name !== 'Task').sort((x, y) => y.durationMs - x.durationMs).slice(0, top);
+  if (slow.length) {
+    say('\n## Slowest calls (excluding subagent spawns)');
+    for (const c of slow) say(`${fmtDur(c.durationMs).padStart(5)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
+  }
+
+  const big = allCalls.filter((c) => c.resultChars).sort((x, y) => y.resultChars - x.resultChars).slice(0, top);
+  if (big.length) {
+    say('\n## Largest tool results');
+    for (const c of big) say(`${fmtK(c.resultChars).padStart(6)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
+  }
+
+  const loops = agents.flatMap((a) => findErrorLoops(a).map((l) => ({ ...l, agent: a.id })));
+  const repeatedErrors = findRepeatedErrors(agents);
+  const hookBlocks = agents.reduce((s, a) => s + a.hookBlocks, 0);
+  if (loops.length || repeatedErrors.length || hookBlocks) {
+    say('\n## Friction');
+    say(`errored calls ${allCalls.filter((c) => c.isError).length} of ${allCalls.length} · Stop/turn hook blocks ${hookBlocks}`);
+    for (const l of loops.slice(0, top)) say(`same failing call ${l.n}×  ${l.kind}  ${clip(l.key, 100)}  — ${label.get(l.agent)}`);
+    for (const e of repeatedErrors.slice(0, top)) say(`${String(e.n).padStart(3)}× in ${e.agentCount} agent(s)  ${clip(e.key, 220)}`);
+    // The rest, so the lines add up to the total: a cause claimed for „all N"
+    // errors must account for these too (query the JSON profile for them).
+    const errored = allCalls.filter((c) => c.isError).length;
+    const grouped = repeatedErrors.reduce((s, e) => s + e.n, 0);
+    if (errored > grouped) say(`${String(errored - grouped).padStart(3)}× other errors, each a kind of its own — read them in the JSON profile`);
+    for (const a of agents) for (const s of a.hookBlockSamples) say(`hook block (${label.get(a.id)}): ${clip(s, 140)}`);
+  }
+
+  // Committed scripts ranked by the wall time every session spent waiting on
+  // them: minutes that cost almost no tokens, so the token ranking above never
+  // shows them, and each session's own share looks small.
+  const timed = scripts.timeTable.filter((r) => r.totalMs >= 60_000);
+  say(`\n## Committed scripts by wall time, last ${scripts.days} days (a slow tool every run waits on)`);
+  if (!timed.length) say('none over a minute in total');
+  else {
+    say('total   calls  sessions  median  longest  this session   script');
+    for (const r of timed.slice(0, top)) {
+      const mine = r.currentCalls ? `${r.currentCalls}× ${fmtDur(r.currentMs)}` : '—';
+      say(`${fmtDur(r.totalMs).padStart(5)}  ${String(r.calls).padStart(6)}  ${String(r.sessions).padStart(8)}  ${fmtDur(r.medianMs).padStart(6)}  ${fmtDur(r.maxMs).padStart(7)}  ${mine.padStart(12)}   ${r.script}`);
+    }
+  }
+
+  // A committed script pointed at the same outside page or service in session
+  // after session, its output kept by nothing: each run cheap, the tool the
+  // shared one, so neither the token ranking nor the two sections around this
+  // one ever shows it.
+  const day = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : '?');
+  const ext = scripts.externalRepeats ?? [];
+  say(`\n## The same outside input fetched again by a committed script, last ${scripts.days} days (≥ 3 sessions)`);
+  if (!ext.length) say('none');
+  else {
+    say('a row is a candidate for keeping the output between runs with a bounded age');
+    say('sessions  calls   total  first … last             this session   script → target');
+    for (const r of ext.slice(0, top)) {
+      const mine = r.currentCalls ? `${r.currentCalls}×` : '—';
+      say(`${String(r.sessions).padStart(8)}  ${String(r.calls).padStart(5)}  ${fmtDur(r.totalMs).padStart(6)}  ${day(r.firstTs)} … ${day(r.lastTs)}  ${mine.padStart(12)}   ${r.script} → ${clip(r.target, 70)}`);
+    }
+    if (ext.length > top) say(`… ${ext.length - top} more in the JSON profile (scripts.externalRepeats)`);
+  }
+
+  // Scripts written by hand that earlier sessions also wrote: the repetition
+  // no single session can see, and the evidence for a shared script.
+  say(`\n## Throwaway scripts this session wrote, against the last ${scripts.days} days (${scripts.historySessions} sessions, ${scripts.historyScripts} scripts)`);
+  const seen = scripts.groups.filter((g) => g.earlierSessions.length || g.committed.length);
+  const fresh = scripts.groups.length - seen.length;
+  say(`${scripts.currentScripts} script(s) written · ${scripts.groups.length} kind(s) distinctive enough to compare · ${seen.length} with a precedent${fresh ? ` · ${fresh} new` : ''}`);
+  if (seen.length) say("earlier = other sessions that wrote a script doing the same; committed = a tracked script under the project's script folders (settings → scriptDirs) or a plugin's tool that already does it");
+  for (const g of seen.slice(0, top)) {
+    const e = g.earlierSessions;
+    say(`${clip(g.names.join(', '), 70)}${g.count > 1 ? ` (${g.count} scripts)` : ''} · does: ${g.does.join(' ')}`);
+    say(`        earlier: ${e.length ? `${e.length} session(s), ${day(e[0].ts)} … ${day(e[e.length - 1].ts)} — e.g. ${e.slice(-4).map((x) => `${x.name} (${day(x.ts)}, ${x.session.slice(0, 8)})`).join(', ')}` : 'none'}`);
+    if (g.committed.length) say(`        committed: ${g.committed.slice(0, 3).map((c) => `${c.path} (${c.score.toFixed(2)})`).join(', ')}`);
+  }
+
+  // The person's messages, for the prevention pass: a correction, a revert or
+  // a „that's wrong" is the evidence that a mistake reached the user. The first
+  // is the task itself. Clipped here; whole (to 2000 chars) in the JSON profile.
+  const said = main.prompts.slice(1);
+  if (said.length) {
+    say(`\n## What the user said after the first message (${said.length})`);
+    const shown = 40;
+    for (const p of said.slice(0, shown)) say(`+${fmtDur((p.ts ?? first) - first).padStart(5)}  ${clip(p.text, 200)}`);
+    if (said.length > shown) say(`… ${said.length - shown} more in the JSON profile (agents[0].prompts)`);
+  }
+
+  return out.join('\n');
+}
+
+const args = parseArgs(process.argv.slice(2));
+const sessionId = process.env.CLAUDE_CODE_SESSION_ID;
+if (!sessionId) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session');
+try {
+  project = loadConfig({ settingsFile: args.settings ?? null });
+} catch (err) {
+  if (!(err instanceof RetroError)) throw err;
+  console.error(`session-retro profile: ${err.message}`);
+  for (const d of err.details) console.error(`  ${d}`);
+  process.exit(err.exitCode);
+}
+const top = Math.max(Number(args.top ?? 15) || 15, 1);
+const days = Math.max(Number(args['history-days'] ?? 30) || 30, 1);
+const data = loadSession(sessionId);
+const run = runSpanning(sessionId);
+if (run) run.loaded = run.sessions.filter((id) => id !== sessionId && addRunSession(data, id));
+const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])]), days);
+console.log(report(data, top, scripts, run?.loaded.length ? run : null));
+const jsonDir = join(tmpdir(), 'session-retro');
+mkdirSync(jsonDir, { recursive: true });
+const jsonPath = join(jsonDir, `${sessionId}.json`);
+writeFileSync(jsonPath, JSON.stringify({ session: sessionId, agents: data.agents, scripts }, null, 1));
+console.log(`\nfull profile: ${jsonPath}`);
