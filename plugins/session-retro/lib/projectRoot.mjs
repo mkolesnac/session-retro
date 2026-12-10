@@ -83,6 +83,23 @@ export function userStateDir(slug, home = homedir()) {
   return join(home, '.cache', 'session-retro', slug);
 }
 
+/** The absolute path of every worktree of the repository at `cwd`; empty outside git. */
+export function worktreePaths(cwd = process.cwd()) {
+  try {
+    return git(['worktree', 'list', '--porcelain'], cwd)
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '))
+      .map((l) => l.slice('worktree '.length));
+  } catch {
+    return [];
+  }
+}
+
+/** The roots a path in a transcript may be under: the main tree, the project root and every worktree. */
+export function projectRoots(ctx) {
+  return [...new Set([ctx.mainTree, ctx.projectRoot, ...worktreePaths(ctx.projectRoot)])];
+}
+
 /** Everything a command needs to know about where it runs. */
 export function projectContext(cwd = process.cwd(), env = process.env) {
   const root = projectRoot(cwd);

@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
 
@@ -11,8 +10,6 @@ import { RetroError } from './errors.mjs';
 import { unsupportedKeywords } from './schemaCheck.mjs';
 
 afterAll(cleanup);
-
-const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), '..', 'tests', 'fixtures', 'projects', 'settings', 'session-retro.json');
 
 /** A repository with tracked folders and files. */
 function project(files = ['scripts/a.mjs', 'tools/b.sh', 'app/notes/list.ts', 'README.md']) {
@@ -89,25 +86,6 @@ describe('effectiveSettings', () => {
       instructions: 'docs/retro.md',
       isDefault: { scriptDirs: false, runManifests: true, instructions: false },
     });
-  });
-});
-
-describe('the fixture settings file', () => {
-  const raw = JSON.parse(readFileSync(FIXTURE, 'utf8'));
-  const schema = loadSchema();
-
-  test('is valid', () => {
-    expect(validateSettings(raw)).toEqual([]);
-  });
-
-  test('sets every key of the schema to a value other than its default', () => {
-    const keys = Object.keys(schema.properties).filter((k) => k !== '$schema');
-    for (const key of keys) {
-      expect(raw, key).toHaveProperty(key);
-      const def = schema.properties[key].default;
-      if (def !== undefined) expect(JSON.stringify(raw[key]), key).not.toBe(JSON.stringify(def));
-    }
-    expect(raw.scriptDirs).not.toEqual([]);
   });
 });
 

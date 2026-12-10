@@ -62,7 +62,6 @@
  * an invalid settings file), 2 used wrongly.
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
@@ -71,6 +70,8 @@ import { loadConfig } from '../../lib/config.mjs';
 import { RetroError } from '../../lib/errors.mjs';
 import { expandGlob } from '../../lib/glob.mjs';
 import { installedDispatchers } from '../../lib/plugins.mjs';
+import { projectRoots } from '../../lib/projectRoot.mjs';
+import { allTranscripts, readLines, sessionFiles as listSessionFiles } from '../../lib/transcripts.mjs';
 import {
   briefOverlap,
   callKey,
@@ -115,23 +116,7 @@ function parseArgs(argv) {
 /** The project this run is about: its folders, transcripts and settings (set in main). */
 let project;
 
-function projectDirs() {
-  return project.transcriptDirs;
-}
-
-function sessionFiles() {
-  const out = [];
-  for (const dir of projectDirs()) {
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.jsonl')) continue;
-      const path = join(dir, f);
-      out.push({ id: f.slice(0, -'.jsonl'.length), path, dir, stat: statSync(path) });
-    }
-  }
-  return out;
-}
-
-const readLines = (path) => readFileSync(path, 'utf8').split('\n');
+const sessionFiles = () => listSessionFiles(project.transcriptDirs);
 
 const fmtK = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
 const fmtDur = (ms) => {
@@ -221,35 +206,9 @@ function addRunSession(data, otherId) {
 
 // ── Throwaway scripts across sessions ────────────────────────────────────────
 
-/** Every transcript (main thread and subagents) under this repo's project dirs. */
-function allTranscripts() {
-  const out = [];
-  const walk = (dir, sessionId) => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, e.name);
-      if (e.isDirectory()) walk(path, sessionId ?? e.name);
-      else if (e.name.endsWith('.jsonl')) {
-        const own = sessionId ?? e.name.slice(0, -'.jsonl'.length);
-        out.push({ path, session: own, agent: sessionId ? basename(e.name, '.jsonl').replace(/^agent-/, '') : 'main' });
-      }
-    }
-  };
-  for (const dir of projectDirs()) walk(dir, null);
-  return out;
-}
-
 /** What `committedScriptOf` and the path tokens know of this project. */
 function projectKnowledge() {
-  let worktrees = [];
-  try {
-    worktrees = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: project.projectRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-      .split('\n')
-      .filter((l) => l.startsWith('worktree '))
-      .map((l) => l.slice('worktree '.length));
-  } catch {
-    // outside git: the project root is the only root
-  }
-  const roots = [...new Set([project.mainTree, project.projectRoot, ...worktrees])];
+  const roots = projectRoots(project);
   return { roots, scriptDirs: project.scriptDirs, dispatchers: installedDispatchers() };
 }
 
@@ -279,7 +238,7 @@ function scriptHistory(days, known) {
   const scripts = [];
   const scriptCalls = [];
   const pathOpts = { trackedDirs: project.trackedDirs, roots: known.roots };
-  for (const t of allTranscripts()) {
+  for (const t of allTranscripts(project.transcriptDirs)) {
     // Other live sessions add and remove transcripts while this runs.
     let st;
     let lines;

@@ -150,6 +150,7 @@ describe('main', () => {
     expect(r.code).toBe(0);
     for (const t of tools) expect(r.out).toContain(t.name);
     expect(r.out).toContain('docs path <name>');
+    expect(r.out).toContain('setup [--print] [--json]');
     expect(r.out.split('\n').at(-1)).toBe(`plugin root: ${root}`);
   });
 

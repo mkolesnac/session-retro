@@ -1,0 +1,84 @@
+# Settings
+
+A project tells session-retro three things about itself: where its committed tools live, where its multi-session run manifests are, and where its retro instructions file is. They sit in one file, `session-retro.json`, at the root of the project's main tree (the checkout that owns the `.git` folder, so a worktree reads the same file).
+
+`session-retro setup` writes the file. Nobody edits it by hand: run `session-retro setup` again to change it. A project that has no file works too, on the defaults below. A file that does not match the schema stops every command that reads it, with the key at fault named.
+
+The examples here use a notes app for hikers.
+
+```json
+{
+  "instructions": "docs/retro.md",
+  "runManifests": ["batches/*/manifest.json", "runs/*/run.json"],
+  "scriptDirs": ["dev", "tools"],
+  "version": 1
+}
+```
+
+`setup` writes the keys in sorted order and leaves out every key whose value is its default. Every path in the file is relative to the main tree, uses `/`, and stays inside the project (no leading `/`, no `..`).
+
+`session-retro config show` prints the effective settings with every path made absolute and each default marked. `session-retro config show --json` prints the same as data.
+
+## `version`
+
+The format of the file. It is `1`, and `setup` always writes it. A file with another version, or none, is refused.
+
+How `setup` detects it: it does not. The plugin writes the one version it reads.
+
+## `scriptDirs`
+
+The folders that hold the project's committed tools: the scripts that a Bash call runs again and again. The profile ranks them by the wall time that every session waited on them, and counts a throwaway script that does what one of them already does as a duplicate. A list of paths relative to the main tree.
+
+Default: whichever of `scripts`, `tools` and `bin` exist as tracked folders. An empty list is a valid value: the project has no committed tools.
+
+How `setup` detects it:
+
+- It takes every top-level tracked folder named `scripts`, `tools`, `bin`, `hack` or `dev` that holds at least one tracked script file (extensions `mjs`, `cjs`, `js`, `ts`, `py`, `sh`).
+- It reads the Bash calls in this project's transcripts of the last 30 days. A folder that is not on the list above (a top-level folder, or a nested one named like those, such as `apps/site/scripts`) is offered when at least three sessions ran one of its tracked scripts. A script counts as run when a command names it after an interpreter (`node scripts/export.mjs`, `bash tools/pack.sh`, `npx tsx tools/lint.ts`, `deno run tools/sync.ts`) or by a path (`./tools/pack.sh`), the way `cd apps/site && node scripts/export.mjs` does too. A script that a command only mentions (`cat`, `grep`, a test runner's file argument), a test file and a fixture never count.
+- A folder found only through the calls is not written. `setup` reports it as unsure, and the owner's answer comes back as `--script-dir <folder>`, once for each folder to add.
+
+## `runManifests`
+
+Globs, relative to the main tree, of JSON files that list the sessions of one run. Some work is spread over several Claude Code sessions (a run that is resumed after an interruption, a batch with a session per item), and a manifest names them together. The profile reads the manifest that lists the session it runs in and counts the whole run. A manifest is any JSON file with a top-level `sessions` array of session ids.
+
+Glob syntax: `*` stands for any characters inside one path segment, `?` for one character, `**` as a whole segment for any number of folders (including none).
+
+Default: `[]`. The profile then treats every session as a run of its own.
+
+How `setup` detects it:
+
+- It looks at every `.json` file under the main tree, at most four path segments deep (`runs/2027-01/run.json` is three), and skips `node_modules`, `.git` and every worktree folder of the project. Untracked and ignored files are included: run folders are often ignored by git.
+- A file is a manifest when its top-level `sessions` array holds at least one id that has a transcript in this project.
+- The manifests are grouped by shape. Files at the same depth with the same file name that differ in exactly one folder segment become one glob, with `*` in place of that segment. `runs/a/run.json` and `runs/b/run.json` give `runs/*/run.json`, and each run listing one session is enough. Where several segments differ, the files are split by the first of them and each part is grouped again.
+- A glob that matches several files is written. A manifest that is alone in its shape is reported as unsure, with two candidates: the glob over its run folder, and the file itself. The owner's answer comes back as `--run-manifest <glob>`, once for each glob to add.
+
+## `instructions`
+
+The path of the project's retro instructions file: the prose in which the project describes its own harness (its gate runners, its hooks, its commands) so that a retro can propose changes that fit it. `docs/instructions.md` in the plugin describes the format. The file may be missing; the retro then falls back on what it can find in the project.
+
+Default: `.claude/session-retro.md`.
+
+How `setup` detects it:
+
+- If `.claude/session-retro.md` exists, that is the value, and nothing else is searched.
+- Otherwise `setup` looks for a Markdown file under `docs/` (at most three folders deep) whose first heading is `# Retro instructions`. One file is the value. Several are reported as unsure, and the owner picks one.
+- `--instructions <path>` sets it, whatever the project holds.
+
+## State the commands keep
+
+| What | Where |
+| --- | --- |
+| The settings file | `<main tree>/session-retro.json` |
+| The cache of what earlier sessions' scripts did | `~/.cache/session-retro/<project slug>/script-history-cache.json` |
+| The full JSON of the last profile of a session | `<system temp folder>/session-retro/<session id>.json` |
+| Project state a command writes | `<main tree>/.session-retro/` (no command writes any today) |
+
+The project slug is the main tree's absolute path with every character that is not a letter or a digit replaced by `-`. It is also the name Claude Code gives the project's transcript folder, so a worktree session (whose folder name is the slug followed by `--` and the worktree's name) belongs to the same project.
+
+## Environment variables
+
+| Variable | Meaning |
+| --- | --- |
+| `CLAUDE_CODE_SESSION_ID` | The session `session-retro profile` profiles. Claude Code sets it for every Bash call, so the command takes no session argument. |
+| `SESSION_RETRO_PROJECTS_DIR` | The folder that holds the transcript folders, in place of `~/.claude/projects`. Tests and reproducible runs set it. |
+| `SESSION_RETRO_PLUGIN_ROOT` | Set by the dispatcher for the tool it starts: the plugin's root. Nothing sets it by hand. |

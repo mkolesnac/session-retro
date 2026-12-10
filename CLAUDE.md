@@ -18,6 +18,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   lib/config.mjs, lib/defaults.mjs  the settings loader and the plugin's defaults
   lib/glob.mjs                      a small glob matcher (* and **), no dependency
   lib/plugins.mjs                   the dispatchers of the installed plugins
+  lib/transcripts.mjs               the project's transcript files: sessions, subagents, lines
   lib/setup.mjs                     `setup`: detects the settings and what it is unsure of, writes session-retro.json
   schema/session-retro.schema.json  the settings file's schema (version 1)
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests

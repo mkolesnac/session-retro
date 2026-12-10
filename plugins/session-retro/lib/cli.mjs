@@ -7,6 +7,9 @@
  *
  *   session-retro config show [--json] [--settings <file>]
  *                                       the effective settings, paths absolute, defaults marked
+ *   session-retro setup [--print] [--json] [--instructions <path>] [--script-dir <dir>]... [--run-manifest <glob>]...
+ *                                       detects the project's settings and writes session-retro.json
+ *                                       (`session-retro setup --help` has the flags)
  *   session-retro docs path <name>      the absolute path of a plugin doc
  *   session-retro <tool> [args]         one row of lib/tools.mjs each
  *   session-retro <tool> --help         the tool's header comment
@@ -24,9 +27,10 @@ import { join } from 'node:path';
 import { configAsJson, describeConfig, loadConfig } from './config.mjs';
 import { docPath } from './docs.mjs';
 import { RetroError, UsageError } from './errors.mjs';
+import { setupCommand } from './setup.mjs';
 import { TOOLS } from './tools.mjs';
 
-export const BUILTINS = ['config', 'docs', 'help'];
+export const BUILTINS = ['config', 'docs', 'help', 'setup'];
 
 export function usage(pluginRoot, tools = TOOLS) {
   const width = Math.max(10, ...tools.map((t) => t.name.length));
@@ -35,6 +39,8 @@ export function usage(pluginRoot, tools = TOOLS) {
     '',
     '  config show [--json] [--settings <file>]',
     '                       the effective settings: paths absolute, defaults marked',
+    '  setup [--print] [--json] [--instructions <path>] [--script-dir <dir>]... [--run-manifest <glob>]...',
+    '                       detect the project\'s settings and write session-retro.json (--help for the flags)',
     '  docs path <name>     the absolute path of a plugin doc (settings, instructions, cost-model, …)',
     '  help                 this text',
     '',
@@ -169,6 +175,7 @@ export async function main(argv, io) {
     if (r.kind === 'tool') return await runTool(r.tool, r.args, { pluginRoot: ctx.pluginRoot, cwd: ctx.cwd, env: ctx.env, stdio: ctx.stdio });
     if (r.command === 'config') return configCommand(r.args, ctx);
     if (r.command === 'docs') return docsCommand(r.args, ctx);
+    if (r.command === 'setup') return setupCommand(r.args, ctx);
     throw new Error(`unrouted command ${r.command}`);
   } catch (err) {
     if (err instanceof RetroError) {

@@ -1,7 +1,7 @@
 {
   "$schema": "../../../../schema/session-retro.schema.json",
   "instructions": "docs/retro.md",
-  "runManifests": ["runs/*/run.json", "batches/**/manifest.json"],
-  "scriptDirs": ["dev/tools", "tools"],
+  "runManifests": ["batches/*/manifest.json", "runs/*/run.json"],
+  "scriptDirs": ["dev", "tools"],
   "version": 1
 }

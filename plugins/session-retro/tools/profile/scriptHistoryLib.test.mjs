@@ -15,6 +15,7 @@ import {
   projectRelative,
   repeatedExternalInputs,
   scriptFingerprint,
+  scriptRunsIn,
   scriptTimeTable,
   scriptTokens,
   similarity,
@@ -311,5 +312,68 @@ describe('historyCacheKey', () => {
       expect(historyCacheKey({ ...base, ...change })).not.toBe(key);
     }
     expect(CACHE_FORMAT).toBeGreaterThan(1);
+  });
+});
+
+describe('scriptRunsIn', () => {
+  const roots = ['/work/trail'];
+  const runs = (cmd, opts = {}) => scriptRunsIn(cmd, { roots, ...opts });
+
+  test('a script named after an interpreter, flags and runner words allowed between', () => {
+    expect(runs('node scripts/export.mjs --all')).toEqual(['scripts/export.mjs']);
+    expect(runs('bash tools/pack.sh')).toEqual(['tools/pack.sh']);
+    expect(runs('node --max-old-space-size=4096 scripts/export.mjs')).toEqual(['scripts/export.mjs']);
+    expect(runs('npx tsx tools/lint.ts')).toEqual(['tools/lint.ts']);
+    expect(runs('deno run -A tools/sync.ts')).toEqual(['tools/sync.ts']);
+    expect(runs('FOO=1 python3 tools/plot.py data.csv')).toEqual(['tools/plot.py']);
+  });
+
+  test('a script run directly needs a path that names its folder', () => {
+    expect(runs('./tools/pack.sh')).toEqual(['tools/pack.sh']);
+    expect(runs('/work/trail/tools/pack.sh')).toEqual(['tools/pack.sh']);
+    expect(runs('$ROOT/tools/pack.sh')).toEqual(['tools/pack.sh']);
+    expect(runs('tools/pack.sh')).toEqual([]);
+  });
+
+  test('a script only mentioned is not a run', () => {
+    expect(runs('cat scripts/export.mjs')).toEqual([]);
+    expect(runs('grep -n main scripts/export.mjs')).toEqual([]);
+    expect(runs('npx vitest run src/notes/list.test.ts')).toEqual([]);
+    expect(runs('git add \\\n  src/notes/list.ts \\\n  src/notes/map.ts')).toEqual([]);
+  });
+
+  test('a separator inside quotes, a heredoc body and a script piped in on stdin are not runs', () => {
+    expect(runs('grep -n "a\\|b\\| " /work/trail/src/notes/list.ts')).toEqual([]);
+    expect(runs('echo "x; node scripts/a.mjs"')).toEqual([]);
+    expect(runs("cat > notes.txt <<'EOF'\nnode scripts/a.mjs\nEOF\nnode scripts/b.mjs")).toEqual(['scripts/b.mjs']);
+    expect(runs("python3 -I - tools/data.py <<'EOF'\nprint(1)\nEOF")).toEqual([]);
+  });
+
+  test('every script of a chained command, in command position', () => {
+    expect(runs('node scripts/a.mjs && bash tools/b.sh | tee out.txt; (node scripts/c.mjs)')).toEqual(['scripts/a.mjs', 'tools/b.sh', 'scripts/c.mjs']);
+  });
+
+  test('a relative path is resolved against the working folder, and a cd moves it', () => {
+    expect(runs('node scripts/export.mjs', { cwd: '/work/trail/apps/site' })).toEqual(['apps/site/scripts/export.mjs']);
+    expect(runs('cd apps/site && node scripts/export.mjs')).toEqual(['apps/site/scripts/export.mjs']);
+    expect(runs('cd /work/trail/apps/site && node scripts/export.mjs', { cwd: '/elsewhere' })).toEqual(['apps/site/scripts/export.mjs']);
+    expect(runs('cd "$ROOT" && node scripts/export.mjs', { cwd: '/work/trail/apps/site' })).toEqual(['scripts/export.mjs']);
+    expect(runs('node ../tools/pack.mjs', { cwd: '/work/trail/apps' })).toEqual(['tools/pack.mjs']);
+  });
+
+  test('a path that leaves the project, or a working folder outside it, counts for nothing', () => {
+    expect(runs('node /usr/lib/x/run.mjs')).toEqual([]);
+    expect(runs('node scripts/export.mjs', { cwd: '/elsewhere' })).toEqual([]);
+    expect(runs('node ../../x.mjs', { cwd: '/work/trail' })).toEqual([]);
+  });
+
+  test('a worktree of the project is the project', () => {
+    expect(runs('node /work/trail/.claude/worktrees/feature/scripts/export.mjs')).toEqual(['scripts/export.mjs']);
+    expect(runs('node scripts/export.mjs', { cwd: '/work/trail/.claude/worktrees/feature' })).toEqual(['scripts/export.mjs']);
+  });
+
+  test('not a command at all', () => {
+    expect(runs(undefined)).toEqual([]);
+    expect(runs('')).toEqual([]);
   });
 });

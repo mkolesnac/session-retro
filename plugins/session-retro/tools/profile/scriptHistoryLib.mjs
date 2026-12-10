@@ -30,6 +30,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 
 import { SCRIPT_EXTENSIONS } from '../../lib/defaults.mjs';
 
@@ -441,6 +442,86 @@ export function committedScriptOf(command, { scriptDirs = [], dispatchers = [], 
   const tool = re ? re.exec(command) : null;
   if (script && (!tool || script.index <= tool.index)) return script.path;
   return tool ? `${tool[1]} ${tool[2]}` : null;
+}
+
+const SCRIPT_FILE_RE = new RegExp(`\\.${SCRIPT_EXT}$`);
+const HEREDOC_RE = /(<<-?\s*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?(?:\n[ \t]*\3[ \t]*(?=\n|$)|$)/g;
+
+/** The simple commands of a shell command line: split at `&&`, `||`, `;`, `|`, `&` and a newline outside quotes, heredoc bodies and line continuations dropped. */
+function simpleCommands(command) {
+  const text = command.replace(HEREDOC_RE, '$1\n').replace(/\\\r?\n/g, ' ');
+  const parts = [];
+  let cur = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"') cur += text[++i] ?? '';
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === '\\') {
+      cur += ch + (text[++i] ?? '');
+    } else if (ch === ';' || ch === '|' || ch === '&' || ch === '\n') {
+      parts.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  parts.push(cur);
+  return parts;
+}
+const INTERPRETERS = new Set(['node', 'nodejs', 'tsx', 'ts-node', 'bun', 'deno', 'python', 'python3', 'bash', 'sh', 'zsh', 'npx', 'bunx', 'pnpx']);
+const AFTER_INTERPRETER = new Set(['run', 'exec', 'dlx', 'tsx', 'ts-node', 'node']);
+const PREFIX_WORDS = new Set(['env', 'time', 'nohup', 'exec', 'command', 'sudo', 'caffeinate']);
+const unquote = (t) => t.replace(/^["'`]+|["'`]+$/g, '');
+
+/** A folder or file token resolved against the project: relative to the project, or null (outside it, or unknown). `dir` is the working folder, relative to the project. */
+function resolveIn(token, dir, roots) {
+  if (token.includes('$') && !/^\$\{?\w+\}?\//.test(token)) return null;
+  if (token.startsWith('~')) return null;
+  if (token.startsWith('/') || /^\$\{?\w+\}?\//.test(token)) {
+    const rel = projectRelative(token, roots);
+    return rel === null ? null : posix.normalize(rel || '.');
+  }
+  if (dir === null) return null;
+  const rel = posix.normalize(posix.join(dir || '.', token));
+  return rel.startsWith('..') ? null : rel;
+}
+
+/**
+ * The script files a Bash command runs, as paths relative to the project: a script named after
+ * an interpreter (`node x.mjs`, `bash x.sh`, `npx tsx x.ts`, `deno run x.ts`, flags allowed
+ * between) or run directly by a path that names its folder (`./x.sh`, `/abs/x.sh`, `$ROOT/x.sh`), at the start of a command or after `&&`, `||`, `;`, `|`.
+ * A script only mentioned (`cat x.mjs`, `grep … x.mjs`, a path to a test runner) does not count.
+ * A relative path is resolved against `cwd`, the session's working folder, and moves with a
+ * `cd <folder>` earlier in the command. `setup` uses this to find the folders the project's
+ * scripts run from.
+ */
+export function scriptRunsIn(command, { cwd = null, roots = [] } = {}) {
+  if (typeof command !== 'string') return [];
+  let dir = cwd === null ? '' : (projectRelative(cwd, roots) ?? null);
+  const out = new Set();
+  for (const part of simpleCommands(command)) {
+    const tokens = part.replace(/^[\s({]+/, '').replace(/[\s)}]+$/, '').split(/\s+/).map(unquote).filter(Boolean);
+    while (tokens.length && (/^[A-Za-z_]\w*=/.test(tokens[0]) || PREFIX_WORDS.has(tokens[0]))) tokens.shift();
+    if (!tokens.length) continue;
+    if (tokens[0] === 'cd') {
+      dir = tokens[1] && tokens[1] !== '-' ? resolveIn(tokens[1], dir, roots) : null;
+      if (tokens[1]?.includes('$') && dir === null) dir = '';
+      continue;
+    }
+    let script = null;
+    if (INTERPRETERS.has(tokens[0].split('/').pop())) script = tokens.slice(1).find((t) => t === '-' || (!t.startsWith('-') && !AFTER_INTERPRETER.has(t))) ?? null;
+    else if (/^(?:\.\/|\/|\$)/.test(tokens[0])) script = tokens[0];
+    if (!script || !SCRIPT_FILE_RE.test(script)) continue;
+    const rel = resolveIn(script, dir, roots);
+    if (rel) out.add(rel);
+  }
+  return [...out];
 }
 
 /**

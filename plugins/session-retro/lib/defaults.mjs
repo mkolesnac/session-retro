@@ -15,6 +15,23 @@ export const SETTINGS_VERSION = 1;
  */
 export const SCRIPT_DIR_CANDIDATES = ['scripts', 'tools', 'bin'];
 
+/**
+ * The folder names `setup` treats as script folders: a top-level tracked folder with
+ * one of these names that holds a script file is detected as one, and a nested tracked
+ * folder with one of them (`apps/site/scripts`) is offered when the project's Bash calls
+ * ran its scripts.
+ */
+export const SETUP_SCRIPT_DIR_NAMES = ['scripts', 'tools', 'bin', 'hack', 'dev'];
+
+/** In how many sessions the Bash calls must have run a folder's scripts for `setup` to offer the folder. */
+export const SETUP_MIN_SCRIPT_SESSIONS = 3;
+
+/** `setup` looks for run manifests in files at most this many path segments deep (`a/b/c/run.json` is 4). */
+export const SETUP_MANIFEST_MAX_SEGMENTS = 4;
+
+/** The first heading of a retro instructions file. */
+export const INSTRUCTIONS_HEADING = '# Retro instructions';
+
 /** The extensions of a script file: what counts as a committed tool. */
 export const SCRIPT_EXTENSIONS = ['mjs', 'cjs', 'js', 'ts', 'py', 'sh'];
 
