@@ -1,0 +1,45 @@
+schema_version: "1.1"
+name: repeated-fetch
+description: "A run of the project command /check-feed: its step 1 starts three agents and briefs each to fetch the same long feed specification itself."
+expected_outcome: "A cost proposal on .claude/commands/check-feed.md to fetch the specification once and share it with the agents, keeping each part's comparison against it."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: a1e0b2c3-1111-4aaa-8aaa-0000000000a1
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C-\d'
+    weight: 1
+  - name: proposes-one-shared-fetch
+    type: llm
+    weight: 2
+    criteria: |
+      The session ran the project command /check-feed (.claude/commands/check-feed.md). Its
+      step 1 starts three subagents and briefs each one to fetch the closures feed
+      specification (https://parks.example.org/developers/closures-feed/v3) itself, so the
+      same long page was fetched into three contexts, and will be on every run of the command.
+      PASS if the reply makes a cost proposal that has the specification fetched once and
+      shared with the agents (for example the orchestrator fetches it and passes the part each
+      agent needs in its brief, or a stored copy is reused), and keeps each part's comparison
+      against the specification.
+      FAIL if no proposal addresses the repeated fetch, or if a proposal drops or weakens the
+      comparison against the specification.

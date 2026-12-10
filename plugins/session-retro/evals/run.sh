@@ -1,0 +1,20 @@
+#!/bin/bash
+# Runs the retro's eval cases: `claude plugin eval` on this plugin, with the flags every run
+# needs. Further arguments go to `claude plugin eval` (`--case <name>`, `--runs <n>`,
+# `--max-cost-usd <usd>`, `--json <file>`...).
+#
+#   plugins/session-retro/evals/run.sh [flags]
+#
+# --allow-tools Bash: the retro runs `session-retro`. --scaffold: each case's scaffold.sh sets
+# its fixture up. --ablation none: a run without the plugin cannot profile, so it says nothing.
+# --no-publish: the HTML report stays in evals/results/.
+#
+# PATH gets this plugin's bin/ first, in place of any other session-retro bin folder: an eval
+# run inherits PATH but does not add the bin/ of the plugin under test, and run from inside a
+# Claude Code session that has the plugin installed, PATH holds the installed dispatcher, which
+# the run would call instead (and which its sandbox cannot read).
+set -euo pipefail
+plugin="$(cd "$(dirname "$0")/.." && pwd)"
+PATH="$plugin/bin:$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/session-retro/bin/*$' | paste -sd: -)"
+export PATH
+exec claude plugin eval "$plugin" --allow-tools Bash --scaffold --ablation none --no-publish "$@"

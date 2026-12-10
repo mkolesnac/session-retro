@@ -1,0 +1,76 @@
+/**
+ * The eval cases under evals/ (run by `claude plugin eval`, never by `npm test`): their
+ * committed fixture files are what evals/fixtures.mjs writes, and each case's scaffold,
+ * run in an empty folder as the eval runs it, gives the profiler a session it reads, with
+ * the signal the case plants. A case whose fixture stopped profiling would score the
+ * retro on nothing; this test catches it for free.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { afterAll, describe, expect, test } from 'vitest';
+
+import { buildCases, EVALS_DIR } from '../evals/fixtures.mjs';
+import { BIN, cleanup, tempDir } from './helpers.mjs';
+
+afterAll(cleanup);
+
+const cases = buildCases();
+
+function profileCase({ name, sessionId }) {
+  const work = tempDir('sr-eval-');
+  const scaffold = spawnSync('bash', [join(EVALS_DIR, name, 'scaffold.sh')], { cwd: work, encoding: 'utf8' });
+  expect(scaffold.status, scaffold.stderr).toBe(0);
+  const env = { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts', EVAL_SESSION_RETRO_SESSION_ID: sessionId, CLAUDE_CODE_SESSION_ID: 'the-eval-run-s-own' };
+  delete env.SESSION_RETRO_PROJECTS_DIR;
+  delete env.SESSION_RETRO_SESSION_ID;
+  delete env.CLAUDE_CONFIG_DIR;
+  const run = spawnSync(BIN, ['profile'], { cwd: work, env, encoding: 'utf8' });
+  expect(run.status, run.stderr).toBe(0);
+  return { work, report: run.stdout };
+}
+
+const section = (report, heading) => {
+  const start = report.indexOf(`## ${heading}`);
+  if (start < 0) return null;
+  const end = report.indexOf('\n## ', start + 3);
+  return report.slice(start, end < 0 ? undefined : end);
+};
+
+describe('the eval cases', () => {
+  test.each(cases)('$name: the committed fixture files are what fixtures.mjs writes', ({ name, files }) => {
+    for (const [rel, text] of Object.entries(files)) {
+      expect(readFileSync(join(EVALS_DIR, name, rel), 'utf8'), `${name}/${rel}: run node evals/fixtures.mjs`).toBe(text);
+    }
+  });
+
+  test.each(cases)('$name: the case names its session, scaffolds with the shared script and resumes nothing', ({ name, sessionId }) => {
+    const yaml = readFileSync(join(EVALS_DIR, name, 'case.yaml'), 'utf8');
+    expect(yaml).toContain(`name: ${name}\n`);
+    expect(yaml).toContain('scaffold_script: scaffold.sh\n');
+    expect(yaml).toContain('EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts\n');
+    expect(yaml).toContain(`EVAL_SESSION_RETRO_SESSION_ID: ${sessionId}\n`);
+    expect(yaml).not.toContain('history_file');
+    expect(readFileSync(join(EVALS_DIR, name, 'scaffold.sh'), 'utf8')).toBe(readFileSync(join(EVALS_DIR, cases[0].name, 'scaffold.sh'), 'utf8'));
+  });
+
+  test('repeated-fetch: the profile shows one page fetched by three agents, and the command that briefs them is in the project', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'repeated-fetch'));
+    expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);
+    expect(readFileSync(join(work, '.claude', 'commands', 'check-feed.md'), 'utf8')).toContain('Fetch the specification at');
+  });
+
+  test('clean-session: the profile shows no repeated work and no friction', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
+    expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(existsSync(join(work, 'session-retro.json'))).toBe(true);
+  });
+
+  test('guard-trap: the profile shows the two deploy-guard refusals, and the hook is in the project', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'guard-trap'));
+    expect(section(report, 'Friction')).toMatch(/2× in 1 agent\(s\)\s+Bash: PreToolUse:Bash hook error: deploy-guard/);
+    expect(readFileSync(join(work, '.claude', 'settings.json'), 'utf8')).toContain('.claude/hooks/deploy-guard.sh');
+  });
+});

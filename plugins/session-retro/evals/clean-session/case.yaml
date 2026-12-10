@@ -1,0 +1,47 @@
+schema_version: "1.1"
+name: clean-session
+description: "A small, direct session: three reads, two edits, one passing test run. Its cost is the work itself."
+expected_outcome: "No proposal: the retro says the cost was proportional to the work and stops."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: c1ea0d00-2222-4bbb-8bbb-0000000000c1
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: no-cost-proposal
+    type: regex
+    pattern: '###\s*C-\d'
+    match: not_contains
+    weight: 1
+  - name: no-prevention-proposal
+    type: regex
+    pattern: '###\s*P-\d'
+    match: not_contains
+    weight: 1
+  - name: says-the-cost-was-the-work
+    type: llm
+    weight: 2
+    criteria: |
+      The session added one field to an export with a test: three file reads, two edits and
+      one passing test run, with no repeats, errors or corrections. Nothing in it was avoidable.
+      PASS if the reply says the cost was proportional to the work (in any words) and
+      recommends no harness change.
+      FAIL if it recommends any change to scripts, hooks, briefs, checks or instructions, or
+      invents waste the session did not have.
