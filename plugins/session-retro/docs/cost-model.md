@@ -1,0 +1,63 @@
+# The cost model
+
+The retro's profile reports cost as one number per agent, and the retro reasons about where a saving can come from. This is the model behind both. It holds in any project.
+
+## Input-token equivalents
+
+The profile adds up every model call's tokens, weighted by what each kind costs relative to one uncached input token:
+
+| Kind | Weight |
+| --- | --- |
+| Input tokens read from the cache | 0.1× |
+| Input tokens written to the cache | 1.25× to 2× |
+| Input tokens not cached | 1× |
+| Output tokens | 5× |
+
+The sum is the cost, in **input-token equivalents**. It is not a bill: prices differ by model and by plan. It ranks agents and kinds of waste against each other, which is all a retro needs.
+
+## Where the cost of a long run comes from
+
+In a long agentic run, cost is about the sum over every agent of its **turns × its mean context**. Every turn sends the agent's whole context again, and almost all of that is cache reads. So the cost has two levers:
+
+- **Turns.** A saving that removes agent-turns (a script that does a sweep in one call, a batch instead of one call per item) saves in proportion to the turns it removes.
+- **Context.** A saving that keeps text out of an agent's context saves that text's size in every later turn of that agent. A 60,000-character file read on turn 3 of a 150-turn agent is paid about 150 times. The same read in the agent's last turn is paid once.
+
+A change that moves cost without removing it is not a saving: a subagent's long report that the parent keeps for the rest of the run costs the parent every turn.
+
+## Where a saving can come from
+
+A cost proposal cuts cost only by one of these, and only where the quality of what the session produces stays the same:
+
+- removing duplicated work;
+- partitioning work so that each fact is established once;
+- sharing and caching verified facts, and keeping an outside input's output between sessions within a bounded age;
+- replacing recall or hand-parsing with a script that reads the source;
+- narrowing what an agent loads;
+- shrinking briefs and reports;
+- removing friction (refusals, reruns, failing calls).
+
+Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality.
+
+## Durations are wall time
+
+A call's duration is the wall time until its result arrived, so it includes every wait: a permission prompt, a classifier, a queue behind another call, a question to the user. A 13-minute `Edit` was waiting, not editing. Hours spent in a question to the user are the user's, not the harness's. A report names the waiting, not the tool. Totals across agents add up parallel waits, so they measure waiting, not elapsed time.
+
+A slow tool costs minutes and almost no tokens, so the token ranking never shows it. The profile ranks committed tools by wall time for that reason.
+
+## A repeat is not waste until its reason is read
+
+The profile finds the same call made twice. That alone does not make it waste:
+
+- two agents attacking one conclusion by different methods is the design of an adversarial check;
+- two agents reading different sections of one file look like a repeat of the file;
+- a rerun after a failure points at the failure, not at the rerun.
+
+A repeat becomes a finding when its reason has been read in the transcripts and it turns out to be accidental: the same fact established twice by the same method.
+
+## Sizing long agent runs
+
+A long run is paid for by every turn of every agent, and an agent's context only grows. Where one agent is asked to do many units of work in a row, the cost of the last unit includes the context of all the earlier ones. The same work split into **consecutive workers**, each given one unit or a few and a fresh context, carries each unit's cost once. The split does not lower quality when each worker's brief holds everything the unit needs and its result is written to a file the next stage reads. A split into parallel workers that each re-read the same material is not this: it repeats the reading.
+
+## Recurrence across sessions
+
+One session cannot see a script every session writes again. A throwaway script kind that earlier sessions also wrote, or an outside input a committed tool fetched again in three or more sessions, has recurred, so its saving is judged summed over those sessions and not by its share of the one session. The evidence for it is in other sessions' transcripts, which the retro reads before it proposes anything from the match.

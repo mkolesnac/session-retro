@@ -1,13 +1,136 @@
 # session-retro
 
+A Claude Code plugin that looks back at the session you run it in and tells you where its tokens and waiting time went, and which of its mistakes a mechanical check (a test, a hook or a rule that catches the mistake without anyone's judgement) could have caught. It then proposes changes to your project's tooling, and makes the ones you approve.
+
+Claude Code keeps a full record of every session on your disk (the session's "transcript"), so the session you are in can be profiled while it is still open. After a long session, such as an audit with dozens of subagents (helper agents the main session starts), nobody can say from memory why it was expensive or slow. session-retro reads that record instead of relying on anyone's memory. It finds the repeated work, the failing calls and the throwaway scripts that every session writes again, and it proposes a fix only when the evidence supports it. "Nothing to change" is a valid result, and the plugin says so rather than inventing a proposal.
+
+Terms used throughout:
+
+- **Harness** is everything around your product that Claude works with. It covers scripts that fetch or process things for Claude, **hooks** (small programs Claude Code runs before or after a tool call, which can refuse the call), **checkers** (tests or scripts that scan your code for a known mistake), **gates** (the checks that run before a commit or a merge), commands, and the **briefs** (the written instructions) given to subagents. session-retro proposes changes to the harness only. It never changes your product's own code.
+- **A retro** is one run of the skill: it profiles the session it was started in, finds what was avoidable, and proposes changes.
+- **Wall time** is elapsed clock time, including every wait: for a permission prompt, for a slow command, for you to answer a question.
+- **A throwaway script** is a script an agent writes into a scratch folder to do one job (a screenshot loop, a file converter) and never keeps.
+
 ## What it does
+
+A retro covers two kinds of finding.
+
+- **Cost.** Where the tokens and the wall time went, and what change would make the next similar session cheaper or faster without lowering the quality of its output. The retro might find, for example, that three agents each fetched the same web page, so one shared fetch script would replace the three, or that a screenshot script was written from scratch in thirty different sessions, so a committed one is worth having.
+- **Prevention.** Mistakes that reached you, or that a late check caught after work had been built on them, and a check that would have stopped each one: a test, a hook that refuses a call, a rule added to a subagent's brief. A mistake that only a person's judgement can spot (a design choice, a wrong product decision) cannot be caught by a check, so the retro does not propose one. It lists such a mistake in one line, to be written down as knowledge instead.
+
+Every proposal passes a quality guard before you see it. A proposal never drops a verification step, never samples where a full read is required and never loosens a safety hook. Each one shows its evidence from the session's record, the saving it expects and what to check in the next retro to confirm it worked. The changes that the retro makes are to your harness: for example a new script under your scripts folder with its own test, a new checker, a new hook.
+
+```mermaid
+flowchart TD
+    A["You run /session-retro:retro"] --> B["Settings and instructions are read; the project is set up on the first run"]
+    B --> C["session-retro profile reads the session's record"]
+    C --> D["Causes are traced from the evidence, not from memory"]
+    D --> E["Proposals are checked against the current tooling and the quality guard"]
+    E --> F["You approve some, and only those are made"]
+```
 
 ## Install
 
+You need Node 24 or later, `git` and the `claude` command-line tool.
+
+From a Claude Code session:
+
+```
+/plugin marketplace add mkolesnac/session-retro
+/plugin install session-retro@session-retro
+```
+
+Or from a shell:
+
+```sh
+claude plugin marketplace add mkolesnac/session-retro
+claude plugin install session-retro@session-retro
+```
+
+To install from a local clone instead, so that the plugin loads from that folder as it changes, add the clone as a marketplace and install it for your user:
+
+```sh
+claude plugin marketplace add /path/to/session-retro
+claude plugin install session-retro@session-retro --scope user
+```
+
+`--scope user` installs it for your user account, so it is available in every project. The plugin has no packages to install. After installing, `/session-retro:retro` is available as a skill, and the `session-retro` command works inside the Bash calls that Claude makes in a session. It is not on your own terminal's path, because you never need to type it.
+
 ## The first run
+
+Open Claude Code in the project you want to look at, work in it as usual, and at any point (usually after a session that felt expensive) type:
+
+```
+/session-retro:retro
+```
+
+On the first run in a project, Claude:
+
+1. **Looks for the project's settings file**, `session-retro.json`. The file is optional, because every setting has a default, but the first run writes it so that the detection is done once. When there is none, it detects the settings itself: which folders hold your committed scripts, whether any JSON files list the sessions of one multi-session run, and whether a retro instructions file exists. It asks you only about what it could not decide, such as a folder that looks like a script folder but is not one of the usual names, and it writes `session-retro.json` for you.
+2. **Reads the instructions file**, if you have one. This is optional prose in which you describe your own harness (see "What a project keeps").
+3. **Profiles the session** it was started in (the one you are typing in, read from its transcript on disk): a few hundred lines of cost per agent, repeated work, slow and failing calls, scripts that earlier sessions also wrote, and what you said after your first message.
+4. **Traces causes and mistakes** from that profile, and checks each against the project's current tooling so that nothing already fixed is proposed again.
+5. **Gives you a four-line overview** (total cost, the biggest drivers, wall time with the part spent waiting on you, the mistakes found), then the proposals, each with its evidence and its exact change.
+6. **Asks which proposals to apply**, and edits nothing until you answer. It then makes the approved changes: a new script with its test, a checker wired into your gates, a hook shown refusing the mistake it targets.
+7. **Offers once to record what it had to discover** about your harness (where your gates run, which command holds your knowledge) in the instructions file, so that the next retro does not have to rediscover it.
+
+Later runs skip step 1 and go straight to reading the settings.
 
 ## What a project keeps
 
+| File | What it is | Written by |
+| --- | --- | --- |
+| `session-retro.json` at the root of the project's main checkout (the folder that holds `.git`) | The project's settings: where its committed scripts are (`scriptDirs`), where its run manifests are (`runManifests`), where its instructions file is (`instructions`). Every key is optional and has a default. | `session-retro setup`, which Claude runs. To change the file, ask Claude to run `setup` again with the change, so the keys stay valid. |
+| `.claude/session-retro.md` (or the path in `instructions`) | The retro instructions: your harness described in prose, so that proposals name your real files and fit your gates. Optional. | You, or the retro's closing offer |
+
+A **run manifest** is a JSON file with a top-level `sessions` array of session ids. Work spread over several sessions (a run resumed after an interruption, a batch with one session per item) can list them in one, so the profile counts the whole run.
+
+Everything else lives outside the project. The profiler reads Claude Code's own session records in `~/.claude/projects/`. It keeps a cache of what earlier sessions' scripts did in `~/.cache/session-retro/`, and writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. The session records are Claude Code's, and the plugin only reads them.
+
+The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
+
 ## The skill and the commands
 
+You start the skill. Claude runs the commands: the skill calls them, and no command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
+
+| Name | What it does |
+| --- | --- |
+| `/session-retro:retro` | The retro described above. It takes no arguments and always profiles the session it runs in. |
+| `session-retro profile` | Prints the cost profile of the current session: cost per agent, repeated work, failing and slow calls, throwaway scripts compared with earlier sessions, committed tools by wall time. Flags: `--top`, `--history-days`, `--settings`. |
+| `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |
+| `session-retro config show` | Prints the settings in effect, with paths made absolute and defaults marked. `--json` prints them as data. |
+| `session-retro docs path <name>` | Prints the path of one of the plugin's docs (`settings`, `instructions`, `cost-model`). |
+| `session-retro help` | Lists the commands and prints the plugin's root folder. |
+
 ## Develop
+
+The repository holds the plugin and a marketplace with that one plugin:
+
+```
+.claude-plugin/marketplace.json   the marketplace "session-retro"
+plugins/session-retro/            the plugin: dispatcher, profiler, setup, skill, docs, tests
+```
+
+This section is for people changing the plugin. Its parts: the **dispatcher** is the `session-retro` command that routes to everything else, the **profiler** is the code behind `session-retro profile`, and a tool's **pure half** is the part of its code that decides things from plain data, which its test covers without touching the disk. Work in `plugins/session-retro/`:
+
+```sh
+cd plugins/session-retro
+npm install
+npm test
+```
+
+`npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, one test checks that every command and setting the skill and docs name exists, and one test is the leak check.
+
+**The leak check.** This repository is public and generic: no file, file name or commit message may name a project the plugin serves. A maintainer keeps a list of such words (the names of the projects that use the plugin, their folders and their commands) in a file outside the repository. The test `tests/no-project-content.test.mjs` reads the file that the environment variable `SESSION_RETRO_FORBIDDEN_TERMS` names and fails if any tracked file or commit message contains a listed word. Without the variable the leak check is skipped and says so. Run it with the variable set:
+
+```sh
+SESSION_RETRO_FORBIDDEN_TERMS=/path/to/terms.txt npm test
+```
+
+The terms file has one word per line (or `/regex/flags`), and `#` starts a comment.
+
+**The pre-push hook.** A maintainer's clone has an untracked `.git/hooks/pre-push` that sets the variable and runs the leak test, so nothing is pushed unchecked. It is not part of the repository. To set one up, create that file, make it executable, and have it run `SESSION_RETRO_FORBIDDEN_TERMS=/path/to/terms.txt npx vitest run tests/no-project-content.test.mjs` in `plugins/session-retro/`, exiting with that command's status.
+
+**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, and a new settings key is added in four places (the schema, `setup`'s detection, `docs/settings.md` and the fixture settings file).
+
+The plugin is released under the MIT license ([`LICENSE`](LICENSE)).
