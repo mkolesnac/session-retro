@@ -57,9 +57,14 @@ export function projectSlug(main) {
   return main.replace(/[^A-Za-z0-9]/g, '-');
 }
 
-/** The transcripts root: SESSION_RETRO_PROJECTS_DIR, else ~/.claude/projects. */
-export function projectsDir(env = process.env) {
-  return env.SESSION_RETRO_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
+/**
+ * The transcripts root: SESSION_RETRO_PROJECTS_DIR, else EVAL_SESSION_RETRO_PROJECTS_DIR
+ * (an eval case of `claude plugin eval` may only pass variables named EVAL_*), else
+ * ~/.claude/projects. A relative path is taken from the working directory.
+ */
+export function projectsDir(env = process.env, cwd = process.cwd()) {
+  const set = env.SESSION_RETRO_PROJECTS_DIR || env.EVAL_SESSION_RETRO_PROJECTS_DIR;
+  return set ? resolve(cwd, set) : join(homedir(), '.claude', 'projects');
 }
 
 /** Whether a transcript folder name belongs to the project with this slug. */
@@ -112,6 +117,6 @@ export function projectContext(cwd = process.cwd(), env = process.env) {
     settingsPath: join(main, SETTINGS_FILE),
     stateDir: join(main, STATE_DIR),
     userStateDir: userStateDir(slug),
-    transcriptDirs: transcriptDirs(slug, projectsDir(env)),
+    transcriptDirs: transcriptDirs(slug, projectsDir(env, cwd)),
   };
 }

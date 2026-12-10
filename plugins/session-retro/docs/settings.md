@@ -94,4 +94,5 @@ The project slug is the main tree's absolute path with every character that is n
 | --- | --- |
 | `CLAUDE_CODE_SESSION_ID` | The session `session-retro profile` profiles. Claude Code sets it for every Bash call, so the command takes no session argument. |
 | `SESSION_RETRO_PROJECTS_DIR` | The folder that holds the transcript folders, in place of `~/.claude/projects`. Tests and reproducible runs set it. |
+| `EVAL_SESSION_RETRO_PROJECTS_DIR` | The same, read when `SESSION_RETRO_PROJECTS_DIR` is not set: an eval case of `claude plugin eval` may only pass variables named `EVAL_*`. A relative path in either is taken from the working directory. |
 | `SESSION_RETRO_PLUGIN_ROOT` | Set by the dispatcher for the tool it starts: the plugin's root. Nothing sets it by hand. |

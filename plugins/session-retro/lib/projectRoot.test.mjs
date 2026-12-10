@@ -1,10 +1,11 @@
 import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { addWorktree, cleanup, makeRepo, tempDir } from '../tests/helpers.mjs';
-import { isTranscriptDirOf, mainTree, projectContext, projectRoot, projectSlug, transcriptDirs, userStateDir } from './projectRoot.mjs';
+import { isTranscriptDirOf, mainTree, projectContext, projectRoot, projectsDir, projectSlug, transcriptDirs, userStateDir } from './projectRoot.mjs';
 
 afterAll(cleanup);
 
@@ -60,6 +61,20 @@ describe('the project slug and the transcript folders', () => {
     for (const name of [slug, `${slug}--claude-worktrees-a`, `${slug}--claude-worktrees-b`, `${slug}-extra`, '-Users-ann-repos-other']) mkdirSync(join(root, name));
     expect(transcriptDirs(slug, root)).toEqual([join(root, slug), join(root, `${slug}--claude-worktrees-a`), join(root, `${slug}--claude-worktrees-b`)]);
     expect(transcriptDirs(slug, join(root, 'missing'))).toEqual([]);
+  });
+
+  test('the projects dir is SESSION_RETRO_PROJECTS_DIR, else its EVAL_ copy, else ~/.claude/projects; a relative one is taken from the working directory', () => {
+    expect(projectsDir({ SESSION_RETRO_PROJECTS_DIR: '/a', EVAL_SESSION_RETRO_PROJECTS_DIR: '/b' }, '/w')).toBe('/a');
+    expect(projectsDir({ EVAL_SESSION_RETRO_PROJECTS_DIR: '/b' }, '/w')).toBe('/b');
+    expect(projectsDir({ EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts' }, '/w')).toBe('/w/.transcripts');
+    expect(projectsDir({}, '/w')).toBe(join(homedir(), '.claude', 'projects'));
+  });
+
+  test('projectContext reads the transcript folders from a relative EVAL_ projects dir under the working directory', () => {
+    const dir = tempDir();
+    const slug = projectSlug(dir);
+    mkdirSync(join(dir, '.transcripts', slug), { recursive: true });
+    expect(projectContext(dir, { EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts' }).transcriptDirs).toEqual([join(dir, '.transcripts', slug)]);
   });
 
   test('the user state folder is under ~/.cache/session-retro/<slug>', () => {

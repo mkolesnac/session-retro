@@ -20,8 +20,8 @@
  * disk is complete even after compaction, which is why the profile, not the
  * session's memory, is the evidence.
  *
- * Transcripts live in `~/.claude/projects/<slug>/` (`SESSION_RETRO_PROJECTS_DIR`
- * replaces the folder above `<slug>`), where `<slug>` is the session's starting
+ * Transcripts live in `~/.claude/projects/<slug>/` (`SESSION_RETRO_PROJECTS_DIR`,
+ * or `EVAL_SESSION_RETRO_PROJECTS_DIR` in an eval case, replaces the folder above `<slug>`), where `<slug>` is the session's starting
  * directory with every non-alphanumeric character turned into `-`. A session
  * started inside a worktree has its own folder (`<slug>--claude-worktrees-<name>`),
  * so the lookup reads every folder named by the main tree's slug or by it and `--`.
