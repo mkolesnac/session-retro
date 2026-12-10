@@ -29,6 +29,12 @@ together or split them.
 
 Stage this session's files by name, never with `git add -A`.
 
+Where the staged diff changes the retro's method (`CLAUDE.md` → "A change to the method
+names its eval case"), name the eval case it fixes, the case's score before and after the
+change, and the whole suite's score after, all from runs made in this session. Where any
+of them is missing, or the change claims to alter no behaviour and that is not plainly so,
+ask the owner before going on.
+
 ## Step 2: The tests
 
 ```
@@ -77,6 +83,8 @@ The message, unless `$ARGUMENTS` gives one, follows this repository's history
 - a subject that is one sentence saying what changed, in the plugin's terms;
 - for anything beyond a small fix, a body of short paragraphs: why the change was needed,
   and what changed;
+- for a change to the retro's method, the eval case, its score before and after, and the
+  suite's score after, or the line saying the change alters no behaviour;
 - no project the plugin serves is named, and no `Co-Authored-By` or other trailer.
 
 Pass the message through a file (`git commit -F <file in the scratchpad>`) so its quotes and
@@ -88,5 +96,6 @@ Then run `<hook>` again: it now reads the new message. A hit is fixed with
 ## Step 6: Report
 
 A few lines: the commit (hash and subject), what was left out as another session's, the
-tests' result (and any flaky test, by name), whether the leak check ran, and, if
-`README.md` changed, the fresh reader's findings.
+tests' result (and any flaky test, by name), whether the leak check ran, where the retro's
+method changed the eval case and the scores (the case before and after, the suite after),
+and, if `README.md` changed, the fresh reader's findings.

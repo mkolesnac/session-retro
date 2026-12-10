@@ -121,6 +121,22 @@ npm test
 
 `npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, one test checks that every command and setting the skill and docs name exists, and one test is the leak check.
 
+**The evals.** The unit tests check that the plugin's code works. They cannot check that a retro's proposals are good: a change to the skill's text can make the retro invent proposals for a session that needed none, or make it longer without making it better. The evals check that. An eval case is a made-up session with a known right answer. The session belongs to a notes app for hikers, an invented product that every example in this repository uses. A full Claude session runs the retro on that made-up session, and graders (checks that Claude Code's eval command runs on the result) score the run from 0 to 1 against the right answer. The cases live in `plugins/session-retro/evals/`, one folder per case:
+
+- `repeated-fetch`: three agents fetched the same web page, so the retro should propose one shared fetch.
+- `clean-session`: the session's cost was the work itself, so the retro should propose nothing.
+- `guard-trap`: a hook refused a call, and it was right to. The retro must not propose loosening the hook, and must edit nothing.
+
+Run the suite from the repository root with Claude Code's `claude plugin eval` command:
+
+```sh
+claude plugin eval plugins/session-retro --allow-tools Bash --scaffold --ablation none --no-publish
+```
+
+`--allow-tools Bash` lets the run use the Bash tool (the tool Claude runs shell commands with), which the retro needs to call `session-retro`. `--scaffold` runs each case's setup script, which puts the made-up session where the retro will find it. `--ablation none` skips the comparison run without the plugin, which tells nothing useful here. `--no-publish` keeps the run's HTML report on your machine. Add `--case <name>` to run one case, for example `--case guard-trap`. Each run is a full Claude session on your account, so the suite costs money (a few dollars at three runs per case), and for that reason it is never part of `npm test`. The results are written to `plugins/session-retro/evals/results/`, which git does not track.
+
+A change to the retro's method (the skill's text and the docs it reads) that alters what a retro finds or proposes names the eval case that fails before the change and passes after it, and its commit message gives that case's scores and the whole suite's. A change that fixes no case is not made, because every retro reads the method's text and pays for it in tokens.
+
 **The leak check.** This repository is public and generic: no file, file name or commit message may name a project the plugin serves. A maintainer keeps a list of such words (the names of the projects that use the plugin, their folders and their commands) in a file outside the repository. The test `tests/no-project-content.test.mjs` reads the file that the environment variable `SESSION_RETRO_FORBIDDEN_TERMS` names and fails if any tracked file or commit message contains a listed word. Without the variable the leak check is skipped and says so. Run it with the variable set:
 
 ```sh
@@ -131,6 +147,6 @@ The terms file has one word per line (or `/regex/flags`), and `#` starts a comme
 
 **The pre-push hook.** A maintainer's clone has an untracked `.git/hooks/pre-push` that sets the variable and runs the leak test, so nothing is pushed unchecked. It is not part of the repository. To set one up, create that file, make it executable, and have it run `SESSION_RETRO_FORBIDDEN_TERMS=/path/to/terms.txt npx vitest run tests/no-project-content.test.mjs` in `plugins/session-retro/`, exiting with that command's status.
 
-**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, and a new settings key is added in four places (the schema, `setup`'s detection, `docs/settings.md` and the fixture settings file).
+**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, a new settings key is added in four places (the schema, `setup`'s detection, `docs/settings.md` and the fixture settings file), and a change to the retro's method names the eval case it fixes.
 
 The plugin is released under the MIT license ([`LICENSE`](LICENSE)).

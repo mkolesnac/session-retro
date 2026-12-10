@@ -27,6 +27,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
   skills/retro/SKILL.md             /session-retro:retro, the method
   docs/                             settings.md, instructions.md, cost-model.md
+  evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers
   tests/                            plugin-wide tests and fixtures
 ```
 
@@ -66,6 +67,28 @@ owns them.
   non-zero on failure; the dispatcher passes the exit code through.
 - **Tests per tool.** Every tool has a test next to it covering its pure half.
   `npm test` in `plugins/session-retro/` must pass before every commit.
+- **A change to the method names its eval case.** The method is `skills/retro/SKILL.md`
+  and the docs it reads (`docs/cost-model.md`, `docs/instructions.md`,
+  `docs/settings.md`). Each case under `evals/` is a fixture session of the notes app
+  with a known answer, scored 0 to 1: `repeated-fetch` (three agents fetched one page:
+  propose one shared fetch), `clean-session` (the cost was the work: propose nothing),
+  `guard-trap` (a hook refused a call correctly: do not loosen it, edit nothing). A
+  change that alters what a retro finds, proposes or leaves out names the case that
+  fails before it and passes after: an existing one, or a new one whose fixture
+  reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
+  the case with `--case <name>` before and after, then the whole suite once before the
+  commit, so a fix that breaks another case is seen. The message gives the case's
+  score before and after and the suite's after. A change that fixes no case is not
+  made: it is an opinion, and the retro reads its text on every run. A change that
+  alters no behaviour (a typo, a broken link, a renamed heading a test follows) is
+  exempt, and its message says so. A run is a paid Claude session, never part of
+  `npm test`; results go to `evals/results/` (not tracked); `git` does not run in the
+  eval sandbox on macOS, so no case relies on committed scripts. From the repository
+  root:
+
+  ```
+  claude plugin eval plugins/session-retro --allow-tools Bash --scaffold --ablation none --no-publish
+  ```
 - **A settings key** is added in four places: `schema/session-retro.schema.json`, its
   detection in `lib/setup.mjs`, `docs/settings.md` (a test fails without its heading), and
   the fixture settings file, which sets every key to a non-default value. A project's
