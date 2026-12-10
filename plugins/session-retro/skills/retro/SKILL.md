@@ -256,6 +256,11 @@ from the diff, the file or the call alone:
 - **No:** it needs judgement. That is the knowledge command's (Harness →
   **Knowledge command**), or nobody's. With no knowledge command named, list it
   in one line under "Needs judgement" in the output.
+  A mistake caused by two of the project's own texts that contradict each other
+  (a command against an instruction file, two briefs) is this kind, even where
+  the user's correction took one side: a correction settles one run, not the
+  rule. Name both texts with their lines, and each way to settle it as equal
+  options. Do not lead with one, show a diff for it, or offer to apply it.
 
 Before proposing a check, grep the tree for the pattern. The count tells you
 whether the check needs a baseline, and whether it would fire on correct code.
