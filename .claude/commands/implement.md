@@ -116,7 +116,8 @@ question, the options and your recommendation. Do not land, merge, push or remov
 worktree.
 
 End with: the commits (hashes and subjects), the tests' result, whether README.md changed,
-anything left undone, and anything you found that the brief did not foresee.
+anything left undone, anything you found that the brief did not foresee, and anything you
+would propose doing next (the session judges it; do not do it).
 
 ## Items
 ### <id>. <title>
@@ -176,3 +177,8 @@ A short table: each lane, its items, who built it, its commits on `main`. Then t
 held back as waiting, each with what it waits on and the `/implement` that builds it once
 that is in; anything an agent found that the brief did not foresee; and that `main` is not
 pushed.
+
+Then the follow-ups: this session's, those of every commit and landing in the run, and
+whatever the agents found that would be done next, judged here, together, by `/commit`'s
+step 6 (one fresh agent, its bar): the kept ones offered to do now, the dropped ones one
+line each with the reason.

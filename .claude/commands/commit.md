@@ -93,9 +93,56 @@ line breaks survive.
 Then run `<hook>` again: it now reads the new message. A hit is fixed with
 `git commit --amend`; the commit is not pushed yet.
 
-## Step 6: Report
+## Step 6: The follow-ups
+
+A follow-up is anything this session would propose doing next: something noticed while
+making the change, a gap the change leaves, a finding of step 4's reader that was not a
+fix. It is done in this session, while the problem is in hand, or not at all: nothing is
+saved for later. The session that proposed a follow-up is a poor judge of it, so when there
+is any, one fresh `general-purpose` agent judges them before the report. It is given the
+list (each item as proposed, with the passage or file it concerns), the commit's diff and
+this step's bar; it reads and searches the repository to answer, and changes no file.
+Inside `/implement`, the follow-ups are not judged per commit: they are collected and
+judged once, together, in its report.
+
+An item is kept only if it passes every test:
+
+1. **Not already there.** Search `CLAUDE.md`, `README.md`, `.claude/commands/` and the
+   plugin's `skills/`, `docs/`, `lib/`, `tools/`, `tests/` and `evals/` for the handles the
+   item implies: a heading, a rule's wording, a tool, test or case name. A passage, check
+   or tool that already does it is a drop, cited `path:line`. Assume it exists until a
+   search comes up empty.
+2. **Something goes wrong without it.** Name what. For the retro's method, the eval case
+   it would fix: an existing case it fails, or a new case whose fixture, in the notes
+   app's terms, would reproduce the failure (`CLAUDE.md` → "A change to the method names
+   its eval case"). The case is named, not run: a run is paid. For the dispatcher, a tool,
+   a test or one of these commands, the input or the situation, and what it gets wrong or
+   lets through there.
+3. **Someone would notice.** A project's owner gets a different retro (a finding it
+   missed, a proposal fairer, a wrong one fewer, a question fewer), or the maintainer gets
+   a check that catches what slipped through. A tidier passage is not enough.
+4. **No new question for the owner** that the code, the repository or the transcripts
+   could answer (`CLAUDE.md` → "The owner runs skills, Claude runs commands").
+5. **Any project.** It holds for any project the plugin serves, not only for the one that
+   prompted it (`CLAUDE.md` → "No project content in the plugin").
+6. **Worth its words.** What it adds to text the retro reads on every run (the skill and
+   the docs it reads), and the eval runs it would need, cost less than what it fixes.
+
+A strong pass never offsets a fail, and when torn the agent drops. An item may be reshaped
+into a narrower one that passes; a reshape that only names its limit is a drop. The agent
+returns one verdict per item (keep or drop, the test failed, and the evidence: a
+`path:line`, or the handles it searched) and no item of its own. Everything dropped is a
+normal outcome.
+
+Step 7 offers the kept items, to do now, and names each dropped one in a line with its
+reason, for the owner to bring back. A kept item the owner takes is its own commit (or,
+several at once, `/implement`); its follow-ups are judged here in turn.
+
+## Step 7: Report
 
 A few lines: the commit (hash and subject), what was left out as another session's, the
 tests' result (and any flaky test, by name), whether the leak check ran, where the retro's
 method changed the eval case and the scores (the case before and after, the suite after),
-and, if `README.md` changed, the fresh reader's findings.
+and, if `README.md` changed, the fresh reader's findings. Then the follow-ups as step 6
+judged them: the kept ones, offered to do now, and the dropped ones, one line each with
+the reason.

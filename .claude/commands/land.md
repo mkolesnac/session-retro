@@ -114,3 +114,8 @@ git branch -d <branch>
 A few lines: the commits landed (hashes and subjects), any conflict and how it was
 resolved, the tests' result, whether the leak check ran, what the combined text needed,
 and whether the worktree was removed. `main` is not pushed.
+
+Then the follow-ups: anything this session would propose doing next, judged first by
+`/commit`'s step 6 (one fresh agent, its bar): the kept ones offered to do now, on `main` or
+in a new worktree, and the dropped ones one line each with the reason. Inside `/implement`,
+they are left to its report.
