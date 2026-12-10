@@ -1,0 +1,18 @@
+/**
+ * The dispatcher's tool table: one row per `session-retro <name>` command
+ * that runs a program shipped in the plugin. A new tool is one new row.
+ *
+ *   name     the command name
+ *   run      how the program is started:
+ *              'node' — `node <path> [args]` with the dispatcher's own Node
+ *              'sh'   — `sh <path> [args]` (a shell script)
+ *              'exec' — the file itself, which must be executable
+ *   path     the program, relative to the plugin root
+ *   summary  one line for `session-retro help`
+ *   missing  optional: what to print when `path` is not in the plugin
+ *
+ * The program runs in the caller's working directory with the caller's
+ * arguments and stdio; SESSION_RETRO_PLUGIN_ROOT is set to the plugin root.
+ * Its exit code is the dispatcher's.
+ */
+export const TOOLS = [];

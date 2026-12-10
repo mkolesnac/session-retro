@@ -1,0 +1,100 @@
+/**
+ * The project a session-retro command runs in, found from the working directory:
+ *
+ * - the project root is `git rev-parse --show-toplevel` (a worktree's own root
+ *   inside a worktree), falling back to the working directory outside git;
+ * - the main tree is the parent of `git rev-parse --path-format=absolute
+ *   --git-common-dir`, so a worktree finds the main tree's files;
+ * - the project slug is the main tree's absolute path with every
+ *   non-alphanumeric character replaced by `-`: the name Claude Code gives the
+ *   project's transcript folder under ~/.claude/projects/;
+ * - the transcript folders are every folder there named by the slug or by the
+ *   slug and `--` (a worktree session's folder is `<slug>--claude-worktrees-<name>`).
+ *   A folder that merely starts with the slug (`<slug>-other`) is another project;
+ * - project state lives under <main tree>/.session-retro/ (none today), user state
+ *   under ~/.cache/session-retro/<slug>/.
+ */
+import { execFileSync } from 'node:child_process';
+import { readdirSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+
+export const SETTINGS_FILE = 'session-retro.json';
+export const STATE_DIR = '.session-retro';
+
+function git(args, cwd) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function real(path) {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/** The project root of `cwd`: the git top level, or `cwd` itself outside git. */
+export function projectRoot(cwd = process.cwd()) {
+  try {
+    return real(git(['rev-parse', '--show-toplevel'], cwd));
+  } catch {
+    return real(cwd);
+  }
+}
+
+/** The main tree of `cwd` (the same as the project root outside a worktree and outside git). */
+export function mainTree(cwd = process.cwd()) {
+  try {
+    return real(dirname(git(['rev-parse', '--path-format=absolute', '--git-common-dir'], cwd)));
+  } catch {
+    return real(cwd);
+  }
+}
+
+/** The project slug of a main tree path. */
+export function projectSlug(main) {
+  return main.replace(/[^A-Za-z0-9]/g, '-');
+}
+
+/** The transcripts root: SESSION_RETRO_PROJECTS_DIR, else ~/.claude/projects. */
+export function projectsDir(env = process.env) {
+  return env.SESSION_RETRO_PROJECTS_DIR || join(homedir(), '.claude', 'projects');
+}
+
+/** Whether a transcript folder name belongs to the project with this slug. */
+export function isTranscriptDirOf(name, slug) {
+  return name === slug || name.startsWith(`${slug}--`);
+}
+
+/** The absolute paths of the project's transcript folders, sorted. */
+export function transcriptDirs(slug, root = projectsDir()) {
+  let names;
+  try {
+    names = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
+  } catch {
+    return [];
+  }
+  return names.filter((n) => isTranscriptDirOf(n, slug)).sort().map((n) => join(root, n));
+}
+
+/** The user-state folder of a project. */
+export function userStateDir(slug, home = homedir()) {
+  return join(home, '.cache', 'session-retro', slug);
+}
+
+/** Everything a command needs to know about where it runs. */
+export function projectContext(cwd = process.cwd(), env = process.env) {
+  const root = projectRoot(cwd);
+  const main = mainTree(cwd);
+  const slug = projectSlug(main);
+  return {
+    projectRoot: root,
+    mainTree: main,
+    projectSlug: slug,
+    settingsPath: join(main, SETTINGS_FILE),
+    stateDir: join(main, STATE_DIR),
+    userStateDir: userStateDir(slug),
+    transcriptDirs: transcriptDirs(slug, projectsDir(env)),
+  };
+}

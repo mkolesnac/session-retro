@@ -1,0 +1,16 @@
+{
+  "name": "session-retro",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Cost and prevention retro of a Claude Code session: the session-retro dispatcher, the transcript profiler, setup and the settings loader, and the retro skill.",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "vitest": "^4"
+  }
+}

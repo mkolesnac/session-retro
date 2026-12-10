@@ -1,0 +1,15 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "session-retro",
+  "description": "The session-retro plugin: a retro of where a Claude Code session's tokens and time went, and which of its mistakes a mechanical check could have caught.",
+  "owner": {
+    "name": "session-retro maintainers"
+  },
+  "plugins": [
+    {
+      "name": "session-retro",
+      "description": "Profiles a Claude Code session from its transcripts and proposes harness changes under a quality guard: the profiler, the cross-session script history and the method behind one dispatcher and one skill.",
+      "source": "./plugins/session-retro"
+    }
+  ]
+}

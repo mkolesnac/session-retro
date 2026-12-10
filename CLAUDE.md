@@ -1,0 +1,94 @@
+# Working on session-retro
+
+This repository is the `session-retro` Claude Code plugin and its one-plugin
+marketplace. `README.md` says how it is installed and developed.
+
+## Layout
+
+```
+.claude-plugin/marketplace.json     the marketplace; one plugin, source ./plugins/session-retro
+.claude/commands/commit.md          this repository's own commit gate
+plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at install)
+  .claude-plugin/plugin.json        name, description, author, license, repository — no "version": the commit is the version
+  package.json, package-lock.json   "type": "module"; no runtime dependencies; vitest only; lockfileVersion 3
+  bin/session-retro                 the dispatcher, the one executable on the Bash PATH
+  lib/cli.mjs                       routing and the built-in commands (help, docs path, config show, setup)
+  lib/tools.mjs                     the tool table: one row per `session-retro <tool>`
+  lib/projectRoot.mjs               project root, main tree, project slug, transcript folders, state folders
+  lib/config.mjs, lib/defaults.mjs  the settings loader and the plugin's defaults
+  lib/glob.mjs                      a small glob matcher (* and **), no dependency
+  lib/plugins.mjs                   the dispatchers of the installed plugins
+  lib/setup.mjs                     `setup`: detects the settings and what it is unsure of, writes session-retro.json
+  schema/session-retro.schema.json  the settings file's schema (version 1)
+  tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
+  skills/retro/SKILL.md             /session-retro:retro, the method
+  docs/                             settings.md, instructions.md, cost-model.md
+  tests/                            plugin-wide tests and fixtures
+```
+
+Files named here that do not exist yet arrive with the phase of the build plan that
+owns them.
+
+## Rules
+
+- **No project content in the plugin.** The repository is public and generic: no tracked
+  file, file name or commit message names a project the plugin serves, its domain or its
+  paths. `plugins/session-retro/tests/no-project-content.test.mjs` checks every tracked
+  file and every commit message against the words in the file
+  `SESSION_RETRO_FORBIDDEN_TERMS` names, a list the maintainer keeps outside this
+  repository; without the variable those checks are skipped. A maintainer's clone sets it
+  in a pre-push hook (`.git/hooks/pre-push`, not tracked) that runs the test, so nothing
+  is pushed unchecked. Words generic in English but specific to a served project's
+  domain are checked by the reviewing session. Examples and fixtures use an invented
+  English product: a notes app for hikers. Project content belongs in the consuming
+  project's own retro instructions file, and a change made for one project is written
+  here in terms that hold for any project.
+- **No `${CLAUDE_PLUGIN_ROOT}` at run time.** It is not in the Bash tool's environment.
+  Only skill text names it. `bin/session-retro` finds the plugin root from its own
+  location (symlinks followed); a tool started by the dispatcher gets it as
+  `SESSION_RETRO_PLUGIN_ROOT`, or finds it from its own file.
+- **One name to call.** The skill, the docs and consuming projects call
+  `session-retro <command>`, never a path into the plugin. A project reads a plugin doc
+  through `session-retro docs path <name>`.
+- **The owner runs skills, Claude runs commands.** The owner starts `/session-retro:retro`;
+  every `session-retro` command is called by that skill, never handed to the owner to
+  type. No command prompts on a terminal. A question for the owner is asked by the skill
+  with `AskUserQuestion`, and only where the code, the repository and the transcripts
+  cannot answer it.
+- **Adding a tool** is one row in `lib/tools.mjs` (`name`, `run`: node | sh | exec,
+  `path` under the plugin root, `summary`) plus its folder under `tools/`. The CLI's
+  header comment states its usage (`session-retro <tool> --help` prints it). The CLI
+  takes its arguments as given, runs in the caller's working directory, and exits
+  non-zero on failure; the dispatcher passes the exit code through.
+- **Tests per tool.** Every tool has a test next to it covering its pure half.
+  `npm test` in `plugins/session-retro/` must pass before every commit.
+- **A settings key** is added in four places: `schema/session-retro.schema.json`, its
+  detection in `lib/setup.mjs`, `docs/settings.md` (a test fails without its heading), and
+  the fixture settings file, which sets every key to a non-default value. A project's
+  file is written by `setup`, never by hand.
+- **State.** Project state a tool writes goes under `<main tree>/.session-retro/` (none
+  today); user state goes under `~/.cache/session-retro/<project-slug>/`.
+- **No runtime dependencies.** `vitest` is the only dependency, and a dev one. A plugin
+  install runs no install script, so no dependency could need one.
+
+## Writing docs for people
+
+Most docs here are written for the runs that follow them. `README.md` is written for
+people. Write it for someone who has never opened this repository:
+
+- **The overview before the detail.** What it does for the reader, how they use it, then
+  how it works, then reference material at the end.
+- **One name for each thing, everywhere.** A command, a file or a step keeps the same
+  name in every heading, table and sentence.
+- **Every term explained where it first appears.** Never assume the reader knows the
+  transcripts' layout, the settings file or what a retro proposes.
+- **Plain sentence order.** The subject and verb come first. No aside between two dashes
+  in mid-sentence. A rule comes before its exception, never "everything else" before the
+  list it is the rest of.
+- **Standard English quotes** ("..."). The skill and the docs for runs may keep their own.
+- **Diagrams are Mermaid**, which GitHub draws: a colour that marks something is a full
+  colour with a darker border and an explicit text colour, so it reads on a light page
+  and a dark one; no label starts with a number and a full stop; a diagram is no wider
+  than the page, so a chain of more than six boxes is turned on its side (`flowchart TD`).
+- **A fresh reader before a new or rewritten doc is committed**: an agent that reads only
+  the doc answers a newcomer's questions, and what it got wrong is fixed (`/commit`).

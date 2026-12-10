@@ -1,0 +1,9 @@
+{
+  "name": "session-retro",
+  "description": "A retro of a Claude Code session: where its tokens and wall time went, which of its mistakes a mechanical check could have caught, and the harness changes that would cut the cost or catch the mistake without lowering quality. The profiler, the cross-session script history and the method behind the session-retro dispatcher and one skill, retro. A project keeps a small settings file that the plugin writes.",
+  "author": {
+    "name": "session-retro maintainers"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/mkolesnac/session-retro"
+}

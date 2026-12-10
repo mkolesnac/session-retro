@@ -1,0 +1,15 @@
+#!/usr/bin/env node
+/**
+ * session-retro — the one executable the plugin puts on the Bash tool's PATH.
+ *
+ * The plugin root is found from this file's own location, symlinks followed
+ * (${CLAUDE_PLUGIN_ROOT} is not in the Bash tool's environment, so nothing here
+ * reads it). Everything else lives in lib/cli.mjs.
+ */
+import { realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const pluginRoot = resolve(dirname(realpathSync(fileURLToPath(import.meta.url))), '..');
+const { main } = await import(pathToFileURL(join(pluginRoot, 'lib', 'cli.mjs')).href);
+process.exitCode = await main(process.argv.slice(2), { pluginRoot });
