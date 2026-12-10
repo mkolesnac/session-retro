@@ -19,6 +19,8 @@
  *   - every line carries an ISO `timestamp`.
  */
 
+import { committedScriptOf } from './scriptHistoryLib.mjs';
+
 /**
  * Relative price of each usage bucket in "input-token equivalents". These are
  * the ratios Anthropic's list prices have kept across model generations
@@ -236,7 +238,7 @@ export function normalizeCommand(cmd) {
  * fetch the same thing; null for calls that are not "fetch a fact" work
  * (edits, writes, agent spawns, todo updates…).
  */
-export function callKey(call) {
+export function callKey(call, known = null) {
   const i = call.input ?? {};
   switch (call.name) {
     case 'WebFetch':
@@ -252,7 +254,7 @@ export function callKey(call) {
     case 'Bash': {
       const cmd = normalizeCommand(i.command);
       if (!cmd) return null;
-      return { kind: classifyCommand(cmd), key: cmd };
+      return { kind: classifyCommand(cmd, known), key: cmd };
     }
     default:
       if (typeof call.name === 'string' && call.name.startsWith('mcp__')) {
@@ -262,13 +264,18 @@ export function callKey(call) {
   }
 }
 
-/** Bash commands sorted by what they cost when repeated. */
-export function classifyCommand(cmd) {
+/**
+ * Bash commands sorted by what they cost when repeated. `known` is what
+ * `committedScriptOf` takes (`{ scriptDirs, dispatchers, roots }`): a command that
+ * runs a committed tool is `bash-script`. Without it that kind is never used.
+ */
+export function classifyCommand(cmd, known = null) {
   if (/\b(curl|wget)\b/.test(cmd)) return 'bash-fetch';
   if (/\btsc\b.*--noEmit/.test(cmd)) return 'bash-typecheck';
   if (/\bvitest\b|npm (run )?test\b/.test(cmd)) return 'bash-test';
   if (/\bsleep\s+\d/.test(cmd)) return 'bash-sleep';
   if (/\b(pdftotext|pdfinfo|python3?\b.*pdf)/.test(cmd)) return 'bash-pdf';
+  if (known && committedScriptOf(cmd, known)) return 'bash-script';
   return 'bash';
 }
 
@@ -277,11 +284,11 @@ export function classifyCommand(cmd) {
  * `agents` is `[{ id, label, calls }]`. Returns groups sorted by the result
  * characters they re-loaded (the context the repetition cost), largest first.
  */
-export function findRepeats(agents, { minAgents = 2, minCallsSameAgent = 3 } = {}) {
+export function findRepeats(agents, { minAgents = 2, minCallsSameAgent = 3, known = null } = {}) {
   const groups = new Map();
   for (const agent of agents) {
     for (const call of agent.calls) {
-      const k = callKey(call);
+      const k = callKey(call, known);
       if (!k) continue;
       const id = `${k.kind}\u0000${k.key}`;
       let g = groups.get(id);
@@ -319,12 +326,12 @@ export function findRepeats(agents, { minAgents = 2, minCallsSameAgent = 3 } = {
  * Runs of the same failing call (same key, is_error) inside one agent — a
  * session retrying something that will not change, or fighting a hook.
  */
-export function findErrorLoops(agent, { minRun = 3 } = {}) {
+export function findErrorLoops(agent, { minRun = 3, known = null } = {}) {
   const loops = [];
   const byKey = new Map();
   for (const call of agent.calls) {
     if (!call.isError) continue;
-    const k = callKey(call) ?? { kind: call.name, key: collapse(JSON.stringify(call.input)).slice(0, 200) };
+    const k = callKey(call, known) ?? { kind: call.name, key: collapse(JSON.stringify(call.input)).slice(0, 200) };
     const id = `${k.kind}\u0000${k.key}`;
     byKey.set(id, { ...k, n: (byKey.get(id)?.n ?? 0) + 1 });
   }

@@ -355,7 +355,7 @@ function scriptHistoryReport(sessionIds, days) {
   return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats };
 }
 
-function report({ session, agents }, top, scripts, run = null) {
+function report({ session, agents }, top, scripts, run = null, known = null) {
   const out = [];
   const say = (s = '') => out.push(s);
   const total = agents.reduce((s, a) => s + a.cost, 0);
@@ -441,8 +441,8 @@ function report({ session, agents }, top, scripts, run = null) {
     say(`${String(t.calls).padStart(5)}  ${String(t.errors).padStart(6)}  ${fmtK(t.resultChars).padStart(11)}  ${fmtDur(t.durationMs).padStart(6)}  ${t.name}`);
   }
 
-  const repeats = findRepeats(agents);
-  const kinds = ['web-fetch', 'web-search', 'bash-fetch', 'mcp', 'bash-pdf', 'read', 'grep', 'glob', 'bash-typecheck', 'bash-test', 'bash-sleep', 'bash'];
+  const repeats = findRepeats(agents, { known });
+  const kinds = ['web-fetch', 'web-search', 'bash-fetch', 'mcp', 'bash-pdf', 'read', 'grep', 'glob', 'bash-typecheck', 'bash-test', 'bash-sleep', 'bash-script', 'bash'];
   say('\n## Repeated work (same call across ≥ 2 agents, or ≥ 3× in one)');
   say('repeatedChars = result chars beyond the first call; agents = how many distinct agents ran it');
   for (const kind of kinds) {
@@ -474,7 +474,7 @@ function report({ session, agents }, top, scripts, run = null) {
     for (const c of big) say(`${fmtK(c.resultChars).padStart(6)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
   }
 
-  const loops = agents.flatMap((a) => findErrorLoops(a).map((l) => ({ ...l, agent: a.id })));
+  const loops = agents.flatMap((a) => findErrorLoops(a, { known }).map((l) => ({ ...l, agent: a.id })));
   const repeatedErrors = findRepeatedErrors(agents);
   const hookBlocks = agents.reduce((s, a) => s + a.hookBlocks, 0);
   if (loops.length || repeatedErrors.length || hookBlocks) {
@@ -567,7 +567,7 @@ const data = loadSession(sessionId);
 const run = runSpanning(sessionId);
 if (run) run.loaded = run.sessions.filter((id) => id !== sessionId && addRunSession(data, id));
 const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])]), days);
-console.log(report(data, top, scripts, run?.loaded.length ? run : null));
+console.log(report(data, top, scripts, run?.loaded.length ? run : null, projectKnowledge()));
 const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);

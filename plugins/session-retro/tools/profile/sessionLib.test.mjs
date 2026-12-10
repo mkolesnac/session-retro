@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   briefOverlap,
   callKey,
+  classifyCommand,
   findErrorLoops,
   errorKeyText,
   findRepeatedErrors,
@@ -111,6 +112,40 @@ describe('normalisation', () => {
     expect(callKey({ name: 'Bash', input: { command: 'sleep 30' } }).kind).toBe('bash-sleep');
     expect(callKey({ name: 'Bash', input: { command: 'node scripts/export/notes.mjs' } }).kind).toBe('bash');
     expect(callKey({ name: 'Edit', input: {} })).toBeNull();
+  });
+});
+
+describe('bash-script', () => {
+  const known = { scriptDirs: ['scripts'], dispatchers: ['plotter'], roots: ['/home/ann/notes'] };
+
+  it('a command that runs a tracked script under a script folder or an installed plugin tool is bash-script', () => {
+    expect(classifyCommand('node scripts/export/notes.mjs --out dist', known)).toBe('bash-script');
+    expect(classifyCommand('node /home/ann/notes/scripts/export/notes.mjs', known)).toBe('bash-script');
+    expect(classifyCommand('plotter render /tmp/x --pages /', known)).toBe('bash-script');
+  });
+
+  it('comes after the fetch, type-check, test and sleep kinds, and before plain bash', () => {
+    expect(classifyCommand('curl -s https://maps.example.org/a && node scripts/export/notes.mjs', known)).toBe('bash-fetch');
+    expect(classifyCommand('npx tsc --noEmit && node scripts/export/notes.mjs', known)).toBe('bash-typecheck');
+    expect(classifyCommand('npx vitest run scripts/export/notes.test.mjs', known)).toBe('bash-test');
+    expect(classifyCommand('ls scripts', known)).toBe('bash');
+    expect(classifyCommand('node other/x.mjs', known)).toBe('bash');
+  });
+
+  it('is never used without the project knowledge', () => {
+    expect(classifyCommand('node scripts/export/notes.mjs')).toBe('bash');
+    expect(callKey({ name: 'Bash', input: { command: 'node scripts/export/notes.mjs' } }).kind).toBe('bash');
+    expect(callKey({ name: 'Bash', input: { command: 'node scripts/export/notes.mjs' } }, known).kind).toBe('bash-script');
+  });
+
+  it('findRepeats reports the same script call in several agents under that kind', () => {
+    const call = (command) => ({ name: 'Bash', input: { command }, resultChars: 50, durationMs: 0 });
+    const agents = [
+      { id: 'a', calls: [call('node scripts/export/notes.mjs --out dist')] },
+      { id: 'b', calls: [call('cd /home/ann/notes && node scripts/export/notes.mjs --out dist')] },
+    ];
+    expect(findRepeats(agents, { known })).toMatchObject([{ kind: 'bash-script', calls: 2, agentCount: 2 }]);
+    expect(findRepeats(agents)).toMatchObject([{ kind: 'bash', calls: 2, agentCount: 2 }]);
   });
 });
 
