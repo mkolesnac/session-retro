@@ -94,6 +94,72 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
   };
 }
 
+/** The median of a list of numbers, null when it is empty. */
+export function median(list) {
+  const s = list.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!s.length) return null;
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/** Sessions a command needs before its change over time is given. */
+export const TREND_MIN_SESSIONS = 6;
+
+/**
+ * The change between the earliest third of a command's sessions (oldest first) and the
+ * latest third, rounded down, as the ratio of their medians minus one (-0.4 is 40% less), for
+ * cost and for active time. Null with fewer than `TREND_MIN_SESSIONS` sessions, so that each
+ * third holds at least two: with one, a single unusual session would set the change.
+ */
+export function trend(sessions) {
+  if (sessions.length < TREND_MIN_SESSIONS) return null;
+  const n = Math.floor(sessions.length / 3);
+  const early = sessions.slice(0, n);
+  const late = sessions.slice(-n);
+  const ratio = (f) => {
+    const a = median(early.map(f));
+    const b = median(late.map(f));
+    return a ? b / a - 1 : null;
+  };
+  return { sessionsCompared: n, cost: ratio((e) => e.cost), active: ratio((e) => e.activeMs) };
+}
+
+/**
+ * The ledger's sessions grouped by the slash command that opened them (its arguments aside):
+ * each command's sessions, medians and change over time, the most costly in total first.
+ * Sessions opened by a plain message are one group, `command: null`, listed last, with no
+ * change.
+ */
+export function byCommand(entries, { minSessions = 1 } = {}) {
+  const groups = new Map();
+  for (const e of entries) {
+    const k = e.command ?? null;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  const out = [];
+  for (const [command, list] of groups) {
+    if (list.length < minSessions) continue;
+    const sessions = [...list].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
+    out.push({
+      command,
+      sessions: sessions.length,
+      totalCost: sumBy(sessions, (e) => e.cost),
+      medianCost: median(sessions.map((e) => e.cost)),
+      medianActiveMs: median(sessions.map((e) => e.activeMs)),
+      medianWaitMs: median(sessions.map((e) => e.userWaitMs)),
+      first: sessions[0].endedAt,
+      last: sessions.at(-1).endedAt,
+      // Sessions opened by a plain message do no one job, so their change says nothing.
+      trend: command === null ? null : trend(sessions),
+    });
+  }
+  return out.sort((a, b) => (a.command === null) - (b.command === null) || b.totalCost - a.totalCost);
+}
+
+/** The entries that ended within the last `days` days of `now`. */
+export const since = (entries, days, now = Date.now()) => entries.filter((e) => now - Date.parse(e.endedAt) <= days * 864e5);
+
 /** An entry as one line of the ledger file. */
 export const ledgerLine = (entry) => `${JSON.stringify(entry)}\n`;
 

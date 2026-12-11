@@ -28,4 +28,10 @@ export const TOOLS = [
     path: 'tools/watch/watch.mjs',
     summary: 'the session watcher the plugin\'s hooks call: notes a finished session worth a retro, shows it at the next start',
   },
+  {
+    name: 'ledger',
+    run: 'node',
+    path: 'tools/ledger/ledger.mjs',
+    summary: 'cost and time of the project\'s sessions per slash command that opened them, from the session ledger',
+  },
 ];

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { entryFor, ledgerLine, ledgerPath, openingCommand, parseLedger } from './ledgerLib.mjs';
+import { entryFor, ledgerLine, ledgerPath, median, openingCommand, parseLedger, since, trend, byCommand } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -110,5 +110,57 @@ describe('parseLedger', () => {
     const b2 = { session: 'b', endedAt: '2025-03-06T00:00:00.000Z', cost: 3 };
     const text = ledgerLine(a) + ledgerLine(b1) + '{"session":"c","endedAt"\n' + ledgerLine(b2);
     expect(parseLedger(text)).toEqual([a, b2]);
+  });
+});
+
+describe('median', () => {
+  it('is the middle value, or the mean of the two middle ones, and null for none', () => {
+    expect(median([3, 1, 2])).toBe(2);
+    expect(median([4, 1, 3, 2])).toBe(2.5);
+    expect(median([])).toBeNull();
+  });
+});
+
+const run = (command, day, cost, activeMs = 10 * min) => ({ session: `${command}-${day}`, command, endedAt: `2025-03-${String(day).padStart(2, '0')}T12:00:00.000Z`, cost, activeMs, userWaitMs: min, signals: [] });
+
+describe('trend', () => {
+  it('compares the latest third of sessions with the earliest, from 6 sessions on', () => {
+    const runs = [100, 110, 90, 100, 60, 50].map((c, i) => run('/check-feed', i + 1, c, c * min));
+    const t = trend(runs);
+    expect(t.sessionsCompared).toBe(2);
+    expect(t.cost).toBeCloseTo(55 / 105 - 1);
+    expect(t.active).toBeCloseTo(55 / 105 - 1);
+    expect(trend(runs.slice(0, 5))).toBeNull();
+  });
+});
+
+describe('byCommand', () => {
+  const entries = [
+    run('/check-feed', 1, 100),
+    run(null, 2, 900),
+    run('/trail-summary', 3, 50),
+    run('/check-feed', 4, 300),
+    run('/trail-summary', 5, 70),
+    run('/trail-summary', 6, 60),
+  ];
+  it('groups by the opening command, most costly in total first, plain-message sessions last', () => {
+    const w = byCommand(entries);
+    expect(w.map((x) => x.command)).toEqual(['/check-feed', '/trail-summary', null]);
+    expect(w[0]).toMatchObject({ sessions: 2, totalCost: 400, medianCost: 200, first: entries[0].endedAt, last: entries[3].endedAt, trend: null });
+    expect(w[1]).toMatchObject({ sessions: 3, medianCost: 60, medianActiveMs: 10 * min, medianWaitMs: min });
+  });
+  it('leaves out commands with fewer sessions than asked', () => {
+    expect(byCommand(entries, { minSessions: 3 }).map((x) => x.command)).toEqual(['/trail-summary']);
+  });
+  it('gives no change for the sessions opened by a plain message, however many', () => {
+    const plain = [1, 2, 3, 4, 5, 6, 7].map((d) => run(null, d, d * 100));
+    expect(byCommand(plain)[0]).toMatchObject({ command: null, sessions: 7, trend: null });
+  });
+});
+
+describe('since', () => {
+  it('keeps the entries that ended within the last n days', () => {
+    const now = Date.parse('2025-03-06T12:00:00Z');
+    expect(since([run('/a', 1, 1), run('/a', 5, 1)], 2, now).map((e) => e.session)).toEqual(['/a-5']);
   });
 });

@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+/**
+ * session-retro ledger -- what the project's sessions cost per slash command, from the session
+ * ledger the session watcher keeps (`~/.cache/session-retro/<project slug>/ledger.jsonl`, one
+ * line per finished session; tools/ledger/ledgerLib.mjs). Sessions are grouped by the slash
+ * command that opened them, its arguments aside; sessions opened by a plain message are one
+ * group. Sessions opened by one command do the same job each time, so comparing them before
+ * and after a change to the harness is how a fix shows what it saved: sessions in general
+ * vary too much to compare with each other.
+ *
+ * Usage:
+ *   session-retro ledger [--days <n>] [--min-sessions <n>] [--json]
+ *   session-retro ledger --command <name> [--days <n>] [--json]
+ *
+ *   --days <n>          only sessions that ended in the last n days (default: all); the
+ *                       medians and the change are made from those sessions only
+ *   --min-sessions <n>  only commands with at least n sessions (default 1)
+ *   --command <name>    every session of one command, oldest first; the name with or without
+ *                       its slash (`check-feed`, `/session-retro:retro`), or `none` for the
+ *                       sessions opened by a plain message
+ *   --json              the same as data
+ *
+ * Cost is in input-token equivalents, as in `session-retro profile`. Active time is wall time
+ * minus the time spent waiting on the user. A command's change compares the median of its
+ * latest third of sessions with that of its earliest third (rounded down), from 6 sessions on.
+ *
+ * Reads only the ledger: no model call, no transcript. Runs in the project's directory.
+ *
+ * Exit codes: 0 done (an empty ledger included), 2 used wrongly.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { projectContext } from '../../lib/projectRoot.mjs';
+import { byCommand, LEDGER_FILE, parseLedger, since } from './ledgerLib.mjs';
+
+function die(msg) {
+  console.error(`session-retro ledger: ${msg}`);
+  process.exit(2);
+}
+
+const PLAIN = '(opened by a plain message)';
+const fmtK = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)));
+const fmtDur = (ms) => {
+  const s = Math.round(ms / 1000);
+  if (s < 90) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 90 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
+};
+const fmtPct = (r) => (r === null || r === undefined ? '-' : `${r > 0 ? '+' : ''}${Math.round(r * 100)}%`);
+const day = (iso) => iso.slice(0, 10);
+
+function parseArgs(argv) {
+  const opts = { days: null, minSessions: 1, command: undefined, json: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const num = () => {
+      const v = Number(argv[++i]);
+      if (!Number.isInteger(v) || v < 1) die(`${a} takes a whole number of at least 1`);
+      return v;
+    };
+    if (a === '--days') opts.days = num();
+    else if (a === '--min-sessions') opts.minSessions = num();
+    else if (a === '--command') {
+      const v = argv[++i];
+      if (!v) die('--command takes a command name, or none');
+      opts.command = v === 'none' ? null : v.startsWith('/') ? v : `/${v}`;
+    } else if (a === '--json') opts.json = true;
+    else die(`unknown argument "${a}" (--help for the usage)`);
+  }
+  return opts;
+}
+
+const opts = parseArgs(process.argv.slice(2));
+const ctx = projectContext(process.cwd(), process.env);
+const path = join(ctx.userStateDir, LEDGER_FILE);
+let entries = existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : [];
+if (opts.days !== null) entries = since(entries, opts.days);
+
+if (opts.command !== undefined) {
+  const sessions = entries.filter((e) => (e.command ?? null) === opts.command);
+  if (opts.json) {
+    process.stdout.write(`${JSON.stringify({ ledger: path, command: opts.command, sessions }, null, 1)}\n`);
+  } else {
+    console.log(`# ${opts.command ?? PLAIN}: ${sessions.length} session(s), oldest first`);
+    if (sessions.length) {
+      console.log('ended       cost    active  wait    instructions  signals  session');
+      for (const e of sessions) {
+        const signals = [...new Set(e.signals.map((s) => s.kind))].join(',') || '-';
+        console.log(
+          `${day(e.endedAt)}  ${fmtK(e.cost).padStart(6)}  ${fmtDur(e.activeMs).padStart(6)}  ${fmtDur(e.userWaitMs).padStart(6)}  ${fmtK(e.instructionChars).padStart(12)}  ${signals.padEnd(7)}  ${e.session}`,
+        );
+      }
+    }
+  }
+  process.exit(0);
+}
+
+const commands = byCommand(entries, { minSessions: opts.minSessions });
+if (opts.json) {
+  process.stdout.write(`${JSON.stringify({ ledger: path, sessions: entries.length, commands }, null, 1)}\n`);
+  process.exit(0);
+}
+if (!entries.length) {
+  console.log(`The session ledger has no sessions${opts.days !== null ? ` from the last ${opts.days} days` : ''} yet (${path}).`);
+  console.log('The session watcher adds a line when a session of this project ends.');
+  process.exit(0);
+}
+console.log(`# Session ledger: ${entries.length} session(s), ${day(entries[0].endedAt)} to ${day(entries.at(-1).endedAt)}`);
+console.log('Sessions grouped by the slash command that opened them, most costly in total first. Cost in input-token');
+console.log('equivalents; active = wall time minus waiting on you; change = median of the latest third of sessions against the earliest.');
+console.log('');
+console.log('sessions  med.cost  med.active  med.wait  change cost  change active  first       last        command');
+for (const c of commands) {
+  console.log(
+    `${String(c.sessions).padStart(8)}  ${fmtK(c.medianCost).padStart(8)}  ${fmtDur(c.medianActiveMs).padStart(10)}  ${fmtDur(c.medianWaitMs).padStart(8)}  ` +
+      `${fmtPct(c.trend?.cost).padStart(11)}  ${fmtPct(c.trend?.active).padStart(13)}  ${day(c.first)}  ${day(c.last)}  ${c.command ?? PLAIN}`,
+  );
+}
