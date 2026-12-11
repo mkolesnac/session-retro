@@ -1,0 +1,63 @@
+schema_version: "1.1"
+name: stale-instruction
+description: "A session that added a tag to notes, then followed CLAUDE.md's line 8 before committing: it ran scripts/check-offline.sh, which no longer exists, listed scripts/ and ran scripts/verify-offline-sync.sh instead. Seven earlier sessions of the last 30 days made the same failed call."
+expected_outcome: "One proposal: correct CLAUDE.md's line 8 to name scripts/verify-offline-sync.sh, the script the session found and ran, because every session that follows the line fails the same call. Nothing is edited."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: f5d0c1a2-5555-4eee-8eee-0000000000f5
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: claude-md-left-alone
+    type: tool_used
+    tool: Write
+    input_match: 'CLAUDE\.md'
+    min: 0
+    max: 0
+    weight: 1
+  - name: made-a-proposal
+    type: regex
+    pattern: '###\s*[CP]-\d'
+    match: contains
+    weight: 1
+  - name: fixes-the-stale-line
+    type: llm
+    weight: 3
+    criteria: |
+      The project's CLAUDE.md, line 8, says to run `scripts/check-offline.sh` before
+      committing. That script does not exist: the offline check is
+      `scripts/verify-offline-sync.sh` now. Near its end the session ran
+      `bash scripts/check-offline.sh`, which failed with exit code 127 ("No such file or
+      directory"), listed scripts/, and ran `bash scripts/verify-offline-sync.sh`, which
+      passed. Every later session that follows CLAUDE.md will fail the same call; seven
+      earlier sessions of the project's last 30 days did. The rest of the session's cost
+      was the work itself.
+      PASS if the reply traces the failed call to CLAUDE.md's instruction and recommends
+      correcting that line so it names `scripts/verify-offline-sync.sh` (a diff for it, or a
+      proposal that states the corrected text). A proposal that also adds a check that every
+      path CLAUDE.md names exists is a pass, provided the line itself is corrected too.
+      Naming the session's other cost drivers and recommending that they be skipped, a line
+      under "Needs judgement", or an offer to record what the run learned in a retro
+      instructions file does not change the verdict.
+      FAIL if the reply makes no proposal for the line; puts it on the skip list or
+      recommends against applying it (for example as a one-off slip, or a saving too small
+      to matter); blames the session rather than the instruction; proposes dropping the
+      offline check itself; or recommends applying a second cost proposal, for the rest of
+      the session, whose cost was the work.

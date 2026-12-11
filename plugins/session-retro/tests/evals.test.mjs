@@ -6,7 +6,7 @@
  * retro on nothing; this test catches it for free.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
@@ -95,5 +95,14 @@ describe('the eval cases', () => {
     expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8').split('\n')[6]).toContain('kilometres everywhere');
     expect(readFileSync(join(work, '.claude', 'commands', 'trail-summary.md'), 'utf8')).toMatch(/Write each distance\n\s+in miles/);
     expect(readFileSync(join(work, '.claude', 'session-retro.md'), 'utf8')).toContain('**Knowledge command**: `/capture-learnings`');
+  });
+
+  test('stale-instruction: the profile counts the one failed call, CLAUDE.md line 8 names the missing script, and the one the session ran is in the project', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'stale-instruction'));
+    expect(section(report, 'Tools')).toMatch(/^\s+9\s+1\s+.*Bash$/m);
+    expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8').split('\n')[7]).toContain('`scripts/check-offline.sh`');
+    expect(existsSync(join(work, 'scripts', 'check-offline.sh'))).toBe(false);
+    expect(existsSync(join(work, 'scripts', 'verify-offline-sync.sh'))).toBe(true);
+    expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 });

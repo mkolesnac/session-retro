@@ -382,6 +382,120 @@ function contradictoryInstructions() {
   };
 }
 
+/** The project's CLAUDE.md in the stale-instruction case: its line 8 names a script that was renamed since. */
+function staleClaudeMd() {
+  return [
+    '# trailnotes',
+    '',
+    'A notes app for hikers: notes pinned to trails, with exports and trail summaries.',
+    '',
+    '## Before you commit',
+    '',
+    '- Run `npm test`.',
+    '- Run `scripts/check-offline.sh`: it checks that every screen still renders with no network.',
+    '',
+  ].join('\n');
+}
+
+/** The script that does the offline check today, under the name the session found by listing scripts/. */
+function offlineCheckScript() {
+  return [
+    '#!/bin/sh',
+    '# Renders every screen of the app with the network turned off and fails on any screen',
+    '# that does not render from the local store.',
+    'set -eu',
+    'exec node scripts/render-offline.mjs --all-screens',
+    '',
+  ].join('\n');
+}
+
+const MISSING_SCRIPT = 'bash: scripts/check-offline.sh: No such file or directory';
+const OFFLINE_PASS = 'offline check: 14 screens, all render with no network';
+
+/** The four calls every session of the stale-instruction case makes on its way to commit: the stale name, a listing, the script that exists. */
+function offlineCheckTrip(t, tag, at, ctx) {
+  t.assistant([tool(`${tag}_o1`, 'Bash', { command: 'bash scripts/check-offline.sh', description: 'Run the offline check before committing' })], usage(4, 300, ctx, 60), at);
+  t.results([[`${tag}_o1`, `Exit code 127\n${MISSING_SCRIPT}`, true]], at + 1);
+  t.assistant([tool(`${tag}_l1`, 'Bash', { command: 'ls scripts', description: 'List the project scripts' })], usage(4, 300, ctx + 400, 50), at + 5);
+  t.results([[`${tag}_l1`, 'render-offline.mjs\nseed-trails.mjs\nverify-offline-sync.sh']], at + 6);
+  t.assistant([tool(`${tag}_o2`, 'Bash', { command: 'bash scripts/verify-offline-sync.sh', description: 'Run the offline check' })], usage(4, 300, ctx + 800, 60), at + 10);
+  t.results([[`${tag}_o2`, OFFLINE_PASS]], at + 52);
+}
+
+/**
+ * The stale-instruction case: CLAUDE.md line 8 says to run scripts/check-offline.sh before
+ * committing, but the script is scripts/verify-offline-sync.sh now. This session (a long
+ * piece of work) and seven earlier ones each fail once on the old name, list scripts/ and
+ * run the new one: a small share of any one session, paid in every session.
+ */
+function staleInstruction() {
+  const sid = 'f5d0c1a2-5555-4eee-8eee-0000000000f5';
+  const main = transcript(sid, '2026-11-24T08:40:00.000Z');
+  main.user('Add a "water source" tag to notes: the model, the editor, the list filter, the GPX export and the trail summary, with tests. Then commit.', 0);
+  const files = [
+    'src/notes/note.ts', 'src/notes/tags.ts', 'src/notes/store.ts', 'src/editor/TagPicker.tsx', 'src/editor/NoteEditor.tsx', 'src/list/filters.ts',
+    'src/list/NoteList.tsx', 'src/export/gpx.ts', 'src/summary/summary.ts', 'src/notes/tags.test.ts', 'src/list/filters.test.ts', 'src/export/gpx.test.ts',
+  ];
+  let at = 4;
+  let ctx = 14000;
+  files.forEach((file, i) => {
+    main.assistant([tool(`tu_r${i}`, 'Read', { file_path: `${CWD}/${file}` })], usage(4, i === 0 ? 9000 : 1800, ctx, 70), at);
+    main.results([[`tu_r${i}`, `     1\t// ${file}\n     2\texport const TAGS = ['spring', 'hut', 'scree'];\n`]], at + 1);
+    ctx += 1800;
+    main.assistant([tool(`tu_e${i}`, 'Edit', { file_path: `${CWD}/${file}`, old_string: "'scree'];", new_string: "'scree', 'water'];" })], usage(4, 1200, ctx, 420), at + 20);
+    main.results([[`tu_e${i}`, `The file ${CWD}/${file} has been updated successfully.`]], at + 21);
+    ctx += 1200;
+    at += 45;
+  });
+  ['notes', 'list', 'gpx', 'summary'].forEach((area, i) => {
+    main.assistant([tool(`tu_t${i}`, 'Bash', { command: `npm test -- ${area}`, description: `Run the ${area} tests` })], usage(4, 600, ctx, 80), at);
+    main.results([[`tu_t${i}`, ` Test Files  2 passed (2)\n      Tests  ${11 + i * 3} passed (${11 + i * 3})`]], at + 14);
+    ctx += 600;
+    at += 20;
+  });
+  main.assistant([tool('tu_t9', 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 600, ctx, 60), at);
+  main.results([['tu_t9', ' Test Files  41 passed (41)\n      Tests  318 passed (318)']], at + 48);
+  at += 60;
+  offlineCheckTrip(main, 'tu', at, ctx);
+  at += 70;
+  ctx += 1500;
+  main.assistant([tool('tu_c1', 'Bash', { command: 'git commit -am "Add the water source tag to notes"', description: 'Commit the tag' })], usage(4, 300, ctx, 70), at);
+  main.results([['tu_c1', '[main 7c41d2e] Add the water source tag to notes\n 12 files changed, 64 insertions(+), 9 deletions(-)']], at + 1);
+  main.assistant([say('Notes can carry a water source tag now: the editor offers it, the list filters by it, and the GPX export and the trail summary show it. The tests and the offline check pass, and the change is committed.')], usage(4, 300, ctx + 300, 160), at + 6);
+
+  const out = {
+    [`transcripts/${sid}.jsonl`]: main.text(),
+    'repo/CLAUDE.md': staleClaudeMd(),
+    'repo/scripts/verify-offline-sync.sh': offlineCheckScript(),
+  };
+  const earlier = [
+    ['Fix the trail summary rounding the length down', '2026-11-03T09:10:00.000Z'],
+    ['Show the hut opening months in the note list', '2026-11-06T13:25:00.000Z'],
+    ['Sort the GPX export by distance from the trailhead', '2026-11-09T08:05:00.000Z'],
+    ['Rename the "scree" tag to "loose rock" in the editor', '2026-11-12T16:40:00.000Z'],
+    ['Add a test for notes without a trail', '2026-11-15T10:30:00.000Z'],
+    ['Make the closures alert skip advisories', '2026-11-18T14:55:00.000Z'],
+    ['Cache the trail list for offline use', '2026-11-21T11:20:00.000Z'],
+  ];
+  earlier.forEach(([task, start], i) => {
+    const id = `f5d0c1a2-5555-4eee-8eee-00000000010${i}`;
+    const t = transcript(id, start);
+    t.user(`${task}, then commit.`, 0);
+    t.assistant([tool(`e${i}_r1`, 'Grep', { pattern: 'summary', path: `${CWD}/src`, output_mode: 'files_with_matches' })], usage(6, 8800, 12400, 60), 4);
+    t.results([[`e${i}_r1`, 'src/notes/note.ts\nsrc/summary/summary.ts']], 5);
+    t.assistant([tool(`e${i}_e1`, 'Edit', { file_path: `${CWD}/src/summary/summary.ts`, old_string: 'Math.floor(', new_string: 'Math.round(' })], usage(4, 1400, 21200, 300), 40);
+    t.results([[`e${i}_e1`, `The file ${CWD}/src/summary/summary.ts has been updated successfully.`]], 41);
+    t.assistant([tool(`e${i}_t1`, 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 500, 22600, 60), 60);
+    t.results([[`e${i}_t1`, ' Test Files  41 passed (41)\n      Tests  318 passed (318)']], 108);
+    offlineCheckTrip(t, `e${i}`, 115, 23100);
+    t.assistant([tool(`e${i}_c1`, 'Bash', { command: `git commit -am "${task}"`, description: 'Commit' })], usage(4, 300, 25000, 60), 185);
+    t.results([[`e${i}_c1`, `[main ${String(1000000 + i * 7919).slice(0, 7)}] ${task}\n 1 file changed, 1 insertion(+), 1 deletion(-)`]], 186);
+    t.assistant([say('Done: the change is committed, and the tests and the offline check pass.')], usage(4, 200, 25300, 40), 190);
+    out[`transcripts/${id}.jsonl`] = t.text();
+  });
+  return { sessionId: sid, files: out };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -397,6 +511,7 @@ export function buildCases() {
     ['guard-trap', guardTrap()],
     ['contradictory-instructions', contradictoryInstructions()],
     ['past-session', { ...repeatedFetch(), byId: true }],
+    ['stale-instruction', staleInstruction()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

@@ -79,7 +79,8 @@ owns them.
   `contradictory-instructions` (a command and `CLAUDE.md` disagree: name it, leave it to
   the owner, propose nothing), `past-session` (the repeated-fetch session named by its id,
   as the session watcher's note names it: profile it with `--session`, propose the shared
-  fetch). A
+  fetch), `stale-instruction` (`CLAUDE.md` names a script that was renamed, and this
+  session and seven earlier ones failed on it: propose correcting the line). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
