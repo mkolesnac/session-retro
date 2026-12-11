@@ -666,10 +666,85 @@ export function repeatedExternalInputs(calls, currentSessions = new Set(), { min
     .sort((a, b) => b.sessions - a.sessions || b.totalMs - a.totalMs);
 }
 
+// ── The skills a transcript listed, invoked and typed ───────────────────────
+
+/**
+ * Adds one parsed transcript line to `acc` (`{ listed: {name: chars}, invoked: [], typed: [] }`):
+ * each skill of a skill listing (an attachment line, `- <name>: <description>` per skill) with
+ * its line's characters, the skill a Skill tool call names, and a slash command the person
+ * typed. Plugin skills are listed and invoked as `<plugin>:<name>`.
+ */
+export function addSkillUse(acc, o) {
+  const a = o?.attachment;
+  if (o?.type === 'attachment' && a?.type === 'skill_listing') {
+    for (const line of String(a.content ?? '').split('\n')) {
+      const m = line.match(/^- ([^:\s]+(?::[^:\s]+)?):/);
+      if (m) acc.listed[m[1]] = line.length + 1;
+    }
+  }
+  if (o?.type === 'assistant') {
+    for (const b of Array.isArray(o.message?.content) ? o.message.content : []) {
+      if (b?.type === 'tool_use' && b.name === 'Skill' && b.input?.skill) acc.invoked.push(String(b.input.skill));
+    }
+  }
+  if (o?.type === 'user' && !o.isMeta) {
+    const c = typeof o.message?.content === 'string' ? o.message.content : '';
+    const m = c.match(/<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/);
+    if (m) acc.typed.push(m[1]);
+  }
+  return acc;
+}
+
+/**
+ * The listed skills the model never invoked, over the transcripts given: `entries` are
+ * `{ session, listed, invoked, typed }`, one per transcript. A skill is listed in a session
+ * when any of its transcripts listed it; invoked when a Skill call named it, by its own name or
+ * as `<plugin>:<name>`; typed when the person typed it as a slash command. Returns how many
+ * sessions listed skills, how many skills were listed and how many the model invoked, and the
+ * idle ones: listed in `minSessions` sessions or more and never invoked by the model, the
+ * largest listing entry first, each with the sessions that listed it and the times it was typed.
+ */
+export function idleSkills(entries, { minSessions = 3 } = {}) {
+  const bare = (s) => String(s).replace(/^.*:/, '');
+  const skills = new Map();
+  const invoked = new Set();
+  const typed = new Map();
+  for (const e of entries) {
+    for (const [name, chars] of Object.entries(e.listed ?? {})) {
+      const s = skills.get(name) ?? { name, chars: 0, sessions: new Set() };
+      s.chars = Math.max(s.chars, chars);
+      s.sessions.add(e.session);
+      skills.set(name, s);
+    }
+    for (const n of e.invoked ?? []) invoked.add(bare(n));
+    for (const n of e.typed ?? []) typed.set(bare(n), (typed.get(bare(n)) ?? 0) + 1);
+  }
+  const idle = [...skills.values()]
+    .filter((s) => !invoked.has(bare(s.name)) && s.sessions.size >= minSessions)
+    .map((s) => ({ name: s.name, chars: s.chars, sessions: s.sessions.size, typed: typed.get(bare(s.name)) ?? 0 }))
+    .sort((x, y) => y.chars - x.chars || x.name.localeCompare(y.name));
+  const sessions = new Set([...skills.values()].flatMap((s) => [...s.sessions])).size;
+  return { sessions, listed: skills.size, invokedByModel: [...skills.keys()].filter((n) => invoked.has(bare(n))).length, idle };
+}
+
+/**
+ * Where a listed skill lives, so a proposal knows whether the project can change it: `plugin`
+ * for a `<plugin>:<name>` skill, `project` when the project holds its file, `user` when the
+ * user's own Claude folder does, otherwise `plugin or built-in`. `has` answers, for a skill
+ * name, `{ project, user }`, whether each folder holds `.claude/skills/<name>/SKILL.md` or
+ * `.claude/commands/<name>.md`.
+ */
+export function skillHome(name, has) {
+  if (String(name).includes(':')) return 'plugin';
+  if (has.project(name)) return 'project';
+  if (has.user(name)) return 'user';
+  return 'plugin or built-in';
+}
+
 // ── The cache of what each transcript wrote ──────────────────────────────────
 
 /** Bump when the cached entries change shape. */
-export const CACHE_FORMAT = 2;
+export const CACHE_FORMAT = 3;
 
 /**
  * The key a cache of per-transcript results is valid for: the fingerprint code

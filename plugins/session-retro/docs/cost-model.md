@@ -51,6 +51,15 @@ every run that waits the same way. The usual case is a subagent that reads a lot
 then waits on agents of its own: the same agents started by the main thread, or started
 before the reading, do the same work while no large context waits.
 
+## The starting context
+
+Every call of an agent sends its whole context, and part of it is the same on every call of
+every agent: Claude Code's own instructions, the project's instruction files, and the skill
+listing, one line per skill with its description. That part costs in proportion to its size
+times every call of the session. A skill the model never invokes still costs its line there;
+one only the user starts by typing it needs no line, and `disable-model-invocation: true` in
+its frontmatter leaves it out. Which skills are idle shows only across sessions.
+
 ## Durations are wall time
 
 A call's duration is the wall time until its result arrived, so it includes every wait: a permission prompt, a classifier, a queue behind another call, a question to the user. A 13-minute `Edit` was waiting, not editing. Hours spent in a question to the user are the user's, not the harness's. A report names the waiting, not the tool. Totals across agents add up parallel waits, so they measure waiting, not elapsed time.

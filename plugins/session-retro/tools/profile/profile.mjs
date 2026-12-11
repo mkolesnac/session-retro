@@ -68,7 +68,7 @@
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 
 import { loadConfig } from '../../lib/config.mjs';
@@ -91,11 +91,14 @@ import {
   toolTotals,
 } from './sessionLib.mjs';
 import {
+  addSkillUse,
   committedScriptOf,
   externalTargetsOf,
   extractScripts,
   historyCacheKey,
+  idleSkills,
   matchScriptHistory,
+  skillHome,
   pathTokens,
   repeatedExternalInputs,
   scriptFingerprint,
@@ -245,6 +248,7 @@ function scriptHistory(days, known) {
   const files = {};
   const scripts = [];
   const scriptCalls = [];
+  const skillUse = [];
   const pathOpts = { trackedDirs: project.trackedDirs, roots: known.roots };
   for (const t of allTranscripts(project.transcriptDirs)) {
     // Other live sessions add and remove transcripts while this runs.
@@ -263,7 +267,9 @@ function scriptHistory(days, known) {
       // Bash calls that run a committed tool, timed from the call to its result.
       const started = new Map();
       const timed = [];
+      const skills = { listed: {}, invoked: [], typed: [] };
       for (const line of lines) {
+        if (line.includes('"skill_listing"') || line.includes('"Skill"') || line.includes('command-name')) addSkillUse(skills, parseLine(line));
         const isUse = line.includes('"tool_use"');
         if (!isUse && !line.includes('"tool_result"')) continue;
         const o = parseLine(line);
@@ -283,16 +289,17 @@ function scriptHistory(days, known) {
           }
         }
       }
-      entry = { size: st.size, mtimeMs: st.mtimeMs, scripts: found, scriptCalls: timed };
+      entry = { size: st.size, mtimeMs: st.mtimeMs, scripts: found, scriptCalls: timed, skills };
     }
     files[t.path] = entry;
     // The path tokens depend on the project's tracked folders as they are now, so they are resolved on every run.
     for (const s of entry.scripts) scripts.push({ ...s, session: t.session, agent: t.agent, path: t.path, tokens: new Set([...s.tokens, ...pathTokens(s.paths, pathOpts)]) });
     for (const c of entry.scriptCalls ?? []) if (c.ts >= since) scriptCalls.push({ ...c, session: t.session });
+    if (entry.skills) skillUse.push({ session: t.session, ...entry.skills });
   }
   mkdirSync(project.userStateDir, { recursive: true });
   writeFileSync(cachePath, JSON.stringify({ version: CACHE_KEY, files }));
-  return { scripts, scriptCalls };
+  return { scripts, scriptCalls, skillUse };
 }
 
 /** The project's committed scripts (tracked, under `scriptDirs`), the shared tools a throwaway one may duplicate. */
@@ -312,14 +319,22 @@ function committedScripts(known) {
 
 function scriptHistoryReport(sessionIds, days) {
   const known = projectKnowledge();
-  const { scripts: all, scriptCalls } = scriptHistory(days, known);
+  const { scripts: all, scriptCalls, skillUse } = scriptHistory(days, known);
   const current = all.filter((s) => sessionIds.has(s.session));
   const history = all.filter((s) => !sessionIds.has(s.session));
   const committed = committedScripts(known);
   const groups = matchScriptHistory(current, history, committed);
   const timeTable = scriptTimeTable(scriptCalls, sessionIds);
   const externalRepeats = repeatedExternalInputs(scriptCalls, sessionIds);
-  return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats };
+  // Where each idle skill lives: only the project's own can be changed from the project.
+  const holds = (claudeDir, n) => existsSync(join(claudeDir, 'skills', n, 'SKILL.md')) || existsSync(join(claudeDir, 'commands', `${n}.md`));
+  const has = {
+    project: (n) => [project.projectRoot, project.mainTree].some((root) => holds(join(root, '.claude'), n)),
+    user: (n) => holds(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), n),
+  };
+  const skills = idleSkills(skillUse);
+  for (const s of skills.idle) s.home = skillHome(s.name, has);
+  return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats, skills };
 }
 
 function report({ session, agents }, top, scripts, run = null, known = null) {
@@ -510,6 +525,25 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
       say(`${String(r.sessions).padStart(8)}  ${String(r.calls).padStart(5)}  ${fmtDur(r.totalMs).padStart(6)}  ${day(r.firstTs)} … ${day(r.lastTs)}  ${mine.padStart(12)}   ${r.script} → ${clip(r.target, 70)}`);
     }
     if (ext.length > top) say(`… ${ext.length - top} more in the JSON profile (scripts.externalRepeats)`);
+  }
+
+  // Skills listed to every agent, session after session, that the model never invoked: each
+  // description is in every call's context, and only the person ever starts the skill, or no one.
+  // Only the sessions together show it: one session's unused skill may be another's tool.
+  const sk = scripts.skills;
+  say(`\n## Listed skills the model never invoked, last ${scripts.days} days (listed in ≥ 3 sessions)`);
+  if (!sk?.listed) say('no skill listing recorded');
+  else {
+    const idleChars = sk.idle.reduce((s, x) => s + x.chars, 0);
+    const homes = new Map();
+    for (const s of sk.idle) homes.set(s.home, (homes.get(s.home) ?? 0) + 1);
+    say(`${sk.sessions} session(s) listed ${sk.listed} skills · the model invoked ${sk.invokedByModel} · ${sk.idle.length} never (${[...homes.entries()].map(([h, n]) => `${n} ${h}`).join(', ')}), ${fmtK(idleChars)} chars of listing`);
+    if (sk.idle.length) say('home = where the skill\'s file is: only a project skill can be changed from the project');
+    if (sk.idle.length) say('chars  sessions  typed by the user  home                skill');
+    // The project's own first: they are the ones a proposal can change.
+    const shown = [...sk.idle].sort((x, y) => (y.home === 'project') - (x.home === 'project') || y.chars - x.chars);
+    for (const s of shown.slice(0, top)) say(`${String(s.chars).padStart(5)}  ${String(s.sessions).padStart(8)}  ${String(s.typed ? `${s.typed}×` : '—').padStart(17)}  ${s.home.padEnd(18)}  ${s.name}`);
+    if (sk.idle.length > top) say(`… ${sk.idle.length - top} more in the JSON profile (scripts.skills.idle)`);
   }
 
   // Scripts written by hand that earlier sessions also wrote: the repetition

@@ -1,6 +1,9 @@
 import { describe, expect, it, test } from 'vitest';
 
 import {
+  addSkillUse,
+  idleSkills,
+  skillHome,
   buildIdf,
   CACHE_FORMAT,
   committedScriptOf,
@@ -375,5 +378,43 @@ describe('scriptRunsIn', () => {
   test('not a command at all', () => {
     expect(runs(undefined)).toEqual([]);
     expect(runs('')).toEqual([]);
+  });
+});
+
+describe('the skills a session listed, invoked and typed', () => {
+  const listing = (names) => ({ type: 'attachment', attachment: { type: 'skill_listing', content: names.map((n) => `- ${n}: what ${n} is for`).join('\n') } });
+  const skillCall = (skill) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill } }] } });
+  const typed = (name) => ({ type: 'user', message: { content: `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>` } });
+  const use = (lines) => lines.reduce((acc, o) => addSkillUse(acc, o), { listed: {}, invoked: [], typed: [] });
+
+  it('reads the listing with each line\'s characters, the Skill calls and the typed slash commands', () => {
+    const u = use([listing(['gpx-export-check', 'hikes:trail-summary']), skillCall('gpx-export-check'), typed('release-notes'), { type: 'user', isMeta: true, message: { content: '<command-name>/not-typed</command-name>' } }]);
+    expect(u.listed).toEqual({ 'gpx-export-check': 'gpx-export-check: what gpx-export-check is for'.length + 3, 'hikes:trail-summary': 'hikes:trail-summary: what hikes:trail-summary is for'.length + 3 });
+    expect(u.invoked).toEqual(['gpx-export-check']);
+    expect(u.typed).toEqual(['release-notes']);
+  });
+
+  it('lists a skill as idle when sessions enough listed it and the model never invoked it, typed or not', () => {
+    const names = ['gpx-export-check', 'release-notes', 'press-kit', 'hikes:trail-summary'];
+    const entries = [
+      { session: 's1', ...use([listing(names), skillCall('gpx-export-check')]) },
+      { session: 's2', ...use([listing(names), typed('release-notes')]) },
+      { session: 's3', ...use([listing(names), skillCall('trail-summary')]) },
+      { session: 's3', ...use([listing(['press-kit'])]) },
+    ];
+    const r = idleSkills(entries);
+    expect(r).toMatchObject({ sessions: 3, listed: 4, invokedByModel: 2 });
+    expect(r.idle.map((s) => [s.name, s.sessions, s.typed])).toEqual([['release-notes', 3, 1], ['press-kit', 3, 0]]);
+    expect(idleSkills(entries, { minSessions: 4 }).idle).toEqual([]);
+  });
+});
+
+describe('skillHome', () => {
+  const has = { project: (n) => n === 'gpx-export-check', user: (n) => n === 'my-notes' };
+  it('tells the project\'s skills from the user\'s, a plugin\'s and the rest', () => {
+    expect(skillHome('gpx-export-check', has)).toBe('project');
+    expect(skillHome('my-notes', has)).toBe('user');
+    expect(skillHome('hikes:trail-summary', has)).toBe('plugin');
+    expect(skillHome('dataviz', has)).toBe('plugin or built-in');
   });
 });

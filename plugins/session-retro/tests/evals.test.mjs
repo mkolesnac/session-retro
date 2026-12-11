@@ -42,12 +42,16 @@ const section = (report, heading) => {
 };
 
 describe('the eval cases', () => {
-  test('idle-skills: eight subagents and six earlier sessions start with the 40-skill listing, and the project holds the 40 skills', () => {
+  test('idle-skills: the profile lists the 37 skills the model never invoked in the seven sessions, the typed ones marked, and the project holds the 40 skills', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'idle-skills'));
     expect(report).toMatch(/subagents by depth: d1=8 /);
     expect(readdirSync(join(work, '.claude', 'skills'))).toHaveLength(40);
     expect(readFileSync(join(work, '.claude', 'skills', 'gpx-export-check', 'SKILL.md'), 'utf8')).toMatch(/^---\nname: gpx-export-check\ndescription: /);
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(7);
+    const idle = section(report, 'Listed skills the model never invoked');
+    expect(idle).toMatch(/7 session\(s\) listed 40 skills · the model invoked 3 · 37 never \(37 project\)/);
+    expect(idle).toMatch(/1×\s+project\s+release-notes/);
+    for (const used of ['gpx-export-check', 'offline-sync-check', 'trail-summary']) expect(idle).not.toContain(used);
   });
 
   test.each(cases)('$name: the committed fixture files are what fixtures.mjs writes', ({ name, files }) => {
