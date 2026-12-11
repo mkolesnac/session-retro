@@ -156,7 +156,7 @@ npm install
 npm test
 ```
 
-`npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, one test checks that every command and setting the skill and docs name exists, and one test is the leak check.
+`npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, one test checks that every command and setting the skill and docs name exists, and one test is the leak check, which fails when a file of this public repository names a project that uses the plugin (described below).
 
 **The evals.** `npm test` checks that the plugin's code works. It cannot check that a retro's proposals are good. A change to the skill's text (`plugins/session-retro/skills/retro/SKILL.md`) can make the retro invent proposals for a session that needed none, or make the skill longer without making the retro better. The evals (short for evaluations) check the retro's proposals.
 
@@ -198,6 +198,11 @@ The terms file has one word per line (or `/regex/flags`), and `#` starts a comme
 
 **The pre-push hook.** A maintainer's clone has an untracked `.git/hooks/pre-push` that sets the variable and runs the leak test, so nothing is pushed unchecked. It is not part of the repository. To set one up, create that file, make it executable, and have it run `SESSION_RETRO_FORBIDDEN_TERMS=/path/to/terms.txt npx vitest run tests/no-project-content.test.mjs` in `plugins/session-retro/`, exiting with that command's status.
 
-**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, a new settings key is added in four places (the schema, `setup`'s detection, `docs/settings.md` and the fixture settings file), and a change to the skill names the eval case it fixes (the rule above).
+**Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, a new settings key is added in four places (listed next), and a change to the skill names the eval case it fixes (the rule above). The four places for a new settings key, all under `plugins/session-retro/`, are:
+
+- `schema/session-retro.schema.json`, the JSON Schema that says which keys `session-retro.json` may hold;
+- `lib/setup.mjs`, the code behind `session-retro setup`, which detects each key's value in a project;
+- `docs/settings.md`, which describes each key;
+- `tests/fixtures/projects/settings/session-retro.json`, a test settings file that sets every key to a value other than its default.
 
 The plugin is released under the MIT license ([`LICENSE`](LICENSE)).
