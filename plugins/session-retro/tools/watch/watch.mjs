@@ -8,8 +8,9 @@
  *   session-retro watch session-end      the SessionEnd hook: reads the hook's JSON on stdin,
  *                                        starts `check` in the background and returns at once
  *   session-retro watch check --session <id>
- *                                        profiles the session (`session-retro profile --session`)
- *                                        and keeps a note when it shows avoidable work
+ *                                        profiles the session (`session-retro profile --session`),
+ *                                        adds its line to the session ledger, and keeps a note
+ *                                        when it shows avoidable work
  *   session-retro watch session-start    the SessionStart hook: prints the notes not yet shown,
  *                                        as the hook's JSON output, and marks them shown
  *   session-retro watch quiet            no note for the session it runs in (the one Claude Code
@@ -25,6 +26,11 @@
  * or an error repeated, a throwaway script or an outside input that earlier sessions also
  * made); a session that ran the retro is skipped. The SessionEnd hook has 1.5 seconds before
  * Claude Code stops waiting, so the profile runs in a process of its own, detached.
+ *
+ * Every profiled session, noted or not, gets one line in the session ledger,
+ * `~/.cache/session-retro/<project slug>/ledger.jsonl` (tools/ledger/ledgerLib.mjs): what it
+ * cost, how long it took and waited on the user, the command that opened it, the instruction
+ * files it loaded and what the watcher found. A session skipped by `quiet` gets none.
  *
  * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/`:
  *   notes/<session>.json   a session worth a retro, not yet shown
@@ -45,7 +51,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { projectContext } from '../../lib/projectRoot.mjs';
+import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
+import { entryFor, LEDGER_FILE, ledgerLine } from '../ledger/ledgerLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
 import { noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
@@ -118,6 +125,8 @@ function check(args) {
   const profile = JSON.parse(readFileSync(join(tmpdir(), 'session-retro', `${session}.json`), 'utf8'));
   const note = noteFor(profile);
   log(ctx, `${session} ${note ? `noted: ${note.signals.map((s) => s.kind).join(', ')}` : 'nothing to note'}`);
+  mkdirSync(ctx.userStateDir, { recursive: true });
+  appendFileSync(join(ctx.userStateDir, LEDGER_FILE), ledgerLine(entryFor(profile, { endedAt: Date.now(), noted: Boolean(note), roots: projectRoots(ctx) })));
   if (!note) return;
   mkdirSync(join(watchDir(ctx), 'notes'), { recursive: true });
   writeFileSync(join(watchDir(ctx), 'notes', `${session}.json`), `${JSON.stringify(note, null, 1)}\n`);

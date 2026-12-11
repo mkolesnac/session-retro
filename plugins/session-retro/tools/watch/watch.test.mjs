@@ -66,6 +66,7 @@ describe('the off switches', () => {
     expect(existsSync(join(watchDir, 'quiet', FETCH))).toBe(false);
     await new Promise((ok) => setTimeout(ok, 1500));
     expect(existsSync(join(watchDir, 'notes', `${FETCH}.json`))).toBe(false);
+    expect(existsSync(join(watchDir, '..', 'ledger.jsonl'))).toBe(false);
     // the marker is gone, so the session is watched again if it is resumed and ends again
     watch(['session-end'], { session_id: FETCH, cwd: work });
     expect(await appears(join(watchDir, 'notes', `${FETCH}.json`))).toBe(true);
@@ -114,6 +115,19 @@ describe('session-retro watch', () => {
     expect(watch(['check', '--session', CLEAN]).status).toBe(0);
     expect(existsSync(join(watchDir, 'notes'))).toBe(false);
     expect(readFileSync(join(watchDir, 'log'), 'utf8')).toContain(`${CLEAN} nothing to note`);
+  });
+
+  test('check adds every profiled session to the ledger, noted or not', () => {
+    for (const [caseName, session, noted] of [['repeated-fetch', FETCH, true], ['clean-session', CLEAN, false]]) {
+      const { watchDir, watch } = project(caseName);
+      expect(watch(['check', '--session', session]).status).toBe(0);
+      const lines = readFileSync(join(watchDir, '..', 'ledger.jsonl'), 'utf8').trim().split('\n');
+      expect(lines).toHaveLength(1);
+      const entry = JSON.parse(lines[0]);
+      expect(entry).toMatchObject({ v: 1, session, noted, ranRetro: false });
+      expect(entry.cost).toBeGreaterThan(0);
+      expect(entry.signals.length > 0).toBe(noted);
+    }
   });
 
   test('session-end returns within the hook budget and the detached check writes the note', async () => {

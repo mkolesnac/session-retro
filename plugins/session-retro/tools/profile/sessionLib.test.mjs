@@ -4,6 +4,7 @@ import {
   briefOverlap,
   callKey,
   classifyCommand,
+  commandName,
   errorKeyText,
   findErrorLoops,
   findRepeatedErrors,
@@ -85,6 +86,70 @@ describe('profileTranscript', () => {
     expect(p.firstPrompt).toBe('fix the trail map');
     expect(p.prompts.map((x) => x.text)).toEqual(['fix the trail map', 'no, revert that']);
     expect(p.prompts[1].ts).toBe(Date.parse('2025-03-04T10:05:00Z'));
+  });
+
+  it('counts the time from the last assistant line to each typed prompt as waiting on the user', () => {
+    const say = (content, ts, extra = {}) => JSON.stringify({ type: 'user', timestamp: ts, message: { role: 'user', content }, ...extra });
+    const p = profileTranscript([
+      say('fix the trail map', '2025-03-04T10:00:00Z'),
+      assistant('m1', [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/a' } }], '2025-03-04T10:00:02Z'),
+      toolResult('t1', 'body', '2025-03-04T10:00:30Z'),
+      assistant('m2', [{ type: 'text', text: 'done' }], '2025-03-04T10:01:00Z'),
+      say('no, revert that', '2025-03-04T10:05:00Z'),
+      assistant('m3', [{ type: 'text', text: 'reverted' }], '2025-03-04T10:05:10Z'),
+      say('thanks', '2025-03-04T10:06:10Z'),
+    ]);
+    expect(p.promptWaitMs).toBe(4 * 60e3 + 60e3);
+  });
+
+  it('does not count the wait for a background task\'s notice or another agent\'s message as waiting on the user', () => {
+    const say = (content, ts, extra = {}) => JSON.stringify({ type: 'user', timestamp: ts, message: { role: 'user', content }, ...extra });
+    const p = profileTranscript([
+      say('<command-name>/check-feed</command-name>', '2025-03-04T10:00:00Z', { origin: { kind: 'human' } }),
+      assistant('m1', [{ type: 'text', text: 'started the fetch in the background' }], '2025-03-04T10:00:10Z'),
+      say('<task-notification> <task-id>b1</task-id> done', '2025-03-04T10:10:00Z', { origin: { kind: 'task-notification' } }),
+      assistant('m2', [{ type: 'text', text: 'the feed is in' }], '2025-03-04T10:10:10Z'),
+      say('<command-name>/trail-summary</command-name>', '2025-03-04T10:12:10Z', { origin: { kind: 'peer' } }),
+      assistant('m3', [{ type: 'text', text: 'ok' }], '2025-03-04T10:12:20Z'),
+      say('<task-notification> <task-id>b2</task-id> done', '2025-03-04T10:20:00Z'),
+      assistant('m4', [{ type: 'text', text: 'ok' }], '2025-03-04T10:20:10Z'),
+      say('thanks', '2025-03-04T10:21:10Z', { origin: { kind: 'human' } }),
+    ]);
+    expect(p.promptWaitMs).toBe(60e3);
+    expect(p.commands.map((c) => c.name)).toEqual(['/check-feed']);
+  });
+
+  it('lists the slash commands typed, leaving out built-in ones that answered with their output', () => {
+    const say = (content, ts, extra = {}) => JSON.stringify({ type: 'user', timestamp: ts, message: { role: 'user', content }, ...extra });
+    const p = profileTranscript([
+      say('<command-name>/model</command-name>\n<command-message>model</command-message>', '2025-03-04T10:00:00Z'),
+      say('<local-command-stdout>Set model to large</local-command-stdout>', '2025-03-04T10:00:01Z'),
+      say('<command-message>check-feed</command-message>\n<command-name>/check-feed</command-name>\n<command-args>v3</command-args>', '2025-03-04T10:00:05Z'),
+      say('expanded command text', '2025-03-04T10:00:05Z', { isMeta: true }),
+      assistant('m1', [{ type: 'text', text: 'ok' }], '2025-03-04T10:00:10Z'),
+      say('<command-name>/session-retro:retro</command-name>', '2025-03-04T10:09:00Z'),
+    ]);
+    expect(p.commands.map((c) => c.name)).toEqual(['/check-feed', '/session-retro:retro']);
+    expect(p.commands[0].ts).toBe(Date.parse('2025-03-04T10:00:05Z'));
+  });
+
+  it('keeps each instruction file loaded, at the size it was last loaded', () => {
+    const files = (list) => JSON.stringify({ type: 'attachment', timestamp: '2025-03-04T10:00:00Z', attachment: { type: 'instructions', files: list } });
+    const p = profileTranscript([
+      files([{ path: '/hike/CLAUDE.md', type: 'Project', content: 'x'.repeat(100) }, { path: '/home/u/.claude/CLAUDE.md', type: 'User', content: 'y'.repeat(10) }]),
+      files([{ path: '/hike/CLAUDE.md', type: 'Project', content: 'x'.repeat(120) }]),
+    ]);
+    expect(p.instructionFiles).toEqual([
+      { path: '/hike/CLAUDE.md', kind: 'Project', chars: 120 },
+      { path: '/home/u/.claude/CLAUDE.md', kind: 'User', chars: 10 },
+    ]);
+  });
+});
+
+describe('commandName', () => {
+  it('reads the command a prompt ran', () => {
+    expect(commandName('<command-message>trail-summary</command-message>\n<command-name>/trail-summary</command-name>')).toBe('/trail-summary');
+    expect(commandName('summarise the trail')).toBeNull();
   });
 });
 

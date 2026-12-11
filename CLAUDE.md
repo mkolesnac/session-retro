@@ -27,6 +27,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   schema/session-retro.schema.json  the settings file's schema (version 1)
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
   tools/watch/                      the session watcher: notes a finished session worth a retro, shows it at the next start
+  tools/ledger/                     the session ledger: one line per profiled session, kept by the watcher
   skills/retro/SKILL.md             /session-retro:retro, the method
   skills/quiet/SKILL.md             /session-retro:quiet, the session watcher off for one session
   docs/                             settings.md, instructions.md, cost-model.md

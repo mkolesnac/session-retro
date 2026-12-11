@@ -1,0 +1,117 @@
+/**
+ * The pure half of the session ledger: one line per finished session of the project, kept by
+ * the session watcher (`session-retro watch check`) in
+ * `~/.cache/session-retro/<project slug>/ledger.jsonl`. A line is made from the session's
+ * profile (the JSON `session-retro profile` writes) with no model call, so the ledger costs
+ * nothing to keep. It is what later sessions are compared against: what each session cost,
+ * how long it took, how much of that was waiting on the user, the command that opened it,
+ * and what the watcher found in it.
+ */
+import { homedir } from 'node:os';
+import { isAbsolute, relative, sep } from 'node:path';
+
+import { commandName } from '../profile/sessionLib.mjs';
+import { ranTheRetro, signalsOf } from '../watch/watchLib.mjs';
+
+/** The version of a ledger line's shape. */
+export const LEDGER_VERSION = 1;
+
+/** The ledger's file name, in the project's user state folder. */
+export const LEDGER_FILE = 'ledger.jsonl';
+
+const sumBy = (list, f) => list.reduce((s, x) => s + (f(x) ?? 0), 0);
+const unique = (list) => [...new Set(list)];
+
+/**
+ * A path as the ledger keeps it: relative to the project root it is under (the main tree or a
+ * worktree, the deepest that holds it), or under `~`, so that one file reads the same in
+ * every session.
+ */
+export function ledgerPath(path, roots = [], home = homedir()) {
+  if (isAbsolute(path)) {
+    for (const root of [...roots].sort((a, b) => b.length - a.length)) {
+      const rel = relative(root, path);
+      if (rel && !rel.startsWith('..') && !isAbsolute(rel)) return rel.split(sep).join('/');
+    }
+  }
+  if (home && path.startsWith(home + sep)) return `~/${path.slice(home.length + 1).split(sep).join('/')}`;
+  return path;
+}
+
+/**
+ * The command that opened the session: the one its first typed prompt ran, after any
+ * built-in command (`/model`, `/clear`), which answers at once and starts no work. Null when
+ * the session opened with a plain message.
+ */
+export function openingCommand(main) {
+  const real = new Set((main?.commands ?? []).map((c) => `${c.ts}\u0000${c.name}`));
+  for (const p of main?.prompts ?? []) {
+    const name = commandName(p.text);
+    if (!name) return null;
+    if (real.has(`${p.ts}\u0000${name}`)) return name;
+  }
+  return null;
+}
+
+/**
+ * A profile (`{ session, agents, scripts }`) → its ledger line.
+ *   endedAt  when the session ended (ms); the last transcript line's time when not given
+ *   noted    whether the watcher kept a note about it
+ *   roots    the project's roots (main tree, worktrees), to which instruction file paths are made relative
+ */
+export function entryFor(profile, { endedAt = null, noted = false, roots = [], home = homedir() } = {}) {
+  const agents = profile.agents ?? [];
+  const main = agents.find((a) => a.id === 'main') ?? agents[0] ?? {};
+  const first = Math.min(...agents.map((a) => a.firstTs ?? Infinity));
+  const last = Math.max(...agents.map((a) => a.lastTs ?? -Infinity));
+  const wallMs = Number.isFinite(first) && Number.isFinite(last) ? last - first : 0;
+  const askMs = sumBy((main.calls ?? []).filter((c) => c.name === 'AskUserQuestion'), (c) => c.durationMs);
+  const userWaitMs = Math.min((main.promptWaitMs ?? 0) + askMs, wallMs);
+  const usage = { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 };
+  for (const a of agents) for (const k of Object.keys(usage)) usage[k] += a.usage?.[k] ?? 0;
+  const instructions = (main.instructionFiles ?? []).map((f) => ({ path: ledgerPath(f.path, roots, home), kind: f.kind ?? null, chars: f.chars }));
+  return {
+    v: LEDGER_VERSION,
+    session: profile.session,
+    startedAt: Number.isFinite(first) ? new Date(first).toISOString() : null,
+    endedAt: new Date(endedAt ?? (Number.isFinite(last) ? last : Date.now())).toISOString(),
+    wallMs,
+    userWaitMs,
+    activeMs: wallMs - userWaitMs,
+    cost: Math.round(sumBy(agents, (a) => a.cost)),
+    usage,
+    turns: sumBy(agents, (a) => a.turns),
+    subagents: agents.filter((a) => a.depth > 0).length,
+    models: unique(agents.flatMap((a) => a.models ?? [])),
+    command: openingCommand(main),
+    commands: unique((main.commands ?? []).map((c) => c.name)),
+    skills: unique(agents.flatMap((a) => (a.calls ?? []).filter((c) => c.name === 'Skill' && c.input?.skill).map((c) => String(c.input.skill)))),
+    instructions,
+    instructionChars: sumBy(instructions, (f) => f.chars),
+    signals: signalsOf(profile).map(({ kind, text }) => ({ kind, text })),
+    noted: Boolean(noted),
+    ranRetro: ranTheRetro(agents),
+  };
+}
+
+/** An entry as one line of the ledger file. */
+export const ledgerLine = (entry) => `${JSON.stringify(entry)}\n`;
+
+/**
+ * The ledger file's text → its entries, oldest first by end time. A line that is not a valid
+ * entry is skipped; a session listed twice (resumed, and so ended twice) keeps its last line,
+ * whose profile covers the whole session.
+ */
+export function parseLedger(text) {
+  const bySession = new Map();
+  for (const line of String(text ?? '').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const e = JSON.parse(line);
+      if (e && typeof e.session === 'string' && typeof e.endedAt === 'string') bySession.set(e.session, e);
+    } catch {
+      // a torn line (a write cut short) is skipped
+    }
+  }
+  return [...bySession.values()].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
+}

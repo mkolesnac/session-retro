@@ -130,6 +130,11 @@ export function profileTranscript(lines) {
   let hookBlocks = 0;
   const hookBlockSamples = [];
   let compactions = 0;
+  // The time the user took to answer: from the last assistant line to the next prompt they typed.
+  let lastAssistantTs = null;
+  let promptWaitMs = 0;
+  const commands = [];
+  const instructionFiles = new Map(); // path → { path, kind, chars }, the last size loaded
 
   for (const line of lines) {
     const o = typeof line === 'string' ? parseLine(line) : line;
@@ -141,6 +146,11 @@ export function profileTranscript(lines) {
     }
 
     if (o.type === 'system' && o.subtype === 'compact_boundary') compactions++;
+    if (o.type === 'attachment' && o.attachment?.type === 'instructions') {
+      for (const f of Array.isArray(o.attachment.files) ? o.attachment.files : []) {
+        if (typeof f?.path === 'string') instructionFiles.set(f.path, { path: f.path, kind: f.type ?? null, chars: String(f.content ?? '').length });
+      }
+    }
     if (o.type === 'attachment' && o.attachment?.type === 'hook_blocking_error') {
       hookBlocks++;
       if (hookBlockSamples.length < 5) {
@@ -151,6 +161,7 @@ export function profileTranscript(lines) {
 
     if (o.type === 'assistant' && o.message) {
       const m = o.message;
+      if (Number.isFinite(ts)) lastAssistantTs = ts;
       if (m.model && m.model !== '<synthetic>') models.add(m.model);
       if (m.id && !seenMessages.has(m.id) && m.usage) {
         seenMessages.add(m.id);
@@ -184,6 +195,16 @@ export function profileTranscript(lines) {
         if (text) {
           if (firstPrompt === null) firstPrompt = text;
           prompts.push({ ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000) });
+          // A background task's notice or another agent's message arrives as a prompt too: the
+          // time before it was spent waiting on that, not on the user.
+          const human = o.origin?.kind ? o.origin.kind === 'human' : !/^\s*<task-notification>/.test(text);
+          if (human && lastAssistantTs !== null && Number.isFinite(ts)) promptWaitMs += Math.max(ts - lastAssistantTs, 0);
+          lastAssistantTs = null;
+          const name = human ? commandName(text) : null;
+          if (name) commands.push({ ts: Number.isFinite(ts) ? ts : null, name });
+        } else if (isLocalCommandOutput(content) && commands.length && !commands.at(-1).local) {
+          // A built-in command (/model, /clear) answers at once with its output: not a workflow.
+          commands.at(-1).local = true;
         }
       }
       for (const block of Array.isArray(content) ? content : []) {
@@ -216,7 +237,22 @@ export function profileTranscript(lines) {
     hookBlocks,
     hookBlockSamples,
     compactions,
+    promptWaitMs,
+    commands: commands.filter((c) => !c.local),
+    instructionFiles: [...instructionFiles.values()],
   };
+}
+
+/** The slash command a prompt ran (`/check-feed`, `/session-retro:retro`), or null. */
+export function commandName(text) {
+  const m = String(text ?? '').match(/<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/);
+  return m ? `/${m[1]}` : null;
+}
+
+/** Whether a user line is the output of a built-in command. */
+function isLocalCommandOutput(content) {
+  const blocks = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
+  return blocks.some((b) => b?.type === 'text' && /^\s*<local-command-(stdout|stderr)>/.test(String(b.text ?? '')));
 }
 
 // ── What makes two tool calls "the same work" ────────────────────────────────

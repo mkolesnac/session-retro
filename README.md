@@ -78,7 +78,7 @@ Later runs skip step 1 and go straight to reading the settings.
 
 ## The session watcher
 
-You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`; a subagent finishing is not the end of a session. When a session ends, the plugin profiles it in the background. This costs no tokens, because the profile is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session. The next time you start a session in the same project (its main checkout or any of its git worktrees), Claude Code shows you the note:
+You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`; a subagent finishing is not the end of a session. When a session ends, the plugin profiles it in the background. This costs no tokens, because the profiler is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session. The next time you start a session in the same project, Claude Code shows you the note. The same project means its main checkout (the folder that holds `.git`) or any of its git worktrees:
 
 ```
 session-retro: an earlier session looks worth a retro.
@@ -86,7 +86,7 @@ session-retro: an earlier session looks worth a retro.
 To look, ask Claude for a retro of that session (by its id). Or ignore this: the note is not shown again.
 ```
 
-The long code after the dash is the session's id, the name Claude Code gives the session's transcript file. Claude is shown the same note, with the full id, so it knows which session you mean. The note adds a few lines to that session's context, and so a few tokens: that is the watcher's only cost in tokens.
+The long code after the dash is the session's id, the name Claude Code gives the session's transcript file. Claude is shown the same note, with the full id, so it knows which session you mean. The note adds a few lines to the context of the new session where it is shown, and so a few tokens: that is the watcher's only cost in tokens.
 
 To look, ask Claude something like "run the retro on that session". The retro then profiles the earlier session, not the one you are in, and goes on as described in "The first run", with that session in place of the one you are typing in. To skip it, do nothing. Each note is shown once. At most three notes are shown when a session starts, the newest first, and the rest wait for a later start. A note that is never shown is dropped after 14 days.
 
@@ -100,14 +100,30 @@ A note is kept only for a signal of avoidable work, the same kind of evidence a 
 
 A session that is large but has none of these gets no note, because a retro of it would find that the cost was the work. A session in which you ran the retro gets no note either. The watcher works before the first retro too: without a `session-retro.json` it uses the default settings.
 
-The watcher works through two hooks that the plugin installs with itself, so there is nothing to set up. Here the hooks run when a session ends and when a new one starts, and they call `session-retro watch`. The end-of-session hook only starts the profile in a separate process and returns at once, because Claude Code waits at most 1.5 seconds for it.
+The watcher works through two hooks that the plugin installs with itself, so there is nothing to set up. The hooks run when a session ends and when a new one starts, and they call `session-retro watch`. The end-of-session hook only starts the profile in a separate process and returns at once, because Claude Code waits at most 1.5 seconds for it.
+
+### The session ledger
+
+The watcher also keeps the session ledger, a record of every session it profiles, with or without a note. When the watcher has profiled a session that ended, it adds one line about that session to the ledger. Like the profiler, this costs no tokens.
+
+Each line records:
+
+- **Time.** When the session started and ended, and its wall time, split in two. Waiting on you is every gap from one of Claude's replies to the next message you typed, plus the time a question Claude asked you with its question tool stayed open. Active time is the rest. A permission prompt counts as active time, because the transcript does not tell it apart from the call it belongs to.
+- **Cost.** The cost in input-token equivalents: every token weighted by its price relative to one input token that is not cached, so that a token read from the cache counts 0.1 and an output token counts 5. It is not a bill in dollars, but it ranks sessions against each other ([the cost model](plugins/session-retro/docs/cost-model.md) has the weights). The line also records the session's turns (one turn is one reply from the model), its subagents and its models.
+- **Slash commands.** The slash command you typed to open the session, if you opened it with one, and the other slash commands you typed and skills Claude used in it.
+- **Instructions loaded.** Each file of instructions Claude Code loaded into the session, such as the project's `CLAUDE.md` (the instructions Claude Code loads in every session of the project), and its size in characters.
+- **Findings.** What the watcher found in the session, whether it kept a note about it, and whether the session ran the retro.
+
+The ledger is a file in the JSON Lines format (one JSON object per line) at `~/.cache/session-retro/<project slug>/ledger.jsonl`. The project slug is the main checkout's path with every character that is not a letter or a digit replaced by `-`, so sessions started in the project's git worktrees go into the same ledger. A session that you resume and that ends again gets a new line, which replaces its earlier one, because its new profile covers the whole session. The ledger is never trimmed, and a line is usually under one kilobyte.
+
+The ledger is how a session can be compared with earlier ones of the same kind, those opened by the same slash command: whether a fix made that kind of session cheaper or faster, and whether the instruction files keep growing. The ledger can be deleted at any time, but its history is lost, and it starts again with the next session that ends.
 
 ### Turning the watcher off
 
 The watcher is on by default. Two switches turn it off:
 
-- **For one session:** type `/session-retro:quiet` in that session. When it ends, it is not profiled and gets no note. This cannot be undone in that session. The next session is watched as usual. If you resume the quiet session later and it ends again, it is watched again, and its profile then covers the whole session. The notes about earlier sessions are not affected.
-- **Everywhere:** turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project. It is not one of the project's settings in `session-retro.json`. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends and no note is shown when one starts. Notes kept before you turned it off stay. If you turn the option on again, they are shown at the next start, unless they are older than 14 days by then. A change to the option applies from the next session on.
+- **For one session:** type `/session-retro:quiet` in that session. When it ends, it is not profiled, gets no note and gets no line in the session ledger. This cannot be undone in that session. The next session is watched as usual. If you resume the quiet session later and it ends again, it is watched again like any other session: its profile then covers the whole session, and it can get a note and gets a line in the ledger. The notes about earlier sessions are not affected.
+- **Everywhere:** turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project. It is not one of the project's settings in `session-retro.json`. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends, no line is added to the session ledger, and no note is shown when a session starts. Notes and ledger lines kept before you turned it off stay. If you turn the option on again, they are shown at the next start, unless they are older than 14 days by then. A change to the option applies from the next session on.
 
 The retro itself does not depend on the watcher: `/session-retro:retro` works with the watcher on or off.
 
@@ -120,7 +136,7 @@ The retro itself does not depend on the watcher: `/session-retro:retro` works wi
 
 A **run manifest** is a JSON file with a top-level `sessions` array of session ids. Work spread over several sessions (a run resumed after an interruption, a batch with one session per item) can list them in one, so the profile counts the whole run.
 
-Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). To find an earlier session's id, list that folder by date: its newest files are the latest sessions. It keeps a cache of what earlier sessions' scripts did, and the session watcher's notes, in `~/.cache/session-retro/`, and writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. A deleted note is simply not shown. The transcripts are Claude Code's, and the plugin only reads them.
+Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). To find an earlier session's id, list that folder by date: its newest files are the latest sessions. The plugin keeps three things for each project in `~/.cache/session-retro/<project slug>/`: a cache of what earlier sessions' scripts did, the session watcher's notes, and the session ledger. It writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. A deleted note is simply not shown. A deleted ledger loses the history it held. The transcripts are Claude Code's, and the plugin only reads them.
 
 The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
 
