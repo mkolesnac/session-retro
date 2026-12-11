@@ -1,24 +1,26 @@
 #!/usr/bin/env node
 /**
- * session-retro profile -- cost profile of the session it runs in: the evidence
- * the retro reasons from. Reads that session's transcript and every subagent
+ * session-retro profile -- cost profile of a session, by default the one it runs in: the
+ * evidence the retro reasons from. Reads that session's transcript and every subagent
  * transcript under it, and prints where the tokens and the time went: per-agent
  * cost, the same fact fetched by several agents, near-identical sibling briefs,
  * slow and failing calls, hook refusals, oversized tool results, and what the
  * user said along the way, which is where a mistake that reached them shows up.
  *
  * Usage:
- *   session-retro profile [--top 15] [--history-days 30] [--settings <file>]
+ *   session-retro profile [--session <id>] [--top 15] [--history-days 30] [--settings <file>]
  *
+ *   --session <id>       profile this session of the project instead of the one the command runs in
  *   --top <n>            rows per section (default 15)
  *   --history-days <n>   days of other sessions the script-history pass reads (default 30)
  *   --settings <file>    read this settings file instead of <main tree>/session-retro.json
  *
- * The session is the one Claude Code names in `CLAUDE_CODE_SESSION_ID`, which every
- * Bash call inherits, so the command takes no session id and profiles only the
- * session that invoked it. `SESSION_RETRO_SESSION_ID` (or
- * `EVAL_SESSION_RETRO_SESSION_ID`, in an eval case) names another one: a test's or an
- * eval case's fixture session. Run it from the project's directory. The transcript on
+ * The session is the one `--session` names: an earlier session of the project, such as one
+ * the session watcher left a note about. Without the flag it is the one Claude Code names in
+ * `CLAUDE_CODE_SESSION_ID`, which every Bash call inherits: the session that invoked it.
+ * `SESSION_RETRO_SESSION_ID` (or `EVAL_SESSION_RETRO_SESSION_ID`, in an eval case) names
+ * another one when the flag is absent: a test's or an eval case's fixture session. Run it
+ * from the project's directory. The transcript on
  * disk is complete even after compaction, which is why the profile, not the
  * session's memory, is the evidence.
  *
@@ -62,7 +64,7 @@
  * the report's last line.
  *
  * Exit codes: 0 done, 1 the profile could not be made (no session id, no transcript,
- * an invalid settings file), 2 used wrongly.
+ * an invalid settings file), 2 used wrongly (an unknown flag, a `--session` that is not an id).
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -81,6 +83,7 @@ import {
   findErrorLoops,
   findRepeatedErrors,
   findRepeats,
+  isSessionId,
   profileTranscript,
   parseLine,
   selectRun,
@@ -109,11 +112,12 @@ function parseArgs(argv) {
   const a = {};
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
-    if (['--top', '--history-days', '--settings'].includes(t)) {
+    if (['--session', '--top', '--history-days', '--settings'].includes(t)) {
       if (argv[i + 1] === undefined) die(`${t} needs a value`, 2);
       a[t.slice(2)] = argv[++i];
-    } else die(`unexpected argument: ${t} (takes --top <n>, --history-days <n>, --settings <file>; it profiles the session it runs in and takes no id)`, 2);
+    } else die(`unexpected argument: ${t} (takes --session <id>, --top <n>, --history-days <n>, --settings <file>)`, 2);
   }
+  if (a.session !== undefined && !isSessionId(a.session)) die(`--session ${a.session}: not a session id (letters, digits and dashes)`, 2);
   return a;
 }
 
@@ -514,8 +518,8 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
 }
 
 const args = parseArgs(process.argv.slice(2));
-const sessionId = sessionToProfile(process.env);
-if (!sessionId) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session');
+const sessionId = sessionToProfile(process.env, args.session ?? null);
+if (!sessionId) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session, or name one with --session <id>');
 try {
   project = loadConfig({ settingsFile: args.settings ?? null });
 } catch (err) {

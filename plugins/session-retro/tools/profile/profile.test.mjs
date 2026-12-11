@@ -129,13 +129,26 @@ describe('session-retro profile', () => {
     expect(other.err).toContain(`no transcript for session ${OTHER}`);
   });
 
+  test('--session profiles an earlier session of the project, not the one the command runs in', () => {
+    const r = profile(['--session', EARLIER], { session: 'a-session-with-no-transcript' });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`# Session ${EARLIER}`);
+    expect(existsSync(join(tmp, 'session-retro', `${EARLIER}.json`))).toBe(true);
+    // the flag wins over the variables that name a fixture session
+    const flagged = profile(['--session', EARLIER], { env: { SESSION_RETRO_SESSION_ID: MAIN } });
+    expect(flagged.out).toContain(`# Session ${EARLIER}`);
+  });
+
   test('an invalid settings file exits 1 naming the key; a wrong flag exits 2', () => {
     const bad = join(tempDir('sr-bad-'), 'bad.json');
     spawnSync('sh', ['-c', `printf '{"version":1,"scriptDirs":"scripts"}' > '${bad}'`]);
     const invalid = profile(['--settings', bad]);
     expect(invalid.code).toBe(1);
     expect(invalid.err).toContain('scriptDirs: expected array');
-    expect(profile(['--session', 'x']).code).toBe(2);
+    expect(profile(['--bogus', 'x']).code).toBe(2);
+    expect(profile(['--session', '../x']).code).toBe(2);
+    expect(profile(['--session']).code).toBe(2);
     expect(profile(['--top']).code).toBe(2);
     expect(profile(['--settings', join(tmp, 'nope.json')]).code).toBe(1);
   });
@@ -143,6 +156,6 @@ describe('session-retro profile', () => {
   test('--help prints the usage from the header and names the flags', () => {
     const r = spawnSync(BIN, ['profile', '--help'], { encoding: 'utf8' });
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('session-retro profile [--top 15] [--history-days 30] [--settings <file>]');
+    expect(r.stdout).toContain('session-retro profile [--session <id>] [--top 15] [--history-days 30] [--settings <file>]');
   });
 });

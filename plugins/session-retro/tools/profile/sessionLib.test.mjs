@@ -13,6 +13,7 @@ import {
   profileTranscript,
   promptText,
   selectRun,
+  isSessionId,
   sessionToProfile,
   usageBuckets,
   weightedCost,
@@ -240,5 +241,15 @@ describe('the session to profile', () => {
     expect(sessionToProfile({ EVAL_SESSION_RETRO_SESSION_ID: 'b', CLAUDE_CODE_SESSION_ID: 'c' })).toBe('b');
     expect(sessionToProfile({ CLAUDE_CODE_SESSION_ID: 'c' })).toBe('c');
     expect(sessionToProfile({})).toBeNull();
+  });
+
+  it('is the --session flag before any variable', () => {
+    expect(sessionToProfile({ SESSION_RETRO_SESSION_ID: 'a', CLAUDE_CODE_SESSION_ID: 'c' }, 'f')).toBe('f');
+    expect(sessionToProfile({ CLAUDE_CODE_SESSION_ID: 'c' }, null)).toBe('c');
+  });
+
+  it('takes an id of letters, digits and dashes, never a path', () => {
+    expect(isSessionId('11111111-aaaa-4aaa-8aaa-000000000001')).toBe(true);
+    for (const bad of ['', '../x', 'a/b', '-a', 'a b', null]) expect(isSessionId(bad), String(bad)).toBe(false);
   });
 });

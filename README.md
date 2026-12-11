@@ -85,7 +85,7 @@ Later runs skip step 1 and go straight to reading the settings.
 
 A **run manifest** is a JSON file with a top-level `sessions` array of session ids. Work spread over several sessions (a run resumed after an interruption, a batch with one session per item) can list them in one, so the profile counts the whole run.
 
-Everything else lives outside the project. The profiler reads Claude Code's own session records in `~/.claude/projects/`. It keeps a cache of what earlier sessions' scripts did in `~/.cache/session-retro/`, and writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. The session records are Claude Code's, and the plugin only reads them.
+Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). It keeps a cache of what earlier sessions' scripts did in `~/.cache/session-retro/`, and writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. The transcripts are Claude Code's, and the plugin only reads them.
 
 The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
 
@@ -96,7 +96,7 @@ You start the skill. Claude runs the commands: the skill calls them, and no comm
 | Name | What it does |
 | --- | --- |
 | `/session-retro:retro` | The retro described above. It takes no arguments and always profiles the session it runs in. |
-| `session-retro profile` | Prints the cost profile of the current session: cost per agent, repeated work, failing and slow calls, throwaway scripts compared with earlier sessions, committed tools by wall time. Flags: `--top`, `--history-days`, `--settings`. |
+| `session-retro profile` | Prints the cost profile of the current session: cost per agent, repeated work, failing and slow calls, throwaway scripts compared with earlier sessions, committed tools by wall time. With `--session <id>` it profiles an earlier session of the same project instead. The id is the session's transcript file name without `.jsonl` (see "What a project keeps"). Claude passes the flag when you ask it about an earlier session. Other flags: `--top`, `--history-days`, `--settings`. |
 | `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |
 | `session-retro config show` | Prints the settings in effect, with paths made absolute and defaults marked. `--json` prints them as data. |
 | `session-retro docs path <name>` | Prints the path of one of the plugin's docs (`settings`, `instructions`, `cost-model`). |
