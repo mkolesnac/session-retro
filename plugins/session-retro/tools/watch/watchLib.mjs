@@ -9,6 +9,9 @@
  */
 import { findErrorLoops, findRepeatedErrors, findRepeats } from '../profile/sessionLib.mjs';
 
+/** The tools that start a subagent: an agent that waited on them past its cache's lifetime coordinated from the wrong place. */
+export const SPAWN_TOOLS = ['Agent', 'Task'];
+
 /** The call kinds that reach outside the project: one fetched by several agents is work done twice. */
 export const OUTSIDE_KINDS = ['web-fetch', 'web-search', 'bash-fetch', 'mcp', 'bash-pdf'];
 
@@ -64,6 +67,18 @@ export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
     if (k) spawned.set(k, { label: spawned.get(k)?.label ?? a.label, n: (spawned.get(k)?.n ?? 0) + 1 });
   }
   for (const s of spawned.values()) if (s.n >= t.spawns) out.push({ kind: 'respawn', text: `the subagent "${clip(s.label, 60)}" was started ${s.n} times` });
+  // An agent that waited on agents it started longer than its cache lives, and wrote its whole
+  // context again: the profile's own minimums (findCacheRewrites) decide, with no share of the
+  // session, since the rewrite is a small share wherever many agents do the work. A wait on
+  // the user's reply, a notice or a slow tool is not this signal.
+  for (const a of agents) {
+    for (const r of a.cacheRewrites ?? []) {
+      const spawned = (r.tools ?? []).filter((name) => SPAWN_TOOLS.includes(name)).length;
+      if (r.waitedOn !== 'calls' || !spawned) continue;
+      const who = a.id === 'main' ? 'the main thread' : `the subagent "${clip(a.label, 60)}"`;
+      out.push({ kind: 'cache-rewrite', text: `${who} waited ${Math.round(r.waitMs / 60_000)} minutes on ${spawned === 1 ? 'an agent' : `${spawned} agents`} it started, longer than its cache lives, and wrote its context (${Math.round(r.written / 1000)}k tokens) to the cache again` });
+    }
+  }
   for (const a of agents) {
     for (const l of findErrorLoops(a, { minRun: t.errorLoop })) out.push({ kind: 'error-loop', text: `the same failing call ran ${l.n} times (${clip(l.key, 80)})` });
   }

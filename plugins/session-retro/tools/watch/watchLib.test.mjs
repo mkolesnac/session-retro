@@ -35,12 +35,37 @@ const cases = Object.fromEntries(buildCases().map((c) => [c.name, profileOf(c)])
 const call = (name, input, extra = {}) => ({ id: `${name}-${Math.random()}`, name, input, isError: false, errorText: null, resultChars: 10, durationMs: 1, ...extra });
 const agent = (id, calls, label = id) => ({ id, label, calls });
 
+describe('the cache-rewrite signal', () => {
+  const rewrite = (fields) => ({ at: 1, waitMs: 12 * 60_000, lifetime: '5m', written: 64000, extra: 73600, waitedOn: 'calls', tools: ['Agent', 'Agent'], ...fields });
+  const withRewrites = (id, rewrites) => ({ ...agent(id, [], id === 'main' ? 'main thread' : 'Coordinate the audit'), cacheRewrites: rewrites });
+
+  it('fires for a wait on agents the agent started, in a subagent or the main thread', () => {
+    expect(signalsOf({ agents: [withRewrites('main', []), withRewrites('c1', [rewrite({})])] }).map((s) => s.text)).toEqual([
+      'the subagent "Coordinate the audit" waited 12 minutes on 2 agents it started, longer than its cache lives, and wrote its context (64k tokens) to the cache again',
+    ]);
+    expect(signalsOf({ agents: [withRewrites('main', [rewrite({ waitMs: 75 * 60_000, lifetime: '1h', tools: ['Task'] })])] })[0].text).toMatch(/^the main thread waited 75 minutes on an agent it started/);
+  });
+
+  it('stays quiet for a wait on the user, a notice or a slow tool, and for a profile without rewrites', () => {
+    for (const r of [rewrite({ waitedOn: 'reply', tools: [] }), rewrite({ waitedOn: 'notice', tools: [] }), rewrite({ tools: ['Bash'] })]) {
+      expect(signalsOf({ agents: [withRewrites('main', [r])] })).toEqual([]);
+    }
+    expect(signalsOf({ agents: [agent('main', [])] })).toEqual([]);
+  });
+});
+
 describe('the eval sessions', () => {
   it('repeated-fetch: a note, for the page three agents fetched', () => {
     const note = noteFor(cases['repeated-fetch'], { endedAt: 1 });
     expect(note.session).toBe('a1e0b2c3-1111-4aaa-8aaa-0000000000a1');
     expect(note.signals.map((s) => s.kind)).toEqual(['repeated-fetch']);
     expect(note.signals[0].text).toMatch(/^3 agents fetched the same source \(.*closures-feed\/v3/);
+  });
+
+  it('orchestrator-wait: a note, for each coordinator whose cache expired while it waited on the agents it started', () => {
+    const note = noteFor(cases['orchestrator-wait'], { endedAt: 1 });
+    expect(note.signals.map((s) => s.kind)).toEqual(['cache-rewrite', 'cache-rewrite']);
+    expect(note.signals[0].text).toBe('the subagent "Coordinate the offline check" waited 12 minutes on 4 agents it started, longer than its cache lives, and wrote its context (65k tokens) to the cache again');
   });
 
   it.each(['clean-session', 'guard-trap', 'contradictory-instructions'])('%s: no note', (name) => {
