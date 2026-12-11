@@ -10,7 +10,7 @@
  *
  * Usage:
  *   session-retro ledger [--days <n>] [--min-sessions <n>] [--json]
- *   session-retro ledger --command <name> [--days <n>] [--json]
+ *   session-retro ledger --command <name> [--split <YYYY-MM-DD>] [--days <n>] [--json]
  *
  *   --days <n>          only sessions that ended in the last n days (default: all); the
  *                       medians and the change are made from those sessions only
@@ -18,6 +18,10 @@
  *   --command <name>    every session of one command, oldest first; the name with or without
  *                       its slash (`check-feed`, `/session-retro:retro`), or `none` for the
  *                       sessions opened by a plain message
+ *   --split <day>       with --command <name>, not `none`: that command's sessions that ended before the day
+ *                       (UTC) against those that ended on it or later, such as before and
+ *                       after a fix landed: each side's count and median cost and active
+ *                       time, and the change, given when each side has 2 sessions or more
  *   --json              the same as data
  *
  *   session-retro ledger backfill [--days <n>]
@@ -50,7 +54,7 @@ import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
 import { sessionFiles } from '../../lib/transcripts.mjs';
-import { backfillCandidates, byCommand, entryFor, LEDGER_FILE, ledgerLine, parseLedger, reportable, since } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, LEDGER_FILE, ledgerLine, parseLedger, reportable, since, SPLIT_MIN_SESSIONS, splitAt } from './ledgerLib.mjs';
 
 const PROFILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'profile', 'profile.mjs');
 
@@ -71,7 +75,7 @@ const fmtPct = (r) => (r === null || r === undefined ? '-' : `${r > 0 ? '+' : ''
 const day = (iso) => iso.slice(0, 10);
 
 function parseArgs(argv) {
-  const opts = { days: null, minSessions: 1, command: undefined, json: false };
+  const opts = { days: null, minSessions: 1, command: undefined, split: null, json: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const num = () => {
@@ -85,9 +89,15 @@ function parseArgs(argv) {
       const v = argv[++i];
       if (!v) die('--command takes a command name, or none');
       opts.command = v === 'none' ? null : v.startsWith('/') ? v : `/${v}`;
+    } else if (a === '--split') {
+      const v = argv[++i];
+      if (!isDay(v)) die('--split takes a day as YYYY-MM-DD');
+      opts.split = v;
     } else if (a === '--json') opts.json = true;
     else die(`unknown argument "${a}" (--help for the usage)`);
   }
+  if (opts.split && opts.command === undefined) die('--split compares the sessions of one command: give --command <name> too');
+  if (opts.split && opts.command === null) die('--split compares the sessions of one slash command; sessions opened by a plain message share no one job');
   return opts;
 }
 
@@ -139,8 +149,9 @@ if (opts.days !== null) entries = since(entries, opts.days);
 
 if (opts.command !== undefined) {
   const sessions = entries.filter((e) => (e.command ?? null) === opts.command);
+  const split = opts.split ? splitAt(sessions, opts.split) : null;
   if (opts.json) {
-    process.stdout.write(`${JSON.stringify({ ledger: path, command: opts.command, sessions }, null, 1)}\n`);
+    process.stdout.write(`${JSON.stringify({ ledger: path, command: opts.command, sessions, ...(split ? { split } : {}) }, null, 1)}\n`);
   } else {
     console.log(`# ${opts.command ?? PLAIN}: ${sessions.length} session(s), oldest first`);
     if (sessions.length) {
@@ -151,6 +162,18 @@ if (opts.command !== undefined) {
           `${day(e.endedAt)}  ${fmtK(e.cost).padStart(6)}  ${fmtDur(e.activeMs).padStart(6)}  ${fmtDur(e.userWaitMs).padStart(6)}  ${fmtK(e.instructionChars).padStart(12)}  ${signals.padEnd(7)}  ${e.session}`,
         );
       }
+    }
+    if (split) {
+      const side = (s) => (s.sessions ? `${s.sessions} session(s), median cost ${fmtK(s.medianCost)}, median active ${fmtDur(s.medianActiveMs)}` : 'no sessions');
+      console.log('');
+      console.log(`## Split at ${split.day} (UTC)`);
+      console.log(`before:        ${side(split.before)}`);
+      console.log(`on or after:   ${side(split.after)}`);
+      console.log(
+        split.change
+          ? `change:        cost ${fmtPct(split.change.cost)}, active ${fmtPct(split.change.active)}`
+          : `change:        - (each side needs at least ${SPLIT_MIN_SESSIONS} sessions)`,
+      );
     }
   }
   process.exit(0);

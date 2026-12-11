@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, ledgerLine, ledgerPath, median, openingCommand, parseLedger, quietEntry, reportable, since, trend } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, openingCommand, parseLedger, quietEntry, reportable, since, splitAt, trend } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -175,6 +175,36 @@ describe('backfillCandidates', () => {
       { id: 'running', mtimeMs: at(31) },
     ];
     expect(backfillCandidates(sessions, { inLedger: new Set(['known']), current: 'running', days: 25, now })).toEqual(['mid', 'new']);
+  });
+});
+
+describe('splitAt', () => {
+  const sessions = [
+    run('/check-feed', 1, 100, 10 * min),
+    run('/check-feed', 2, 120, 12 * min),
+    run('/check-feed', 3, 80, 8 * min),
+    run('/check-feed', 10, 50, 5 * min),
+    run('/check-feed', 11, 70, 7 * min),
+  ];
+  it('compares the sessions that ended before the day with those on it or after', () => {
+    const s = splitAt(sessions, '2025-03-10');
+    expect(s.before).toEqual({ sessions: 3, medianCost: 100, medianActiveMs: 10 * min });
+    expect(s.after).toEqual({ sessions: 2, medianCost: 60, medianActiveMs: 6 * min });
+    expect(s.change.cost).toBeCloseTo(-0.4);
+    expect(s.change.active).toBeCloseTo(-0.4);
+  });
+  it('gives no change when a side has fewer than 2 sessions', () => {
+    expect(splitAt(sessions, '2025-03-11').change).toBeNull();
+    expect(splitAt(sessions, '2025-04-01')).toMatchObject({ after: { sessions: 0, medianCost: null }, change: null });
+  });
+});
+
+describe('isDay', () => {
+  it('takes a real date as YYYY-MM-DD, and nothing else', () => {
+    expect(isDay('2025-03-10')).toBe(true);
+    expect(isDay('2025-02-30')).toBe(false);
+    expect(isDay('2025-3-10')).toBe(false);
+    expect(isDay(undefined)).toBe(false);
   });
 });
 

@@ -85,6 +85,29 @@ describe('session-retro ledger', () => {
     expect(all.commands[0].trend.sessionsCompared).toBe(2);
   });
 
+  test('--split compares one command\'s sessions before a day with those after it', () => {
+    // the day the session of 16 days ago ended: it and the one after are on or after it
+    const split = new Date(Date.now() - 16 * DAY).toISOString().slice(0, 10);
+    const run = project(ENTRIES);
+    const r = run(['--command', 'check-feed', '--split', split]);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain(`## Split at ${split} (UTC)`);
+    expect(r.stdout).toMatch(/before:\s+4 session\(s\), median cost 100k, median active 20m/);
+    expect(r.stdout).toMatch(/on or after:\s+2 session\(s\), median cost 55k/);
+    expect(r.stdout).toMatch(/change:\s+cost -45%, active 0%/);
+    const json = JSON.parse(run(['--command', 'check-feed', '--split', split, '--json']).stdout);
+    expect(json.split).toMatchObject({ day: split, before: { sessions: 4 }, after: { sessions: 2 } });
+    expect(run(['--command', 'trail-summary', '--split', split]).stdout).toContain('change:        - (each side needs at least 2 sessions)');
+  });
+
+  test('--split needs --command and a real day', () => {
+    const run = project(ENTRIES);
+    expect(run(['--split', '2027-01-10']).status).toBe(2);
+    expect(run(['--command', 'check-feed', '--split', '2027-13-01']).status).toBe(2);
+    expect(run(['--command', 'check-feed', '--split']).status).toBe(2);
+    expect(run(['--command', 'none', '--split', '2027-01-10']).status).toBe(2);
+  });
+
   test('leaves out a session interrupted before the model replied', () => {
     const run = project([...ENTRIES, entry('/trail-summary', 1, 0, { turns: 0 })]);
     expect(run([]).stdout).toContain('# Session ledger: 8 session(s)');

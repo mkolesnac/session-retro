@@ -160,6 +160,38 @@ export function byCommand(entries, { minSessions = 1 } = {}) {
   return out.sort((a, b) => (a.command === null) - (b.command === null) || b.totalCost - a.totalCost);
 }
 
+/** Sessions each side of a split needs before the change across it is given. */
+export const SPLIT_MIN_SESSIONS = 2;
+
+/**
+ * One command's sessions split at a day (`YYYY-MM-DD`, UTC, the day a fix landed): the
+ * sessions that ended before that day against those that ended on it or later, with each
+ * side's medians and the change between them (the ratio minus one, as in `trend`). Unlike
+ * `trend`, which compares the earliest third with the latest wherever a fix fell, this
+ * measures at the fix. The change is null when either side has fewer than
+ * `SPLIT_MIN_SESSIONS` sessions, for the same reason as in `trend`.
+ */
+export function splitAt(sessions, day) {
+  const at = Date.parse(`${day}T00:00:00.000Z`);
+  const side = (list) => ({
+    sessions: list.length,
+    medianCost: median(list.map((e) => e.cost)),
+    medianActiveMs: median(list.map((e) => e.activeMs)),
+  });
+  const before = side(sessions.filter((e) => Date.parse(e.endedAt) < at));
+  const after = side(sessions.filter((e) => Date.parse(e.endedAt) >= at));
+  const ratio = (k) => (before[k] ? after[k] / before[k] - 1 : null);
+  const enough = before.sessions >= SPLIT_MIN_SESSIONS && after.sessions >= SPLIT_MIN_SESSIONS;
+  return { day, before, after, change: enough ? { cost: ratio('medianCost'), active: ratio('medianActiveMs') } : null };
+}
+
+/** Whether `s` is a day as `--split` takes it: `YYYY-MM-DD`, a real date. */
+export function isDay(s) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(s))) return false;
+  const d = new Date(`${s}T00:00:00.000Z`);
+  return Number.isFinite(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
 /**
  * The entries the report counts. A quiet session's line only keeps a backfill from adding
  * it. A session with no turns was interrupted before the model replied: it did none of its

@@ -140,7 +140,7 @@ The ledger can be deleted at any time, but its history is lost. It starts again 
 
 Sessions opened by the same slash command do the same job each time, so they can be compared with each other: a change in their cost shows what a fix did. Sessions in general vary too much for that. The ledger groups sessions by the slash command you typed to open them, such as `/check-feed`, whatever its arguments were. A skill you start by typing its name, such as `/session-retro:retro`, counts as a slash command too.
 
-The report counts only the sessions in which the model replied at least once, that is, sessions with at least one turn. A session you stopped before the first reply has no turn and no cost in the ledger, because the transcript records no use of the model. Counted with its slash command, it would pull that command's median cost down although it did none of the command's work. It is left out of every row, the plain-message row included, and out of the list `--command` prints. Quiet sessions are left out too. Both kinds keep their line in the ledger file, so a backfill does not add them again.
+The report counts only the sessions in which the model replied at least once, that is, sessions with at least one turn. A session you stopped before the first reply has no turn and no cost in the ledger, because the transcript records no use of the model. Counted with its slash command, it would pull that command's median cost down although it did none of the command's work. It is left out of every row, including the row for sessions opened by a plain message, and out of the list `--command` prints. Quiet sessions are left out too. Both kinds keep their line in the ledger file, so a backfill does not add them again.
 
 To see the groups, ask Claude something like "what do my sessions cost per slash command?". Claude runs `session-retro ledger`, which prints one row per slash command, the most costly in total first:
 
@@ -155,14 +155,38 @@ sessions  med.cost  med.active  med.wait  change cost  change active  first     
 - **med.cost** is the median cost of those sessions, in thousands (k) or millions (M) of input-token equivalents. The median is the middle value, so one unusually large session does not move it.
 - **med.active** and **med.wait** are the median active time and the median time waiting on you, in seconds (s), minutes (m) or hours (h).
 - **change cost** and **change active** compare the median of the latest third of the sessions with the median of the earliest third. A third is rounded down, so of 9 sessions the latest 3 are compared with the earliest 3. In the example, the latest three `/check-feed` sessions cost 41% less than the earliest three. A change is shown from 6 sessions on, so that each third holds at least two sessions. With one session in a third, that single session, however unusual, would set the change. `/trail-summary` has only 4 sessions, so its change is `-`.
-- **first** and **last** are the days the first and the latest of those sessions ended.
+- **first** and **last** are the days the first and the latest of those sessions ended, in UTC like every date the report prints.
 - **command** is the slash command.
 
 The last row gathers the sessions you opened with a plain message instead of a slash command. They do not share one job, so they get no change, and their medians say little.
 
-The change compares the oldest sessions with the newest, not the sessions before a fix with those after it. To see a fix's effect, look at the sessions of its slash command one by one, oldest first, each with its cost, its active and waiting time, the total size of the instruction files loaded, and what the watcher found. Ask Claude for the sessions of that slash command: it runs `session-retro ledger --command check-feed`. The name can be given with or without its slash. `--command none` lists the sessions opened by a plain message.
+To see the sessions of one slash command one by one, oldest first, ask Claude for them. Claude runs `session-retro ledger --command check-feed`, which lists each session with its cost, its active and waiting time, the total size of the instruction files loaded, and what the watcher found. The name can be given with or without its slash. `--command none` lists the sessions opened by a plain message.
 
 Two more options narrow the report. `--days <n>` keeps only the sessions that ended in the last n days, and the medians and the change are then made from those sessions only. `--min-sessions <n>` hides the slash commands with fewer than n sessions.
+
+#### Before and after a fix
+
+A fix here is a change to the project's tooling that should make a slash command's sessions cheaper or faster, such as a proposal from a retro that you approved. The change in the table compares the latest third of the sessions with the earliest third, wherever the fix fell between them. For example, a fix made after 20 sessions of a slash command, followed by 5 more, gives thirds of 8 sessions. The latest third then holds the 5 sessions after the fix and 3 from before it, so the change understates the fix.
+
+To measure a fix where it was made, ask Claude to compare the slash command's sessions before and after the fix. Give the first day on which every session ran with the fix: the day you made it, or the next day if you made it partway through a day. Days are in UTC, the time zone in which the report prints all its dates, so convert the day if your clock is far from UTC. Claude adds `--split` and the day, written year-month-day, to the list of one slash command's sessions:
+
+```
+session-retro ledger --command check-feed --split 2027-01-14
+```
+
+The command prints the list as before, and below it a block like this one, for the `/check-feed` sessions of the table above:
+
+```
+## Split at 2027-01-14 (UTC)
+before:        6 session(s), median cost 340k, median active 16m
+on or after:   3 session(s), median cost 200k, median active 10m
+change:        cost -41%, active -38%
+```
+
+- **before** holds the sessions that ended before the day, and **on or after** those that ended on it or later. Each side gives its number of sessions, its median cost and its median active time. The time waiting on you is left out, because a fix to the tooling does not change how long you take to answer. A side without sessions says "no sessions".
+- **change** is the change from the first side's medians to the second's. It needs at least 2 sessions on each side, for the same reason as the table's change. With fewer, the line shows `-` and says so.
+
+The split counts the same sessions as the rest of the report: sessions with no turn and quiet sessions are left out, and with `--days <n>` only the last n days are split. With `--json`, the data has the block as `split`. `--split` works only together with `--command` and the name of a slash command. Without one, or with `--command none`, it is refused, because only the sessions of one slash command do the same job.
 
 ### Turning the watcher off
 
@@ -198,7 +222,7 @@ You start the skills. Claude runs the commands, when a skill calls them or when 
 | `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |
 | `session-retro config show` | Prints the settings in effect, with paths made absolute and defaults marked. `--json` prints them as data. |
 | `session-retro watch` | The session watcher's command, which the plugin's hooks call when a session ends and when one starts (see "The session watcher"). Nobody calls it by hand. |
-| `session-retro ledger` | Prints, for each slash command that opened sessions, the medians of their cost and time and how these changed, from the session ledger (see "Cost per slash command"). `--command <name>` lists the sessions of one slash command instead, `--days <n>` keeps only the sessions that ended in the last n days, `--min-sessions <n>` hides the slash commands with fewer sessions, and `--json` prints it as data. |
+| `session-retro ledger` | Prints, for each slash command that opened sessions, the medians of their cost and time and how these changed, from the session ledger (see "Cost per slash command"). `--command <name>` lists the sessions of one slash command instead. Together with `--command`, `--split <day>` compares that slash command's sessions before and after a day (see "Before and after a fix"). `--days <n>` keeps only the sessions that ended in the last n days, `--min-sessions <n>` hides the slash commands with fewer sessions, and `--json` prints the output as data. |
 | `session-retro ledger backfill` | Adds the project's earlier sessions to the session ledger (see "Adding earlier sessions"). It reaches 30 days back by default; with `--days <n>` it reaches n days back. |
 | `session-retro docs path <name>` | Prints the path of one of the plugin's docs (`settings`, `instructions`, `cost-model`). |
 | `session-retro help` | Lists the commands and prints the plugin's root folder. |
