@@ -12,6 +12,13 @@
  *                                        and keeps a note when it shows avoidable work
  *   session-retro watch session-start    the SessionStart hook: prints the notes not yet shown,
  *                                        as the hook's JSON output, and marks them shown
+ *   session-retro watch quiet            no note for the session it runs in (the one Claude Code
+ *                                        names in CLAUDE_CODE_SESSION_ID): /session-retro:quiet
+ *
+ * Off switches: the plugin option `watch` (plugin.json `userConfig`, a row in Claude Code's
+ * /config; the hooks see it as CLAUDE_PLUGIN_OPTION_WATCH) set to false turns both hooks off
+ * for the user, in every project. `quiet` turns the watcher off for one session: it leaves a
+ * marker that `session-end` finds and removes, so that session is never profiled.
  *
  * A session is worth a retro only on a signal of avoidable work (tools/watch/watchLib.mjs:
  * the same outside source fetched by several agents, a subagent started again, a failing call
@@ -21,6 +28,7 @@
  *
  * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/`:
  *   notes/<session>.json   a session worth a retro, not yet shown
+ *   quiet/<session>        a session that asked for no note (removed when it ends)
  *   log                    what `check` did, one line per session, and any failure
  * A note is shown once, at most three at a time, never to the session it is about, and
  * dropped unshown after 14 days.
@@ -39,7 +47,7 @@ import { fileURLToPath } from 'node:url';
 
 import { projectContext } from '../../lib/projectRoot.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
-import { noteFor, notesToShow, startMessage } from './watchLib.mjs';
+import { noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILE = join(HERE, '..', 'profile', 'profile.mjs');
@@ -77,9 +85,15 @@ function log(ctx, line) {
 }
 
 function sessionEnd() {
+  if (watchIsOff(process.env)) return;
   const input = readStdin();
   if (!isSessionId(input.session_id)) return;
   const cwd = existingDir(input.cwd ?? process.cwd());
+  const marker = join(watchDir(projectContext(cwd, process.env)), 'quiet', input.session_id);
+  if (existsSync(marker)) {
+    rmSync(marker, { force: true });
+    return;
+  }
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'check', '--session', input.session_id], {
     cwd,
     detached: true,
@@ -110,6 +124,7 @@ function check(args) {
 }
 
 function sessionStart() {
+  if (watchIsOff(process.env)) return;
   const input = readStdin();
   const ctx = projectContext(existingDir(input.cwd ?? process.cwd()), process.env);
   const dir = join(watchDir(ctx), 'notes');
@@ -129,8 +144,21 @@ function sessionStart() {
   if (message) process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
+/** `quiet`: the session this runs in gets no note. */
+function quiet(args) {
+  if (args.length) die('quiet takes no arguments: it marks the session it runs in');
+  const session = process.env.CLAUDE_CODE_SESSION_ID;
+  if (!isSessionId(session)) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session', 1);
+  const ctx = projectContext(process.cwd(), process.env);
+  mkdirSync(join(watchDir(ctx), 'quiet'), { recursive: true });
+  writeFileSync(join(watchDir(ctx), 'quiet', session), `${new Date().toISOString()}\n`);
+  console.log(`session ${session} gets no note from the session watcher when it ends.`);
+  if (watchIsOff(process.env)) console.log('(the plugin option watch is off, so the watcher is off everywhere anyway.)');
+}
+
 const [command, ...args] = process.argv.slice(2);
 if (command === 'check') check(args);
+else if (command === 'quiet') quiet(args);
 else if (command === 'session-end' || command === 'session-start') {
   if (args.length) die(`${command} takes no arguments: it reads the hook's JSON on stdin`);
   try {
@@ -143,4 +171,4 @@ else if (command === 'session-end' || command === 'session-start') {
     }
   }
   process.exit(0);
-} else die(`unknown subcommand "${command ?? ''}" (session-end, check, session-start)`);
+} else die(`unknown subcommand "${command ?? ''}" (session-end, check, session-start, quiet)`);

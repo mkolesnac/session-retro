@@ -12,7 +12,7 @@ marketplace. `README.md` says how it is installed and developed.
 .claude/commands/land.md            brings a worktree's branch onto main
 .claude/settings.json               worktree.baseRef: head (worktrees branch from local main)
 plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at install)
-  .claude-plugin/plugin.json        name, description, author, license, repository — no "version": the commit is the version
+  .claude-plugin/plugin.json        name, description, author, license, repository, userConfig (the option `watch`) — no "version": the commit is the version
   package.json, package-lock.json   "type": "module"; no runtime dependencies; vitest only; lockfileVersion 3
   bin/session-retro                 the dispatcher, the one executable on the Bash PATH
   lib/cli.mjs                       routing and the built-in commands (help, docs path, config show, setup)
@@ -28,6 +28,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
   tools/watch/                      the session watcher: notes a finished session worth a retro, shows it at the next start
   skills/retro/SKILL.md             /session-retro:retro, the method
+  skills/quiet/SKILL.md             /session-retro:quiet, the session watcher off for one session
   docs/                             settings.md, instructions.md, cost-model.md
   evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers
   tests/                            plugin-wide tests and fixtures

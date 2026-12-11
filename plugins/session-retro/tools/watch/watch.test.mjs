@@ -28,9 +28,55 @@ function project(caseName) {
   const env = { ...process.env, HOME: home, TMPDIR: tempDir('sr-watch-tmp-'), SESSION_RETRO_PROJECTS_DIR: join(work, '.transcripts'), CLAUDE_CODE_SESSION_ID: 'the-test-s-own' };
   for (const k of ['SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PLUGIN_OPTION_WATCH']) delete env[k];
   const watchDir = join(home, '.cache', 'session-retro', projectSlug(work), 'watch');
-  const watch = (args, input = null) => spawnSync(BIN, ['watch', ...args], { cwd: work, env, encoding: 'utf8', input: input === null ? '' : JSON.stringify(input) });
+  const watch = (args, input = null, extra = {}) => spawnSync(BIN, ['watch', ...args], { cwd: work, env: { ...env, ...extra }, encoding: 'utf8', input: input === null ? '' : JSON.stringify(input) });
   return { work, watchDir, watch };
 }
+
+/** Waits for a detached `check` to write `path`, as long as one could take here. */
+async function appears(path) {
+  for (let i = 0; i < 100 && !existsSync(path); i++) await new Promise((ok) => setTimeout(ok, 50));
+  return existsSync(path);
+}
+
+describe('the off switches', () => {
+  test('the plugin option watch is on by default, a boolean the user sets in /config', () => {
+    const { userConfig } = JSON.parse(readFileSync(join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
+    expect(userConfig.watch).toMatchObject({ type: 'boolean', default: true });
+  });
+
+  test('the option off: no note is made when a session ends, and none is shown when one starts', async () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    const off = { CLAUDE_PLUGIN_OPTION_WATCH: 'false' };
+    expect(watch(['session-end'], { session_id: FETCH, cwd: work }, off).status).toBe(0);
+    await new Promise((ok) => setTimeout(ok, 1500));
+    expect(existsSync(join(watchDir, 'notes'))).toBe(false);
+    watch(['check', '--session', FETCH]);
+    expect(watch(['session-start'], { session_id: 'x', cwd: work, source: 'startup' }, off).stdout).toBe('');
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([`${FETCH}.json`]);
+  });
+
+  test('quiet: the session it runs in is skipped when it ends, once', async () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    const inSession = { CLAUDE_CODE_SESSION_ID: FETCH };
+    const q = watch(['quiet'], null, inSession);
+    expect(q.status).toBe(0);
+    expect(q.stdout).toContain(`session ${FETCH} gets no note`);
+    expect(existsSync(join(watchDir, 'quiet', FETCH))).toBe(true);
+    expect(watch(['session-end'], { session_id: FETCH, cwd: work }).status).toBe(0);
+    expect(existsSync(join(watchDir, 'quiet', FETCH))).toBe(false);
+    await new Promise((ok) => setTimeout(ok, 1500));
+    expect(existsSync(join(watchDir, 'notes', `${FETCH}.json`))).toBe(false);
+    // the marker is gone, so the session is watched again if it is resumed and ends again
+    watch(['session-end'], { session_id: FETCH, cwd: work });
+    expect(await appears(join(watchDir, 'notes', `${FETCH}.json`))).toBe(true);
+  });
+
+  test('quiet needs the session it runs in', () => {
+    const { watch } = project('clean-session');
+    expect(watch(['quiet'], null, { CLAUDE_CODE_SESSION_ID: '' }).status).toBe(1);
+    expect(watch(['quiet', 'x']).status).toBe(2);
+  });
+});
 
 describe('the plugin\'s hooks', () => {
   test('call the watcher through the dispatcher when a session ends and when one starts afresh', () => {

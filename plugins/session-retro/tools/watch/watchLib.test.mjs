@@ -10,7 +10,14 @@ import { describe, expect, it } from 'vitest';
 
 import { buildCases } from '../../evals/fixtures.mjs';
 import { profileTranscript } from '../profile/sessionLib.mjs';
-import { NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage } from './watchLib.mjs';
+import { NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage, watchIsOff } from './watchLib.mjs';
+
+describe('the plugin option watch', () => {
+  it('is on unless set to a false value', () => {
+    for (const v of [undefined, '', 'true', '1', 'on']) expect(watchIsOff({ CLAUDE_PLUGIN_OPTION_WATCH: v }), String(v)).toBe(false);
+    for (const v of ['false', 'FALSE', '0', 'off', ' no ']) expect(watchIsOff({ CLAUDE_PLUGIN_OPTION_WATCH: v }), v).toBe(true);
+  });
+});
 
 /** A fixture session as `session-retro profile` loads it: the main thread, then each subagent with its meta. */
 function profileOf({ sessionId, files }) {

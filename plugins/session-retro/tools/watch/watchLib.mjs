@@ -122,3 +122,11 @@ export function startMessage(shown) {
     },
   };
 }
+
+/**
+ * Whether the plugin option `watch` is off. Claude Code gives a plugin's hooks each option of
+ * the plugin's `userConfig` as `CLAUDE_PLUGIN_OPTION_<KEY>`; unset means the default, on.
+ */
+export function watchIsOff(env) {
+  return /^(false|0|off|no)$/i.test(String(env.CLAUDE_PLUGIN_OPTION_WATCH ?? '').trim());
+}

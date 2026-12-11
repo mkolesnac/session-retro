@@ -54,7 +54,7 @@ claude plugin marketplace add /path/to/session-retro
 claude plugin install session-retro@session-retro --scope user
 ```
 
-`--scope user` installs it for your user account, so it is available in every project. The plugin has no packages to install. After installing, `/session-retro:retro` is available as a skill, and the `session-retro` command works inside the Bash calls that Claude makes in a session. It is not on your own terminal's path, because you never need to type it.
+`--scope user` installs it for your user account, so it is available in every project. The plugin has no packages to install. After installing, `/session-retro:retro` and `/session-retro:quiet` are available as skills (commands you type in a Claude Code session), and the `session-retro` command works inside the Bash calls that Claude makes in a session. It is not on your own terminal's path, because you never need to type it.
 
 ## The first run
 
@@ -102,6 +102,15 @@ A session that is large but has none of these gets no note, because a retro of i
 
 The watcher works through two hooks that the plugin installs with itself, so there is nothing to set up. Here the hooks run when a session ends and when a new one starts, and they call `session-retro watch`. The end-of-session hook only starts the profile in a separate process and returns at once, because Claude Code waits at most 1.5 seconds for it.
 
+### Turning the watcher off
+
+The watcher is on by default. Two switches turn it off:
+
+- **For one session:** type `/session-retro:quiet` in that session. When it ends, it is not profiled and gets no note. This cannot be undone in that session. The next session is watched as usual. If you resume the quiet session later and it ends again, it is watched again, and its profile then covers the whole session. The notes about earlier sessions are not affected.
+- **Everywhere:** turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project. It is not one of the project's settings in `session-retro.json`. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends and no note is shown when one starts. Notes kept before you turned it off stay. If you turn the option on again, they are shown at the next start, unless they are older than 14 days by then. A change to the option applies from the next session on.
+
+The retro itself does not depend on the watcher: `/session-retro:retro` works with the watcher on or off.
+
 ## What a project keeps
 
 | File | What it is | Written by |
@@ -115,12 +124,13 @@ Everything else lives outside the project. The profiler reads the transcripts Cl
 
 The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
 
-## The skill and the commands
+## The skills and the commands
 
-You start the skill. Claude runs the commands: the skill calls them, except `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
+You start the skills. Claude runs the commands: the skill calls them, except `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
 
 | Name | What it does |
 | --- | --- |
+| `/session-retro:quiet` | Turns the session watcher off for the session you are in (see "Turning the watcher off"). It takes no arguments. |
 | `/session-retro:retro` | The retro described above. It takes no arguments and profiles the session it runs in. To look back at an earlier session instead, ask for a retro of that session and give its session id: the retro then profiles it with `session-retro profile --session <id>`. |
 | `session-retro profile` | Prints the cost profile of the current session: cost per agent, repeated work, failing and slow calls, throwaway scripts compared with earlier sessions, committed tools by wall time. With `--session <id>` it profiles an earlier session of the same project instead. The id is the session's transcript file name without `.jsonl` (see "What a project keeps"). Claude passes the flag when you ask it about an earlier session. Other flags: `--top`, `--history-days`, `--settings`. |
 | `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |

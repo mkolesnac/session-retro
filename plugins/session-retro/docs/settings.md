@@ -86,6 +86,7 @@ A valid `session-retro.json` is the starting point of the next run, so a value t
 | The full JSON of the last profile of a session | `<system temp folder>/session-retro/<session id>.json` |
 | The session watcher's notes: a finished session that looks worth a retro, not yet shown | `~/.cache/session-retro/<project slug>/watch/notes/<session id>.json` |
 | What the session watcher did with each finished session | `~/.cache/session-retro/<project slug>/watch/log` |
+| A session `/session-retro:quiet` asked the watcher to skip, until it ends | `~/.cache/session-retro/<project slug>/watch/quiet/<session id>` |
 | Project state a command writes | `<main tree>/.session-retro/` (no command writes any today) |
 
 The project slug is the main tree's absolute path with every character that is not a letter or a digit replaced by `-`. It is also the name Claude Code gives the project's transcript folder, so a worktree session (whose folder name is the slug followed by `--` and the worktree's name) belongs to the same project.
@@ -100,4 +101,5 @@ The project slug is the main tree's absolute path with every character that is n
 | `CLAUDE_CONFIG_DIR` | Claude Code's configuration folder, in place of `~/.claude`. Where it is set, the transcripts are read from its `projects/` folder and the installed plugins from its `plugins/` folder. |
 | `SESSION_RETRO_PROJECTS_DIR` | The folder that holds the transcript folders, in place of `~/.claude/projects`. Tests and reproducible runs set it. |
 | `EVAL_SESSION_RETRO_PROJECTS_DIR` | The same, read when `SESSION_RETRO_PROJECTS_DIR` is not set: an eval case of `claude plugin eval` may only pass variables named `EVAL_*`. A relative path in either is taken from the working directory. |
+| `CLAUDE_PLUGIN_OPTION_WATCH` | The plugin option `watch` (a row in Claude Code's `/config`), as Claude Code gives it to the plugin's hooks. `false` turns the session watcher off; unset means on. It is the user's, not the project's, so it is not a key of this file. |
 | `SESSION_RETRO_PLUGIN_ROOT` | Set by the dispatcher for the tool it starts: the plugin's root. Nothing sets it by hand. |

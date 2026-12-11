@@ -1,9 +1,17 @@
 {
   "name": "session-retro",
-  "description": "A retro of a Claude Code session: where its tokens and wall time went, which of its mistakes a mechanical check could have caught, and the harness changes that would cut the cost or catch the mistake without lowering quality. The profiler, the cross-session script history and the method behind the session-retro dispatcher and one skill, retro. A project keeps a small settings file that the plugin writes.",
+  "description": "A retro of a Claude Code session: where its tokens and wall time went, which of its mistakes a mechanical check could have caught, and the harness changes that would cut the cost or catch the mistake without lowering quality. The profiler, the cross-session script history and the method behind the session-retro dispatcher and its skills: retro, and quiet for the session watcher, which notes a finished session worth a retro. A project keeps a small settings file that the plugin writes.",
   "author": {
     "name": "session-retro maintainers"
   },
   "license": "MIT",
-  "repository": "https://github.com/mkolesnac/session-retro"
+  "repository": "https://github.com/mkolesnac/session-retro",
+  "userConfig": {
+    "watch": {
+      "type": "boolean",
+      "title": "Session watcher",
+      "description": "Profile each session when it ends (no tokens) and, at the next session start, show a note about one that looks worth a retro. Off: no profiling and no notes, in every project. To skip only the session you are in, run /session-retro:quiet.",
+      "default": true
+    }
+  }
 }
