@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, ledgerLine, ledgerPath, median, openingCommand, parseLedger, since, trend } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, ledgerLine, ledgerPath, median, openingCommand, parseLedger, quietEntry, reportable, since, trend } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -175,6 +175,14 @@ describe('backfillCandidates', () => {
       { id: 'running', mtimeMs: at(31) },
     ];
     expect(backfillCandidates(sessions, { inLedger: new Set(['known']), current: 'running', days: 25, now })).toEqual(['mid', 'new']);
+  });
+});
+
+describe('reportable', () => {
+  it('leaves out quiet sessions and sessions the model never replied in', () => {
+    const done = { session: 'a', endedAt: '2025-03-01T00:00:00.000Z', turns: 4 };
+    const interrupted = { session: 'b', endedAt: '2025-03-02T00:00:00.000Z', turns: 0, command: '/check-feed' };
+    expect(reportable([done, interrupted, quietEntry('c')])).toEqual([done]);
   });
 });
 

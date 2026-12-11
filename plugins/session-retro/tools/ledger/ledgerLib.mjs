@@ -160,6 +160,14 @@ export function byCommand(entries, { minSessions = 1 } = {}) {
   return out.sort((a, b) => (a.command === null) - (b.command === null) || b.totalCost - a.totalCost);
 }
 
+/**
+ * The entries the report counts. A quiet session's line only keeps a backfill from adding
+ * it. A session with no turns was interrupted before the model replied: it did none of its
+ * command's job, and counted as a session that cost nothing it would pull the command's
+ * median down. Both stay in the ledger, so a backfill does not add them again.
+ */
+export const reportable = (entries) => entries.filter((e) => !e.quiet && (e.turns ?? 0) > 0);
+
 /** The entries that ended within the last `days` days of `now`. */
 export const since = (entries, days, now = Date.now()) => entries.filter((e) => now - Date.parse(e.endedAt) <= days * 864e5);
 

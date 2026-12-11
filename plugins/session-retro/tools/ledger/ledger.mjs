@@ -29,6 +29,9 @@
  *   it has not ended. It keeps no notes. It reads every transcript it profiles, so on a long
  *   history it takes minutes; it prints its progress on stderr and what it added on stdout.
  *
+ * The report leaves out quiet sessions and sessions interrupted before the model replied
+ * (no turns), which the ledger keeps so that a backfill does not add them again.
+ *
  * Cost is in input-token equivalents, as in `session-retro profile`. Active time is wall time
  * minus the time spent waiting on the user. A command's change compares the median of its
  * latest third of sessions with that of its earliest third (rounded down), from 6 sessions on.
@@ -47,7 +50,7 @@ import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
 import { sessionFiles } from '../../lib/transcripts.mjs';
-import { backfillCandidates, byCommand, entryFor, LEDGER_FILE, ledgerLine, parseLedger, since } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, LEDGER_FILE, ledgerLine, parseLedger, reportable, since } from './ledgerLib.mjs';
 
 const PROFILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'profile', 'profile.mjs');
 
@@ -131,8 +134,7 @@ if (process.argv[2] === 'backfill') {
 const opts = parseArgs(process.argv.slice(2));
 const ctx = projectContext(process.cwd(), process.env);
 const path = join(ctx.userStateDir, LEDGER_FILE);
-// A quiet session's line only keeps a backfill from adding it: it is no session to report.
-let entries = (existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : []).filter((e) => !e.quiet);
+let entries = reportable(existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : []);
 if (opts.days !== null) entries = since(entries, opts.days);
 
 if (opts.command !== undefined) {

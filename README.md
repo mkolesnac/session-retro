@@ -110,7 +110,7 @@ Each line records:
 
 - **Time.** When the session started and ended, and its wall time, split in two. Waiting on you is every gap from one of Claude's replies to the next message you typed, plus the time a question Claude asked you with its question tool stayed open. Active time is the rest. A permission prompt counts as active time, because the transcript does not tell it apart from the call it belongs to.
 - **Cost.** The cost in input-token equivalents: every token weighted by its price relative to one input token that is not cached, so that a token read from the cache counts 0.1 and an output token counts 5. It is not a bill in dollars, but it ranks sessions against each other ([the cost model](plugins/session-retro/docs/cost-model.md) has the weights). The line also records the session's turns (one turn is one reply from the model), its subagents and its models.
-- **Slash commands.** The slash command you typed to open the session, if you opened it with one, and the other slash commands you typed and skills Claude used in it.
+- **Slash commands.** A slash command is a command you type after `/`, such as one of the project's own commands or a skill. The line records the slash command you typed to open the session, if you opened it with one, and the other slash commands you typed and skills Claude used in it.
 - **Instructions loaded.** Each file of instructions Claude Code loaded into the session, such as the project's `CLAUDE.md` (the instructions Claude Code loads in every session of the project), and its size in characters.
 - **Findings.** What the watcher found in the session, whether it kept a note about it, and whether the session ran the retro.
 
@@ -140,6 +140,8 @@ The ledger can be deleted at any time, but its history is lost. It starts again 
 
 Sessions opened by the same slash command do the same job each time, so they can be compared with each other: a change in their cost shows what a fix did. Sessions in general vary too much for that. The ledger groups sessions by the slash command you typed to open them, such as `/check-feed`, whatever its arguments were. A skill you start by typing its name, such as `/session-retro:retro`, counts as a slash command too.
 
+The report counts only the sessions in which the model replied at least once, that is, sessions with at least one turn. A session you stopped before the first reply has no turn and no cost in the ledger, because the transcript records no use of the model. Counted with its slash command, it would pull that command's median cost down although it did none of the command's work. It is left out of every row, the plain-message row included, and out of the list `--command` prints. Quiet sessions are left out too. Both kinds keep their line in the ledger file, so a backfill does not add them again.
+
 To see the groups, ask Claude something like "what do my sessions cost per slash command?". Claude runs `session-retro ledger`, which prints one row per slash command, the most costly in total first:
 
 ```
@@ -149,14 +151,14 @@ sessions  med.cost  med.active  med.wait  change cost  change active  first     
       23      450k         22m       15m            -              -  2027-01-02  2027-01-21  (opened by a plain message)
 ```
 
-- **sessions** is the number of sessions the slash command opened.
+- **sessions** is the number of counted sessions the slash command opened.
 - **med.cost** is the median cost of those sessions, in thousands (k) or millions (M) of input-token equivalents. The median is the middle value, so one unusually large session does not move it.
 - **med.active** and **med.wait** are the median active time and the median time waiting on you, in seconds (s), minutes (m) or hours (h).
-- **change cost** and **change active** compare the median of the latest third of the sessions with the median of the earliest third. A third is rounded down, so of 9 sessions the latest 3 are compared with the earliest 3. In the example, the latest three `/check-feed` sessions cost 41% less than the earliest three. A change is shown from 6 sessions on, so that each third holds at least two sessions; with one, a single unusual session would set the change. `/trail-summary` has only 4 sessions, so its change is `-`.
+- **change cost** and **change active** compare the median of the latest third of the sessions with the median of the earliest third. A third is rounded down, so of 9 sessions the latest 3 are compared with the earliest 3. In the example, the latest three `/check-feed` sessions cost 41% less than the earliest three. A change is shown from 6 sessions on, so that each third holds at least two sessions. With one session in a third, that single session, however unusual, would set the change. `/trail-summary` has only 4 sessions, so its change is `-`.
 - **first** and **last** are the days the first and the latest of those sessions ended.
 - **command** is the slash command.
 
-The last row gathers the sessions you opened with a plain message instead of a slash command. They do no one job, so they get no change, and their medians say little.
+The last row gathers the sessions you opened with a plain message instead of a slash command. They do not share one job, so they get no change, and their medians say little.
 
 The change compares the oldest sessions with the newest, not the sessions before a fix with those after it. To see a fix's effect, look at the sessions of its slash command one by one, oldest first, each with its cost, its active and waiting time, the total size of the instruction files loaded, and what the watcher found. Ask Claude for the sessions of that slash command: it runs `session-retro ledger --command check-feed`. The name can be given with or without its slash. `--command none` lists the sessions opened by a plain message.
 

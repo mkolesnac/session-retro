@@ -28,6 +28,7 @@ function entry(command, daysAgo, cost, extra = {}) {
     activeMs: 20 * min,
     cost,
     instructionChars: 9000,
+    turns: 12,
     command,
     signals: [],
     ...extra,
@@ -82,6 +83,12 @@ describe('session-retro ledger', () => {
     const all = JSON.parse(project(ENTRIES)(['--json']).stdout);
     expect(all.commands.map((w) => w.command)).toEqual(['/check-feed', '/trail-summary', null]);
     expect(all.commands[0].trend.sessionsCompared).toBe(2);
+  });
+
+  test('leaves out a session interrupted before the model replied', () => {
+    const run = project([...ENTRIES, entry('/trail-summary', 1, 0, { turns: 0 })]);
+    expect(run([]).stdout).toContain('# Session ledger: 8 session(s)');
+    expect(run(['--command', 'trail-summary']).stdout).toContain('# /trail-summary: 1 session(s)');
   });
 
   test('an empty ledger says how it fills', () => {
