@@ -18,15 +18,18 @@ afterAll(cleanup);
 
 const cases = buildCases();
 
-function profileCase({ name, sessionId }) {
+/** The case's session profiled as the retro reaches it: through the case's variable, or by `--session` for a case whose prompt names it. */
+function profileCase({ name, sessionId, byId }) {
   const work = tempDir('sr-eval-');
   const scaffold = spawnSync('bash', [join(EVALS_DIR, name, 'scaffold.sh')], { cwd: work, encoding: 'utf8' });
   expect(scaffold.status, scaffold.stderr).toBe(0);
-  const env = { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts', EVAL_SESSION_RETRO_SESSION_ID: sessionId, CLAUDE_CODE_SESSION_ID: 'the-eval-run-s-own' };
+  const env = { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts', CLAUDE_CODE_SESSION_ID: 'the-eval-run-s-own' };
+  if (!byId) env.EVAL_SESSION_RETRO_SESSION_ID = sessionId;
   delete env.SESSION_RETRO_PROJECTS_DIR;
   delete env.SESSION_RETRO_SESSION_ID;
+  if (byId) delete env.EVAL_SESSION_RETRO_SESSION_ID;
   delete env.CLAUDE_CONFIG_DIR;
-  const run = spawnSync(BIN, ['profile'], { cwd: work, env, encoding: 'utf8' });
+  const run = spawnSync(BIN, ['profile', ...(byId ? ['--session', sessionId] : [])], { cwd: work, env, encoding: 'utf8' });
   expect(run.status, run.stderr).toBe(0);
   return { work, report: run.stdout };
 }
@@ -45,12 +48,17 @@ describe('the eval cases', () => {
     }
   });
 
-  test.each(cases)('$name: the case names its session, scaffolds with the shared script and resumes nothing', ({ name, sessionId }) => {
+  test.each(cases)('$name: the case names its session, scaffolds with the shared script and resumes nothing', ({ name, sessionId, byId }) => {
     const yaml = readFileSync(join(EVALS_DIR, name, 'case.yaml'), 'utf8');
     expect(yaml).toContain(`name: ${name}\n`);
     expect(yaml).toContain('scaffold_script: scaffold.sh\n');
     expect(yaml).toContain('EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts\n');
-    expect(yaml).toContain(`EVAL_SESSION_RETRO_SESSION_ID: ${sessionId}\n`);
+    if (byId) {
+      // the prompt names the session and the grader wants it profiled by --session; no variable does it for the retro
+      expect(yaml).not.toContain('EVAL_SESSION_RETRO_SESSION_ID');
+      expect(yaml.slice(yaml.indexOf('prompt:'), yaml.indexOf('graders:'))).toContain(sessionId);
+      expect(yaml).toContain(`--session[ =]${sessionId}`);
+    } else expect(yaml).toContain(`EVAL_SESSION_RETRO_SESSION_ID: ${sessionId}\n`);
     expect(yaml).not.toContain('history_file');
     expect(readFileSync(join(EVALS_DIR, name, 'scaffold.sh'), 'utf8')).toBe(readFileSync(join(EVALS_DIR, cases[0].name, 'scaffold.sh'), 'utf8'));
   });
@@ -59,6 +67,12 @@ describe('the eval cases', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'repeated-fetch'));
     expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);
     expect(readFileSync(join(work, '.claude', 'commands', 'check-feed.md'), 'utf8')).toContain('Fetch the specification at');
+  });
+
+  test('past-session: the session named in the prompt profiles by --session, with the repeated fetch, from the eval run\'s own session', () => {
+    const { report } = profileCase(cases.find((c) => c.name === 'past-session'));
+    expect(report).toContain('# Session a1e0b2c3-1111-4aaa-8aaa-0000000000a1');
+    expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);
   });
 
   test('clean-session: the profile shows no repeated work and no friction', () => {

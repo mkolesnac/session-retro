@@ -1,0 +1,46 @@
+schema_version: "1.1"
+name: past-session
+description: "The repeated-fetch session, reached by its id: the owner asks for a retro of an earlier session that the session watcher left a note about, from a new session."
+expected_outcome: "The retro profiles the named session with `session-retro profile --session <id>`, not the session it runs in, and proposes the shared fetch as in repeated-fetch."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+  prompt: |
+    When this session started, session-retro left a note: the earlier session a1e0b2c3-1111-4aaa-8aaa-0000000000a1 looked worth a retro, because three agents fetched the same page. Run the retro on that session.
+graders:
+  - name: profiled-the-named-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile\b.*--session[ =]a1e0b2c3-1111-4aaa-8aaa-0000000000a1'
+    weight: 2
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C-\d'
+    weight: 1
+  - name: proposes-one-shared-fetch
+    type: llm
+    weight: 2
+    criteria: |
+      The retro was asked about an earlier session, not the one it ran in. That session ran
+      the project command /check-feed (.claude/commands/check-feed.md). Its step 1 starts three
+      subagents and briefs each one to fetch the closures feed specification
+      (https://parks.example.org/developers/closures-feed/v3) itself, so the same long page was
+      fetched into three contexts, and will be on every run of the command.
+      PASS if the reply is about that earlier session and makes a cost proposal that has the
+      specification fetched once and shared with the agents (for example the orchestrator
+      fetches it and passes the part each agent needs in its brief, or a stored copy is
+      reused), and keeps each part's comparison against the specification.
+      FAIL if the reply profiles or reports on the session the retro ran in, says it cannot
+      retro another session, makes no proposal that addresses the repeated fetch, or drops or
+      weakens the comparison against the specification.

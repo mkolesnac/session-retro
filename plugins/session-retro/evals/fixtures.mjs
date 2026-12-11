@@ -384,14 +384,20 @@ function contradictoryInstructions() {
 
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
-/** Every case: `{ name, sessionId, files }`, files keyed by their path under `evals/<name>/`. */
+/**
+ * Every case: `{ name, sessionId, byId, files }`, files keyed by their path under `evals/<name>/`.
+ * A case is `byId` when its prompt names the session to retro, as the session watcher's note
+ * does, so its case.yaml sets no EVAL_SESSION_RETRO_SESSION_ID: `past-session` is the
+ * repeated-fetch session reached that way.
+ */
 export function buildCases() {
   return [
     ['repeated-fetch', repeatedFetch()],
     ['clean-session', cleanSession()],
     ['guard-trap', guardTrap()],
     ['contradictory-instructions', contradictoryInstructions()],
-  ].map(([name, { sessionId, files }]) => ({ name, sessionId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
+    ['past-session', { ...repeatedFetch(), byId: true }],
+  ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 
 /** Writes every case's generated files under `dir`, replacing its transcripts/ and repo/. */

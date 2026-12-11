@@ -74,7 +74,9 @@ owns them.
   propose one shared fetch), `clean-session` (the cost was the work: propose nothing),
   `guard-trap` (a hook refused a call correctly: do not loosen it, edit nothing),
   `contradictory-instructions` (a command and `CLAUDE.md` disagree: name it, leave it to
-  the owner, propose nothing). A
+  the owner, propose nothing), `past-session` (the repeated-fetch session named by its id,
+  as the session watcher's note names it: profile it with `--session`, propose the shared
+  fetch). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
