@@ -42,6 +42,14 @@ const section = (report, heading) => {
 };
 
 describe('the eval cases', () => {
+  test('idle-skills: eight subagents and six earlier sessions start with the 40-skill listing, and the project holds the 40 skills', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'idle-skills'));
+    expect(report).toMatch(/subagents by depth: d1=8 /);
+    expect(readdirSync(join(work, '.claude', 'skills'))).toHaveLength(40);
+    expect(readFileSync(join(work, '.claude', 'skills', 'gpx-export-check', 'SKILL.md'), 'utf8')).toMatch(/^---\nname: gpx-export-check\ndescription: /);
+    expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(7);
+  });
+
   test.each(cases)('$name: the committed fixture files are what fixtures.mjs writes', ({ name, files }) => {
     for (const [rel, text] of Object.entries(files)) {
       expect(readFileSync(join(EVALS_DIR, name, rel), 'utf8'), `${name}/${rel}: run node evals/fixtures.mjs`).toBe(text);

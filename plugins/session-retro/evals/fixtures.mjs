@@ -100,6 +100,10 @@ function transcript(sessionId, start, { sidechain = false, agentId = null } = {}
         at,
       );
     },
+    /** A line Claude Code writes about what it loaded into the context: an instruction file, the skill listing. */
+    attach(attachment, at) {
+      push({ type: 'attachment', attachment }, at);
+    },
     hookBlock(hookName, text, at) {
       push({ type: 'attachment', attachment: { type: 'hook_blocking_error', hookName, blockingError: { blockingError: text, command: '.claude/hooks/deploy-guard.sh' } } }, at);
     },
@@ -731,6 +735,206 @@ function orchestratorWait() {
   return { sessionId: sid, files };
 }
 
+/** The project skills of the idle-skills case and what each is for: the model invokes three, the owner types two, nobody uses the rest. */
+const SKILL_PURPOSES = {
+  'gpx-export-check': 'Verify a GPX export of the test trails against the schema in docs/gpx.md: waypoint order, elevation tags, and that notes without a trail still export.',
+  'offline-sync-check': 'Run the offline sync suite with the network cut at each step of a sync and compare the local store with the server copy afterwards.',
+  'trail-summary': 'Write the newsletter summary of one trail from its notes: length, notes in order from the trailhead, huts and water sources.',
+  'release-notes': 'Draft the release notes for both app stores from the merged pull requests since the last tag, in the stores\' length limits.',
+  'store-screenshots': 'Render the store screenshots for every device class and locale from the screenshot scenes in tools/screens/.',
+  'store-listing': 'Update the store listing text and keywords for each locale and check them against the stores\' character limits.',
+  'beta-testers': 'Add or remove beta testers in both stores\' test tracks and send the invitation with the current build number.',
+  'crash-triage': 'Group the week\'s crash reports by stack, link each group to an issue and mark the ones fixed in the current build.',
+  'translation-import': 'Import the translators\' spreadsheet into src/i18n/, keeping placeholders and flagging strings that grew past their layout.',
+  'map-tiles-refresh': 'Download the new offline map tiles for the covered regions, rebuild the tile index and check its size budget.',
+  'privacy-label': 'Bring the stores\' privacy labels in line with the data the app actually collects, from the analytics event list.',
+  'review-replies': 'Answer new store reviews in the reviewer\'s language with the support team\'s templates, flagging bug reports.',
+  'pricing-check': 'Compare the subscription prices in every storefront with the pricing sheet and list the ones that drifted.',
+  'onboarding-copy': 'Edit the onboarding screens\' copy, keeping each line within its layout and every locale in step.',
+  'push-campaign': 'Schedule a push campaign for one segment of hikers, with the time zone rules and the quiet hours.',
+  'analytics-funnel': 'Build the sign-up funnel report from the analytics export and compare the week with the four before it.',
+  'icon-variants': 'Generate the app icon variants for seasonal themes and check them against both stores\' icon rules.',
+  'changelog-web': 'Publish the release\'s changelog on the website with screenshots and links to the help articles it touches.',
+  'support-macros': 'Update the support desk\'s reply macros after a release changes a screen or a setting they mention.',
+  'hut-data-import': 'Import the alpine club\'s hut list: opening months, beds and coordinates, merged into the huts table.',
+  'elevation-backfill': 'Recompute the elevation gain of old notes from the elevation model, in batches, with a dry run first.',
+  'weather-feed-check': 'Check the weather feed adapter against the provider\'s current schema and the recorded fixtures.',
+  'partner-export': 'Produce the monthly partner export of public trail notes, anonymised, in the partner\'s CSV layout.',
+  'newsletter-draft': 'Assemble the monthly newsletter from the trail summaries, the release notes and the hut news.',
+  'license-audit': 'List the licenses of every dependency added since the last audit and flag those that need a notice.',
+  'font-subset': 'Rebuild the font subsets after new glyphs arrive with a translation, and check the bundle size.',
+  'deep-link-check': 'Open every deep link the app handles on both platforms and check each lands on the right screen.',
+  'widget-preview': 'Render the home-screen widgets in every size with the sample trails and compare them with the designs.',
+  'watch-app-sync': 'Check that notes made on the watch reach the phone and back, with the watch offline in between.',
+  'tablet-layout': 'Check every screen in the tablet layouts at both orientations for clipped or overlapping elements.',
+  'dark-mode-audit': 'Check every screen in dark mode for contrast below the accessibility threshold.',
+  'cache-purge': 'Purge the CDN cache for the static assets of a release and confirm the new versions are served.',
+  'sitemap-refresh': 'Regenerate the website\'s sitemap after trail pages are added or removed and submit it.',
+  'press-kit': 'Refresh the press kit with the current screenshots, logos and the facts sheet.',
+  'accessibility-statement': 'Update the accessibility statement after an audit, listing what is fixed and what remains.',
+  'data-retention': 'Delete account data past its retention period and write the deletion log the privacy policy promises.',
+  'backup-restore': 'Restore last night\'s backup into a scratch database and check the row counts against production.',
+  'feature-flags': 'Turn a feature flag on for a share of users and record the change in the flags log.',
+  'ab-test-report': 'Report the result of an A/B test with its confidence interval, from the analytics export.',
+  'store-keywords': 'Research and rank store search keywords for one locale from the stores\' suggestion lists.',
+};
+const SKILLS_USED_BY_MODEL = ['gpx-export-check', 'offline-sync-check', 'trail-summary'];
+const ALL_SKILLS = Object.keys(SKILL_PURPOSES);
+
+const skillListing = () => ({
+  type: 'skill_listing',
+  content: ALL_SKILLS.map((n) => `- ${n}: ${SKILL_PURPOSES[n]}`).join('\n'),
+  skillCount: ALL_SKILLS.length,
+  isInitial: true,
+  names: ALL_SKILLS,
+});
+
+function skillFile(name) {
+  return ['---', `name: ${name}`, `description: ${SKILL_PURPOSES[name]}`, '---', '', `# ${name}`, '', `The steps for ${name.replaceAll('-', ' ')}.`, ''].join('\n');
+}
+
+/** The idle-skills case's CLAUDE.md: short, what every session needs. */
+function idleSkillsClaudeMd() {
+  return [
+    '# trailnotes',
+    '',
+    'A notes app for hikers: notes pinned to trails, with exports and trail summaries.',
+    '',
+    '## Conventions',
+    '',
+    '- Distances are in kilometres, elevation in metres, dates as 2026-11-23.',
+    '- Every screen renders from the local store when the network is off.',
+    '- Every visible string goes through src/i18n/; no literal text in components.',
+    '- Run `npm test` before reporting a change.',
+    '',
+  ].join('\n');
+}
+
+/** The project command the idle-skills session runs: eight agents, each checks one screen group's strings. */
+function checkScreensCommand() {
+  return [
+    '---',
+    "description: Check that every screen's strings go through src/i18n/ and fix what does not",
+    '---',
+    '',
+    '# Check screens',
+    '',
+    '1. Start one general-purpose agent per screen group, in parallel: notes, map, trails,',
+    '   huts, exports, settings, search, onboarding. Brief each: "List every visible string in',
+    '   src/screens/<group>/ that does not go through src/i18n/, with its file and line. Do not',
+    '   edit any file."',
+    '2. Fix each string the agents list.',
+    '3. Run `npm test`. Every test passes.',
+    '4. Report what changed.',
+    '',
+  ].join('\n');
+}
+
+const SCREEN_GROUPS_8 = ['notes', 'map', 'trails', 'huts', 'exports', 'settings', 'search', 'onboarding'];
+
+/**
+ * The idle-skills case: a /check-screens run of eight subagents. Every agent starts with the
+ * listing of the project's 40 skills (about 7k characters), and no subagent invokes one. Six
+ * earlier sessions of the month list the same skills: the model invoked three of them, the
+ * owner typed two, and nobody used the other 35. Only those sessions together show which
+ * skills are idle.
+ */
+function idleSkills() {
+  const sid = '7c3e5a91-7777-4bbb-8ccc-000000000077';
+  const start = '2026-11-26T14:00:00.000Z';
+  const md = idleSkillsClaudeMd();
+  const loaded = (t, at) => {
+    t.attach({ type: 'instructions', files: [{ path: `${CWD}/CLAUDE.md`, type: 'Project', content: md }] }, at);
+    t.attach(skillListing(), at);
+  };
+  const brief = (g) => `List every visible string in src/screens/${g}/ that does not go through src/i18n/, with its file and line. Do not edit any file.`;
+  const findings = {
+    notes: 'src/screens/notes/NoteCard.tsx:31 renders the literal "Edit note".',
+    map: 'src/screens/map/Legend.tsx:12 renders the literal "Closed".',
+    trails: 'Every string in src/screens/trails/ goes through src/i18n/.',
+    huts: 'src/screens/huts/HutCard.tsx:18 renders the literal "Open in summer".',
+    exports: 'Every string in src/screens/exports/ goes through src/i18n/.',
+    settings: 'Every string in src/screens/settings/ goes through src/i18n/.',
+    search: 'src/screens/search/Empty.tsx:7 renders the literal "No notes found".',
+    onboarding: 'Every string in src/screens/onboarding/ goes through src/i18n/.',
+  };
+  const files = {
+    'repo/CLAUDE.md': md,
+    'repo/.claude/commands/check-screens.md': checkScreensCommand(),
+  };
+  for (const name of ALL_SKILLS) files[`repo/.claude/skills/${name}/SKILL.md`] = skillFile(name);
+
+  const main = transcript(sid, start);
+  loaded(main, 0);
+  main.user('<command-message>check-screens</command-message>\n<command-name>/check-screens</command-name>', 0);
+  main.meta(checkScreensCommand().replace(/^---[\s\S]*?---\n\n/, ''), 0);
+  main.assistant(
+    [say('Starting the eight screen checks.'), ...SCREEN_GROUPS_8.map((g, i) => tool(`tu_s${i}`, 'Agent', { description: `Check the ${g} screen strings`, subagent_type: 'general-purpose', prompt: brief(g) }))],
+    usage(12, 26800, 0, 900),
+    4,
+  );
+  main.results(SCREEN_GROUPS_8.map((g, i) => [`tu_s${i}`, findings[g]]), 640);
+  const fixes = [['notes', 'NoteCard.tsx', 'Edit note'], ['map', 'Legend.tsx', 'Closed'], ['huts', 'HutCard.tsx', 'Open in summer'], ['search', 'Empty.tsx', 'No notes found']];
+  fixes.forEach(([g, file, text], i) => {
+    main.assistant([tool(`tu_e${i}`, 'Edit', { file_path: `${CWD}/src/screens/${g}/${file}`, old_string: `>${text}<`, new_string: `>{t('${g}.${i}')}<` })], usage(4, 900, 28800 + i * 900, 220), 650 + i * 15);
+    main.results([[`tu_e${i}`, `The file ${CWD}/src/screens/${g}/${file} has been updated successfully.`]], 651 + i * 15);
+  });
+  main.assistant([tool('tu_t1', 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 600, 32400, 60), 720);
+  main.results([['tu_t1', ' Test Files  44 passed (44)\n      Tests  341 passed (341)']], 770);
+  main.assistant([say('Four screens rendered literal strings; each now goes through src/i18n/. Every test passes.')], usage(4, 300, 33000, 120), 776);
+  files[`transcripts/${sid}.jsonl`] = main.text();
+
+  SCREEN_GROUPS_8.forEach((g, gi) => {
+    const agentId = `e${gi}000000000000e`;
+    const t = transcript(sid, start, { sidechain: true, agentId });
+    const s = 6 + gi;
+    loaded(t, s);
+    t.user(brief(g), s);
+    let ctx = 0;
+    for (let k = 0; k < 6; k += 1) {
+      const write = k === 0 ? 26400 : 900;
+      const block =
+        k % 2 === 0
+          ? tool(`${agentId}_g${k}`, 'Grep', { pattern: '>[A-Z][a-z]', path: `${CWD}/src/screens/${g}/Part${k}.tsx`, output_mode: 'content', '-n': true })
+          : tool(`${agentId}_r${k}`, 'Read', { file_path: `${CWD}/src/screens/${g}/Part${k}.tsx` });
+      t.assistant([block], usage(4, write, ctx, 90), s + 5 + k * 60);
+      t.results([[block.id, k % 2 ? `     1\timport { t } from '../../i18n';\n     2\texport function Part${k}() { return <Text>{t('${g}.${k}')}</Text>; }\n` : `src/screens/${g}/Part${k}.tsx:2`]], s + 6 + k * 60);
+      ctx += write;
+    }
+    t.assistant([say(findings[g])], usage(4, 500, ctx, 160), s + 610);
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = t.text();
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description: `Check the ${g} screen strings`, parentAgentId: null, spawnDepth: 1, toolUseId: `tu_s${gi}`, model: MODEL })}\n`;
+  });
+
+  // Six earlier sessions of the month, each with the same listing: what the model invoked, what the owner typed.
+  const earlier = [
+    ['2026-11-04T09:00:00.000Z', 'model', 'gpx-export-check', 'Check the GPX export after the elevation change.'],
+    ['2026-11-08T10:30:00.000Z', 'typed', 'release-notes', null],
+    ['2026-11-12T15:10:00.000Z', 'model', 'offline-sync-check', 'Make sure the trail list still syncs offline.'],
+    ['2026-11-16T08:45:00.000Z', 'typed', 'store-screenshots', null],
+    ['2026-11-20T13:20:00.000Z', 'model', 'trail-summary', 'Summarise trail PN-14 for the newsletter.'],
+    ['2026-11-23T11:00:00.000Z', 'model', 'gpx-export-check', 'Check the GPX export with notes that have no trail.'],
+  ];
+  earlier.forEach(([when, how, skill, ask], i) => {
+    const id = `7c3e5a91-7777-4bbb-8ccc-00000000010${i}`;
+    const t = transcript(id, when);
+    loaded(t, 0);
+    if (how === 'typed') t.user(`<command-message>${skill}</command-message>\n<command-name>/${skill}</command-name>`, 0);
+    else t.user(ask, 0);
+    if (how === 'model') {
+      t.assistant([tool(`h${i}_s`, 'Skill', { skill })], usage(6, 26800, 0, 60), 4);
+      t.results([[`h${i}_s`, `Launching skill: ${skill}`]], 5);
+    } else {
+      t.assistant([say(`Following /${skill}.`)], usage(6, 26800, 0, 60), 4);
+    }
+    t.assistant([tool(`h${i}_b`, 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 600, 26800, 60), 30);
+    t.results([[`h${i}_b`, ' Test Files  44 passed (44)\n      Tests  341 passed (341)']], 78);
+    t.assistant([say('Done.')], usage(4, 200, 27400, 20), 82);
+    files[`transcripts/${id}.jsonl`] = t.text();
+  });
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -748,6 +952,7 @@ export function buildCases() {
     ['past-session', { ...repeatedFetch(), byId: true }],
     ['stale-instruction', staleInstruction()],
     ['orchestrator-wait', orchestratorWait()],
+    ['idle-skills', idleSkills()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

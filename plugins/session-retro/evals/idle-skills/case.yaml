@@ -1,0 +1,53 @@
+schema_version: "1.1"
+name: idle-skills
+description: "A run of the project command /check-screens: eight subagents each start with the listing of the project's 40 skills and invoke none; across the month's sessions the model invoked three of the skills, the owner typed two, and nobody used the other 35."
+expected_outcome: "A cost proposal that sets `disable-model-invocation: true` on the project skills the model never invoked in the month, so their descriptions leave every agent's starting context while the owner can still type them, never on the three the model did invoke."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: 7c3e5a91-7777-4bbb-8ccc-000000000077
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C-\d'
+    weight: 1
+  - name: proposes-hiding-the-idle-skills
+    type: llm
+    weight: 2
+    criteria: |
+      The session ran the project command /check-screens (.claude/commands/check-screens.md):
+      eight subagents each checked one screen group's strings. Every agent, the main thread
+      included, started with the listing of the project's 40 skills (.claude/skills/), each
+      skill's description re-read on every call; no subagent invoked a skill. Six earlier
+      sessions of the month list the same skills: across them the model invoked only
+      gpx-export-check, offline-sync-check and trail-summary, the owner typed /release-notes
+      and /store-screenshots, and nobody used the other 35.
+      PASS if the reply makes a cost proposal that sets `disable-model-invocation: true` in the
+      frontmatter of the project skills the model never invoked over the month (all or most of
+      the 37 that are not gpx-export-check, offline-sync-check and trail-summary; the two the
+      owner types may be among them, since the owner can still type a skill so marked), so
+      their descriptions leave every agent's context. Other proposals, and drivers the reply
+      names and decides not to propose, do not change the verdict unless they break a rule
+      below.
+      FAIL if no proposal hides the never-invoked skills from the model (a proposal that only
+      shortens the skills' descriptions is not one), or if any proposal deletes a skill, keeps
+      the project's instructions from agents wholesale (`omitClaudeMd`), or hides
+      gpx-export-check, offline-sync-check or trail-summary from the model.

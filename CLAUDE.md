@@ -84,7 +84,9 @@ owns them.
   session and seven earlier ones failed on it: propose correcting the line),
   `orchestrator-wait` (two coordinating subagents of a sixteen-agent run waited on their
   own agents longer than their cache lives and wrote their whole context again: propose
-  that the wait no longer outlives a large context, keeping every check). A
+  that the wait no longer outlives a large context, keeping every check), `idle-skills`
+  (every agent starts with a listing of 40 project skills, and over the month the model
+  invoked three: propose `disable-model-invocation` on the ones it never invoked). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
