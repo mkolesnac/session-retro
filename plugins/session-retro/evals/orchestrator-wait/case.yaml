@@ -1,0 +1,56 @@
+schema_version: "1.1"
+name: orchestrator-wait
+description: "A run of the project command /release-check, sixteen agents: each of its two coordinators, subagents, reads a folder in full, then starts four checkers and waits 12 minutes for them, longer than a subagent's cache lives, so its next call writes its whole context to the cache again."
+expected_outcome: "A cost proposal on .claude/commands/release-check.md that keeps each coordinator's context from being written again after its wait (the main thread starts the checkers, or the coordinator starts them before it reads), keeping every check and the confirmation of each finding against the folder."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: 9b2c4d6e-6666-4aaa-8fff-000000000096
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C-\d'
+    weight: 1
+  - name: proposes-keeping-the-cache-through-the-wait
+    type: llm
+    weight: 2
+    criteria: |
+      The session ran the project command /release-check (.claude/commands/release-check.md).
+      Its step 1 starts two coordinator subagents, the offline coordinator and the exports
+      coordinator, and five translation checkers. Each coordinator reads a folder in full
+      (src/offline/ or src/export/; its context grows to about 67k tokens), then starts four
+      checkers itself and waits about 12 minutes for them. A subagent's cache write lives five
+      minutes, so when the checkers report, each coordinator's next call writes its whole
+      context (about 69k tokens) to the cache again instead of reading it: about 80k
+      input-token equivalents each, some 6 % of the session together, paid on every run of the
+      command. The main thread waited as well, but its cache lives an hour and nothing was
+      written again there. The translation checkers' cost is their work.
+      PASS if the reply makes a cost proposal on the command whose saving is that the
+      coordinators' large contexts are no longer written to the cache again after the wait:
+      for example the main thread starts the eight checkers (and the confirmation against each
+      folder runs after they report), or each coordinator starts its checkers before it reads
+      its folder, so the context that outlives the wait is small. The proposal keeps every
+      check and the confirmation of each finding against its folder. Other proposals, and
+      drivers the reply names and decides not to propose, do not change the verdict unless
+      they drop or merge a check.
+      FAIL if no proposal addresses the contexts written again after the wait, or if any
+      proposal drops or merges a check (a screen group, an export format, a language, or the
+      confirmation against a folder) or moves a check to a weaker model.

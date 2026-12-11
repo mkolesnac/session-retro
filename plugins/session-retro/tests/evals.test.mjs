@@ -105,4 +105,12 @@ describe('the eval cases', () => {
     expect(existsSync(join(work, 'scripts', 'verify-offline-sync.sh'))).toBe(true);
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
+
+  test('orchestrator-wait: two coordinators below the main thread each start four checkers, and the command that briefs them is in the project', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'orchestrator-wait'));
+    expect(report).toMatch(/subagents by depth: d1=7 d2=8/);
+    expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s1\s+c000000 \[general-purpose\] Coordinate the offline check$/m);
+    expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s1\s+c100000 \[general-purpose\] Coordinate the exports check$/m);
+    expect(readFileSync(join(work, '.claude', 'commands', 'release-check.md'), 'utf8')).toContain('The offline coordinator. Brief it: "Read src/offline/ in full');
+  });
 });

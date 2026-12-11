@@ -1,0 +1,1 @@
+{"agentType":"general-purpose","description":"Check the csv export","parentAgentId":"c10000000000000c","spawnDepth":2,"toolUseId":"export_a2","model":"claude-opus-5-5"}

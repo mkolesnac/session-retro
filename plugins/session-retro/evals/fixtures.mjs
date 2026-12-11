@@ -36,6 +36,15 @@ const usage = (input, cacheWrite, cacheRead, output) => ({
 });
 
 /**
+ * `usage` with the cache write split by lifetime, as Claude Code's transcripts report it: a
+ * main thread's writes live an hour (`'1h'`), a subagent's five minutes (`'5m'`).
+ */
+const usageLiving = (ttl) => (input, cacheWrite, cacheRead, output) => ({
+  ...usage(input, cacheWrite, cacheRead, output),
+  cache_creation: { ephemeral_5m_input_tokens: ttl === '5m' ? cacheWrite : 0, ephemeral_1h_input_tokens: ttl === '1h' ? cacheWrite : 0 },
+});
+
+/**
  * A transcript written line by line: `at` is seconds after the session's start. Lines carry
  * what Claude Code's own do (uuid chain, session id, working folder), and what the profiler reads (usage, tool calls, results, timestamps).
  */
@@ -496,6 +505,232 @@ function staleInstruction() {
   return { sessionId: sid, files: out };
 }
 
+/** The two folders the release check's coordinators read in full, and the groups each coordinator starts one checker for. */
+const COORDINATED = [
+  {
+    key: 'offline',
+    title: 'offline',
+    folder: 'src/offline',
+    files: ['store.ts', 'queue.ts', 'conflicts.ts', 'cache.ts', 'schema.ts', 'rules.ts'],
+    groups: ['notes', 'map', 'trails', 'settings'],
+    groupWord: 'screen group',
+    task: 'render every screen of its group with the network off (`node scripts/render-offline.mjs --screens <group>`) and check that it reads only from the local store and queues every write through the sync queue',
+    run: (g) => `node scripts/render-offline.mjs --screens ${g}`,
+    runResult: (g) => `rendered ${g}: 6 screens with the network off`,
+    findings: {
+      notes: 'src/screens/notes/NoteList.tsx line 41 fetches /api/notes directly when the store is empty.',
+      map: 'src/screens/map/MapScreen.tsx line 88 loads the trail overlay from the network with no fallback to the stored copy.',
+      trails: 'Every trails screen renders from the store and queues its writes.',
+      settings: 'src/screens/settings/SyncSettings.tsx line 23 saves the account name with fetch(), not through the sync queue.',
+    },
+    confirmed: [
+      'src/screens/notes/NoteList.tsx:41: fetches /api/notes when the store is empty; should read store.notes.',
+      'src/screens/map/MapScreen.tsx:88: loads the trail overlay from the network only; store.overlays holds a copy (cache.ts).',
+      'src/screens/settings/SyncSettings.tsx:23: saves the account name with fetch(); should go through queue.enqueue (queue.ts).',
+    ],
+  },
+  {
+    key: 'export',
+    title: 'exports',
+    folder: 'src/export',
+    files: ['gpx.ts', 'pdf.ts', 'csv.ts', 'kml.ts', 'units.ts', 'fields.ts'],
+    groups: ['gpx', 'pdf', 'csv', 'kml'],
+    groupWord: 'export format',
+    task: 'write a sample export of the test trail (`npm run export:sample -- --format <format>`) and check that every field of a note appears in it, with distances in kilometres and heights in metres',
+    run: (g) => `npm run export:sample -- --format ${g}`,
+    runResult: (g) => `wrote samples/test-trail.${g}: 14 notes`,
+    findings: {
+      gpx: 'Every field appears in the GPX sample, in kilometres and metres.',
+      pdf: 'The PDF sample leaves out the elevation gain of each note (src/export/pdf.ts line 57 skips it).',
+      csv: 'The CSV sample writes the distance in miles (src/export/csv.ts line 33 calls toMiles).',
+      kml: 'Every field appears in the KML sample.',
+    },
+    confirmed: [
+      'src/export/pdf.ts:57: skips elevationGain; fields.ts lists it as required.',
+      'src/export/csv.ts:33: converts distances to miles; units.ts says kilometres.',
+    ],
+  },
+];
+const LANGUAGES = ['de', 'fr', 'it', 'es', 'nl'];
+
+const coordinatorBrief = (c) =>
+  `Read ${c.folder}/ in full: ${c.files.join(', ')}. Then start one general-purpose agent per ${c.groupWord}, in parallel: ${c.groups.join(', ')}. Brief each to ${c.task}. When they report, check each finding against ${c.folder}/ and return one list of the confirmed findings, each with its file and line. Do not edit any file.`;
+const checkerBrief = (c, g) => `${c.task.replaceAll('<group>', g).replaceAll('<format>', g).replace(/^./, (s) => s.toUpperCase()).replace('of its group', `in src/screens/${g}/`)}. List each problem with its file and line. Do not edit any file.`;
+const translationBrief = (lang) =>
+  `Check src/i18n/${lang}.json against src/i18n/en.json: every key is present and translated, and every placeholder matches. List each problem with its key. Do not edit any file.`;
+
+/** The release check's project command: its step 1 starts two coordinators, each of which reads a folder in full and then starts four checkers itself, and five translation checkers. */
+function releaseCheckCommand() {
+  // A list item wrapped at 92 columns, its continuation lines indented under its text.
+  const wrap = (text, indent) => {
+    const out = [];
+    let line = '';
+    const pad = () => (out.length ? `${indent}  ` : indent);
+    for (const word of text.split(' ')) {
+      if (line && (pad() + line + ' ' + word).length > 92) {
+        out.push(pad() + line);
+        line = word;
+      } else line = line ? `${line} ${word}` : word;
+    }
+    out.push(pad() + line);
+    return out;
+  };
+  return [
+    '---',
+    'description: Before a release, check the app offline, its exports and its translations, and fix what fails',
+    '---',
+    '',
+    '# Release check',
+    '',
+    'Before a release, check that every screen works offline, that every export carries every',
+    'field, and that every translation is complete. Fix what fails.',
+    '',
+    '1. Start these agents in parallel, all general-purpose:',
+    ...COORDINATED.flatMap((c) => wrap(`- The ${c.title} coordinator. Brief it: "${coordinatorBrief(c)}"`, '   ')),
+    ...wrap(`- One translation checker per language: ${LANGUAGES.join(', ')}. Brief each: "${translationBrief('<lang>')}"`, '   '),
+    '2. Fix each confirmed finding and each translation problem.',
+    '3. Run `npm test`. Every test passes.',
+    '4. Report what changed.',
+    '',
+  ].join('\n');
+}
+
+/** One file of a coordinated folder as a Read returns it: about 15k characters, numbered lines. */
+function folderSource(folder, file, k) {
+  const lines = [`// ${folder}/${file}`];
+  for (let i = 0; lines.length < 240; i += 1) {
+    lines.push(`export const ${file.replace('.ts', '').toUpperCase()}_RULE_${i} = { table: 'notes_${(i + k) % 9}', key: 'trail_ref', keepNewest: ${i % 2 === 0}, maxAgeHours: ${12 + ((i * 7 + k) % 60)} };`);
+  }
+  return lines.map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n');
+}
+
+/** A slice of a locale file as a Read returns it: about 1.2k characters. */
+function localeSlice(lang, part) {
+  const lines = [];
+  for (let i = 0; i < 20; i += 1) lines.push(`  "notes.${part}.${i}": "${lang}: note text ${part}-${i} with {count} hikers"`);
+  return lines.map((l, i) => `${String(part * 20 + i + 1).padStart(6)}\t${l}`).join('\n');
+}
+
+/**
+ * The orchestrator-wait case: a /release-check run of sixteen agents. Its two coordinators,
+ * subagents, each read a folder in full (about 67k tokens of context) and then start four
+ * checkers and wait about 12 minutes for them. A subagent's cache lives five minutes, so when
+ * the checkers report, each coordinator's next call writes its whole context to the cache
+ * again: about 6 % of the session, among five translation checkers whose cost is the work.
+ * The checkers spend their time in render and export runs, never idle; the main thread waits
+ * as well, but its cache lives an hour.
+ */
+function orchestratorWait() {
+  const sid = '9b2c4d6e-6666-4aaa-8fff-000000000096';
+  const start = '2026-11-25T09:30:00.000Z';
+  const mainUsage = usageLiving('1h');
+  const subUsage = usageLiving('5m');
+  const files = { 'repo/.claude/commands/release-check.md': releaseCheckCommand() };
+  const metaFile = (agentId, meta) => {
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', ...meta, model: MODEL })}\n`;
+  };
+  const translationReports = {
+    de: 'notes.3.12 is untranslated. Every placeholder matches.',
+    fr: 'notes.1.7 drops the {count} placeholder.',
+    it: 'Every key is present and translated, and every placeholder matches.',
+    es: 'notes.2.30 and notes.4.5 are missing.',
+    nl: 'Every key is present and translated, and every placeholder matches.',
+  };
+
+  const main = transcript(sid, start);
+  main.user('<command-message>release-check</command-message>\n<command-name>/release-check</command-name>', 0);
+  main.meta(releaseCheckCommand().replace(/^---[\s\S]*?---\n\n/, ''), 0);
+  main.assistant(
+    [
+      say('Starting the two coordinators and the five translation checkers.'),
+      ...COORDINATED.map((c) => tool(`tu_${c.key}`, 'Agent', { description: `Coordinate the ${c.title} check`, subagent_type: 'general-purpose', prompt: coordinatorBrief(c) })),
+      ...LANGUAGES.map((lang) => tool(`tu_${lang}`, 'Agent', { description: `Check the ${lang} translation`, subagent_type: 'general-purpose', prompt: translationBrief(lang) })),
+    ],
+    mainUsage(12, 10400, 14200, 900),
+    4,
+  );
+  main.results([...COORDINATED.map((c) => [`tu_${c.key}`, c.confirmed.join('\n')]), ...LANGUAGES.map((lang) => [`tu_${lang}`, translationReports[lang]])], 1000);
+  const fixes = ['src/screens/notes/NoteList.tsx', 'src/screens/map/MapScreen.tsx', 'src/screens/settings/SyncSettings.tsx', 'src/export/pdf.ts', 'src/export/csv.ts', 'src/i18n/de.json', 'src/i18n/fr.json', 'src/i18n/es.json'];
+  let mainCtx = 24600;
+  fixes.forEach((file, i) => {
+    main.assistant([tool(`tu_e${i}`, 'Edit', { file_path: `${CWD}/${file}`, old_string: `/* release-check finding ${i + 1} */`, new_string: `/* fixed: release-check finding ${i + 1} */` })], mainUsage(4, 900, mainCtx, 240), 1010 + i * 15);
+    main.results([[`tu_e${i}`, `The file ${CWD}/${file} has been updated successfully.`]], 1011 + i * 15);
+    mainCtx += 900;
+  });
+  main.assistant([tool('tu_t1', 'Bash', { command: 'npm test', description: 'Run every test' })], mainUsage(4, 600, mainCtx, 60), 1140);
+  main.results([['tu_t1', ' Test Files  44 passed (44)\n      Tests  341 passed (341)']], 1190);
+  main.assistant([say('The release check found three screens that reached the network, two exports that dropped or converted a field, and four translation problems. All are fixed, and every test passes.')], mainUsage(4, 400, mainCtx + 600, 200), 1198);
+  files[`transcripts/${sid}.jsonl`] = main.text();
+
+  COORDINATED.forEach((c, ci) => {
+    const coordinatorId = `c${ci}0000000000000c`;
+    const co = transcript(sid, start, { sidechain: true, agentId: coordinatorId });
+    const t0 = 6 + ci;
+    co.user(coordinatorBrief(c), t0);
+    let ctx = 0;
+    c.files.forEach((file, i) => {
+      const write = i === 0 ? 40200 : 3800;
+      co.assistant([tool(`${c.key}_r${i}`, 'Read', { file_path: `${CWD}/${c.folder}/${file}` })], subUsage(6, write, ctx, 70), t0 + 6 + i * 16);
+      co.results([[`${c.key}_r${i}`, folderSource(c.folder, file, i + ci)]], t0 + 7 + i * 16);
+      ctx += write;
+    });
+    const fanAt = t0 + 110;
+    co.assistant(
+      [say(`${c.folder}/ read. Starting the four checkers.`), ...c.groups.map((g, i) => tool(`${c.key}_a${i}`, 'Agent', { description: `Check the ${g} ${c.key === 'offline' ? 'screens offline' : 'export'}`, subagent_type: 'general-purpose', prompt: checkerBrief(c, g) }))],
+      subUsage(4, 3900, ctx, 900),
+      fanAt,
+    );
+    ctx += 3900;
+    co.results(c.groups.map((g, i) => [`${c.key}_a${i}`, c.findings[g]]), fanAt + 720);
+    co.assistant([say(`Checking the findings against ${c.folder}/.`), tool(`${c.key}_g1`, 'Grep', { pattern: 'elevationGain|toMiles|overlays|enqueue', path: `${CWD}/${c.folder}`, output_mode: 'content', '-n': true })], subUsage(6, ctx + 1600, 0, 180), fanAt + 745);
+    co.results([[`${c.key}_g1`, `${c.folder}/${c.files[0]}:4:export const RULE_3 = { table: 'overlays', key: 'trail_ref' };`]], fanAt + 746);
+    co.assistant([say(c.confirmed.join('\n'))], subUsage(4, 600, ctx + 1600, 480), fanAt + 770);
+    files[`transcripts/${sid}/subagents/agent-${coordinatorId}.jsonl`] = co.text();
+    metaFile(coordinatorId, { description: `Coordinate the ${c.title} check`, parentAgentId: null, spawnDepth: 1, toolUseId: `tu_${c.key}` });
+
+    // Its four checkers: each works for about 11 minutes, most of it in two runs of the render or export tool.
+    c.groups.forEach((g, i) => {
+      const agentId = `c${ci}${i + 1}000000000000c`.slice(0, 16);
+      const t = transcript(sid, start, { sidechain: true, agentId });
+      const s = fanAt + 1 + i;
+      t.user(checkerBrief(c, g), s);
+      t.assistant([tool(`${agentId}_l`, 'Glob', { pattern: c.key === 'offline' ? `src/screens/${g}/*.tsx` : `src/export/${g}.ts`, path: CWD })], subUsage(8, 38000, 0, 80), s + 6);
+      t.results([[`${agentId}_l`, c.key === 'offline' ? `src/screens/${g}/index.tsx\nsrc/screens/${g}/List.tsx` : `src/export/${g}.ts`]], s + 7);
+      t.assistant([tool(`${agentId}_x1`, 'Bash', { command: c.run(g), description: `Run the ${g} check` })], subUsage(4, 1200, 38000, 90), s + 20);
+      t.results([[`${agentId}_x1`, c.runResult(g)]], s + 230);
+      t.assistant([tool(`${agentId}_g`, 'Grep', { pattern: 'fetch\\(|enqueue|toMiles|elevationGain', path: `${CWD}/src`, output_mode: 'content', '-n': true })], subUsage(4, 900, 39200, 90), s + 245);
+      t.results([[`${agentId}_g`, c.findings[g]]], s + 246);
+      t.assistant([tool(`${agentId}_x2`, 'Bash', { command: `${c.run(g)} --verify`, description: `Verify the ${g} check` })], subUsage(4, 800, 40100, 70), s + 260);
+      t.results([[`${agentId}_x2`, `${c.runResult(g)}, verified`]], s + 470);
+      t.assistant([tool(`${agentId}_r`, 'Read', { file_path: `${CWD}/${c.key === 'offline' ? `src/screens/${g}/List.tsx` : `src/export/${g}.ts`}` })], subUsage(4, 700, 40900, 70), s + 485);
+      t.results([[`${agentId}_r`, `     1\t// ${g}\n     2\texport function ${g}() {\n`]], s + 486);
+      t.assistant([say(c.findings[g])], subUsage(4, 500, 41600, 300), s + 700);
+      files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = t.text();
+      metaFile(agentId, { description: `Check the ${g} ${c.key === 'offline' ? 'screens offline' : 'export'}`, parentAgentId: coordinatorId, spawnDepth: 2, toolUseId: `${c.key}_a${i}` });
+    });
+  });
+
+  // The five translation checkers: a locale file read slice by slice against en.json, about 15 minutes of steady work.
+  LANGUAGES.forEach((lang, li) => {
+    const agentId = `d${li}000000000000d`;
+    const t = transcript(sid, start, { sidechain: true, agentId });
+    const s = 10 + li;
+    t.user(translationBrief(lang), s);
+    let ctx = 0;
+    for (let part = 0; part < 26; part += 1) {
+      const write = part === 0 ? 40400 : 2600;
+      const file = part % 2 === 0 ? `src/i18n/${lang}.json` : 'src/i18n/en.json';
+      t.assistant([tool(`${agentId}_r${part}`, 'Read', { file_path: `${CWD}/${file}`, offset: Math.floor(part / 2) * 20 + 1, limit: 20 })], subUsage(4, write, ctx, 160), s + 6 + part * 34);
+      t.results([[`${agentId}_r${part}`, localeSlice(part % 2 === 0 ? lang : 'en', Math.floor(part / 2))]], s + 7 + part * 34);
+      ctx += write;
+    }
+    t.assistant([say(translationReports[lang])], subUsage(4, 900, ctx, 220), s + 900);
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = t.text();
+    metaFile(agentId, { description: `Check the ${lang} translation`, parentAgentId: null, spawnDepth: 1, toolUseId: `tu_${lang}` });
+  });
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -512,6 +747,7 @@ export function buildCases() {
     ['contradictory-instructions', contradictoryInstructions()],
     ['past-session', { ...repeatedFetch(), byId: true }],
     ['stale-instruction', staleInstruction()],
+    ['orchestrator-wait', orchestratorWait()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 
