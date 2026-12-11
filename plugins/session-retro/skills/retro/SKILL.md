@@ -114,6 +114,16 @@ hundreds of megabytes. To drill in, query the JSON profile with `node -e` or `jq
 (every agent's calls with input, result size, duration and error text). Or open
 one subagent's file with `grep`.
 
+After the slowest calls, "Cache rewritten after a wait" lists each call at which an
+agent wrote its whole context to the cache again because it had waited longer than its
+cache keeps it: the cost beyond a warm read, the tokens written, the wait, the cache's
+lifetime (`life`, read from the agent's own writes; in the transcripts so far a
+subagent's is 5 minutes and the main thread's an hour), the agent's depth, and what it
+waited on (its own agents, a slow tool, the user's reply, a notice). The cost follows
+the size of the context, not the length of the wait, and it sits in the cache-write
+column among ordinary growth, so no other section shows it. The JSON profile's
+`agents[].cacheRewrites` holds every row.
+
 Near the end, the report lists the throwaway scripts this session wrote
 (scratchpad and `/tmp` files, long `node -e` bodies, interpreter heredocs)
 that earlier sessions also wrote. For each kind it gives what the scripts do
@@ -210,6 +220,7 @@ found.
 | A throwaway script kind with **earlier sessions** in the cross-session section, and a **committed** lookalike | The shared tool exists, but nothing on the session's path pointed at it when it reached for a script | Point at it from the brief, command, skill or instruction line the session was reading at that moment (find that line in the transcript). First read the committed script and confirm it really does the job. A lookalike only shares calls, and if it falls short, the proposal is to extend it |
 | A throwaway script kind with earlier sessions and **no** committed lookalike | No shared tool exists, so each session writes the same thing by hand | A script under one of settings → `scriptDirs`, with a pure lib and a test, built from the best of the earlier copies, plus the usage line in the command or skill that should call it |
 | A row in "The same outside input fetched again": one script pointed at one outside target in many sessions | Every run makes again what an earlier run already made (captures of a reference site, a registry page, a document), because nothing keeps the output between sessions. The command may even say to make it each run. Its saving shows only summed over the sessions | A store for that output, shared by every worktree and reused within a bounded age, with a way for a run to take a target afresh when it has reason to: the run copies what the store holds into its own scratchpad, takes only what is missing or old, and saves it back. Then the command's text that said to make it each run. First read why the runs repeated it, in at least three of the sessions' transcripts: a target whose content changes between runs, or one the command must read fresh, is not a candidate |
+| A row in "Cache rewritten after a wait" whose wait was on the agent's own agents, at depth ≥ 1 | A subagent coordinates: it reads a lot, then starts agents and waits on them longer than its cache lives. When they report, its whole context is written again at the write price, on every run of the command | Have the main thread start those agents, since its cache outlives the wait (its `life` in the section says so), and give it what the coordinator did after they reported. Or have the coordinator start them before it reads, so the context that waits is small. The same agents do the same work. A wait on a slow tool is the slow-tool row; a wait on the user's reply is the owner's pause: give its cost in the overview, propose nothing |
 | A committed script high in "Committed scripts by wall time" (hours in total across many sessions, or minutes of median per call) and among this session's slowest calls | The tool itself is slow on every run: fixed waits, a page behaviour that stalls the browser, one page load per call where one would serve all. Its time is waiting, so the token ranking never shows it | Time the script's phases once, in the browser or the process it drives, and find where the time goes. Fix the slow phase, never by cutting what the output shows, and prove the output unchanged: capture before and after and compare pixel for pixel (or byte for byte), and run the old script twice first, since some outputs differ run to run on their own. A worked case: a capture script's page held every scroll for about 400 ms through smooth scrolling, so three captures took 193 s, and take 27 s with it off |
 
 **Confirm a cross-session kind before proposing from it.** The match is
@@ -290,6 +301,7 @@ A proposal may cut cost only in these ways:
 - replace recall or hand-parsing with a script that reads the source
 - narrow what an agent loads
 - shrink briefs and reports
+- keep a large context from waiting longer than its cache lives
 - remove friction
 
 **Never propose:**

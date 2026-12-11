@@ -135,6 +135,11 @@ export function profileTranscript(lines) {
   let promptWaitMs = 0;
   const commands = [];
   const instructionFiles = new Map(); // path → { path, kind, chars }, the last size loaded
+  // One entry per model call, for the cache rewrites: when it ended, when its input arrived, what it wrote.
+  const turnLog = [];
+  const turnById = new Map();
+  let lastInputTs = null;
+  let pendingAfter = null; // 'human' or 'notice': a prompt that arrived since the last call
 
   for (const line of lines) {
     const o = typeof line === 'string' ? parseLine(line) : line;
@@ -171,8 +176,17 @@ export function profileTranscript(lines) {
         const ctx = b.input + b.cacheWrite5m + b.cacheWrite1h + b.cacheRead;
         contextSum += ctx;
         if (ctx > maxContext) maxContext = ctx;
+        const turn = { at: Number.isFinite(ts) ? ts : null, requestAt: lastInputTs ?? (Number.isFinite(ts) ? ts : null), cacheWrite5m: b.cacheWrite5m, cacheWrite1h: b.cacheWrite1h, context: ctx, tools: [], after: pendingAfter };
+        turnLog.push(turn);
+        turnById.set(m.id, turn);
+        lastInputTs = null;
+        pendingAfter = null;
       }
+      // One response spans several lines: it ended with the last of them.
+      const turn = m.id ? turnById.get(m.id) : null;
+      if (turn && Number.isFinite(ts) && (turn.at === null || ts > turn.at)) turn.at = ts;
       for (const block of Array.isArray(m.content) ? m.content : []) {
+        if (block?.type === 'tool_use' && turn) turn.tools.push(block.name);
         if (block?.type === 'tool_use' && block.id && !calls.has(block.id)) {
           calls.set(block.id, {
             id: block.id,
@@ -190,6 +204,7 @@ export function profileTranscript(lines) {
 
     if (o.type === 'user' && o.message) {
       const content = o.message.content;
+      if (Number.isFinite(ts)) lastInputTs = ts;
       if (!o.isMeta) {
         const text = promptText(content);
         if (text) {
@@ -198,6 +213,7 @@ export function profileTranscript(lines) {
           // A background task's notice or another agent's message arrives as a prompt too: the
           // time before it was spent waiting on that, not on the user.
           const human = o.origin?.kind ? o.origin.kind === 'human' : !/^\s*<task-notification>/.test(text);
+          if (turnLog.length) pendingAfter = human || pendingAfter === 'human' ? 'human' : 'notice';
           if (human && lastAssistantTs !== null && Number.isFinite(ts)) promptWaitMs += Math.max(ts - lastAssistantTs, 0);
           lastAssistantTs = null;
           const name = human ? commandName(text) : null;
@@ -240,7 +256,48 @@ export function profileTranscript(lines) {
     promptWaitMs,
     commands: commands.filter((c) => !c.local),
     instructionFiles: [...instructionFiles.values()],
+    cacheRewrites: findCacheRewrites(turnLog),
   };
+}
+
+// ── A cache that expired while the agent waited ──────────────────────────────
+
+/** How long an agent's cache keeps its context after the last call that wrote or read it, by the lifetime its writes carry. */
+export const CACHE_LIFETIME_MS = { '5m': 5 * 60_000, '1h': 60 * 60_000 };
+
+/**
+ * The calls at which an agent wrote its context to the cache again after a wait longer than
+ * the cache lives: the wait between the end of one call and the input that started the next
+ * (a tool's result, a person's reply, a notice) is longer than the lifetime its writes carry,
+ * and the next call writes at least `minShare` of the context the call before had, and at
+ * least `minTokens`. `turns` is `profileTranscript`'s turn log, in order: `{ at, requestAt,
+ * cacheWrite5m, cacheWrite1h, context, tools, after }`. The lifetime is the agent's own: an
+ * hour when most of what it wrote lived an hour, five minutes otherwise. `extra` is what the
+ * rewrite cost beyond reading the same tokens from a warm cache, in input-token equivalents.
+ */
+export function findCacheRewrites(turns, { minShare = 0.5, minTokens = 10_000 } = {}) {
+  const w5 = turns.reduce((s, t) => s + t.cacheWrite5m, 0);
+  const w1h = turns.reduce((s, t) => s + t.cacheWrite1h, 0);
+  const lifetime = w1h > w5 ? '1h' : '5m';
+  const out = [];
+  for (let i = 1; i < turns.length; i++) {
+    const prev = turns[i - 1];
+    const t = turns[i];
+    if (prev.at === null || t.requestAt === null) continue;
+    const waitMs = t.requestAt - prev.at;
+    const written = t.cacheWrite5m + t.cacheWrite1h;
+    if (waitMs <= CACHE_LIFETIME_MS[lifetime] || written < minTokens || written < minShare * prev.context) continue;
+    out.push({
+      at: t.at,
+      waitMs,
+      lifetime,
+      written,
+      extra: Math.round(t.cacheWrite5m * (COST_WEIGHTS.cacheWrite5m - COST_WEIGHTS.cacheRead) + t.cacheWrite1h * (COST_WEIGHTS.cacheWrite1h - COST_WEIGHTS.cacheRead)),
+      waitedOn: t.after === 'human' ? 'reply' : t.after === 'notice' ? 'notice' : 'calls',
+      tools: prev.tools,
+    });
+  }
+  return out;
 }
 
 /** The slash command a prompt ran (`/check-feed`, `/session-retro:retro`), or null. */

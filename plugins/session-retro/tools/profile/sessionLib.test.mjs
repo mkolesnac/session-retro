@@ -6,6 +6,7 @@ import {
   classifyCommand,
   commandName,
   errorKeyText,
+  findCacheRewrites,
   findErrorLoops,
   findRepeatedErrors,
   findRepeats,
@@ -143,6 +144,65 @@ describe('profileTranscript', () => {
       { path: '/hike/CLAUDE.md', kind: 'Project', chars: 120 },
       { path: '/home/u/.claude/CLAUDE.md', kind: 'User', chars: 10 },
     ]);
+  });
+});
+
+describe('cache rewritten after a wait', () => {
+  const at = (min) => new Date(Date.parse('2025-03-04T10:00:00Z') + min * 60_000).toISOString();
+  const call = (id, min, u, content = [{ type: 'text', text: 'x' }]) =>
+    JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id, model: 'model-large', usage: u, content } });
+  const living = (ttl, write, read) => ({ input_tokens: 4, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: 50, cache_creation: { ephemeral_5m_input_tokens: ttl === '5m' ? write : 0, ephemeral_1h_input_tokens: ttl === '1h' ? write : 0 } });
+  const result = (id, min) => JSON.stringify({ type: 'user', timestamp: at(min), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] } });
+  const spawn = (n) => Array.from({ length: n }, (_, i) => ({ type: 'tool_use', id: `a${i}`, name: 'Agent', input: {} }));
+
+  it('finds a subagent that waited on its agents longer than its 5-minute cache and wrote its context again', () => {
+    const p = profileTranscript([
+      call('m1', 0, living('5m', 60000, 0)),
+      call('m2', 1, living('5m', 2000, 60000), spawn(3)),
+      result('a0', 13),
+      call('m3', 13.2, living('5m', 63000, 0)),
+    ]);
+    expect(p.cacheRewrites).toEqual([{ at: Date.parse(at(13.2)), waitMs: 12 * 60_000, lifetime: '5m', written: 63000, extra: Math.round(63000 * 1.15), waitedOn: 'calls', tools: ['Agent', 'Agent', 'Agent'] }]);
+  });
+
+  it('counts the wait to the input that started the call, not to the end of the call, and from the last line of the response before it', () => {
+    const p = profileTranscript([
+      call('m1', 0, living('5m', 60000, 0)),
+      call('m1', 2, living('5m', 60000, 0), spawn(1)),
+      result('a0', 6.5),
+      call('m2', 9, living('5m', 61000, 0)),
+    ]);
+    expect(p.cacheRewrites).toEqual([]);
+  });
+
+  it('reads an hour-long lifetime from the agent\'s own writes, so a 20-minute wait is no rewrite there', () => {
+    const p = profileTranscript([
+      call('m1', 0, living('1h', 60000, 0)),
+      call('m2', 1, living('1h', 2000, 60000), spawn(2)),
+      result('a0', 21),
+      call('m3', 21.1, living('1h', 1500, 62000)),
+    ]);
+    expect(p.cacheRewrites).toEqual([]);
+  });
+
+  it('names the user\'s reply as what an expired main-thread cache waited on', () => {
+    const p = profileTranscript([
+      call('m1', 0, living('1h', 50000, 0)),
+      JSON.stringify({ type: 'user', timestamp: at(130), origin: { kind: 'human' }, message: { role: 'user', content: 'and now the export' } }),
+      call('m2', 130.1, living('1h', 51000, 0)),
+    ]);
+    expect(p.cacheRewrites).toHaveLength(1);
+    expect(p.cacheRewrites[0]).toMatchObject({ waitedOn: 'reply', lifetime: '1h', extra: Math.round(51000 * 1.9) });
+  });
+
+  it('leaves out a long wait after which the call wrote only a little: the cache held, or the context is small', () => {
+    const turns = [
+      { at: 0, requestAt: 0, cacheWrite5m: 60000, cacheWrite1h: 0, context: 60000, tools: [], after: null },
+      { at: 60_000, requestAt: 60_000, cacheWrite5m: 2000, cacheWrite1h: 0, context: 62000, tools: ['Bash'], after: null },
+      { at: 900_000, requestAt: 890_000, cacheWrite5m: 20000, cacheWrite1h: 0, context: 62000, tools: [], after: null },
+    ];
+    expect(findCacheRewrites(turns)).toEqual([]);
+    expect(findCacheRewrites([{ ...turns[0], context: 8000, cacheWrite5m: 8000 }, { ...turns[2], cacheWrite5m: 8000, context: 8000 }])).toEqual([]);
   });
 });
 

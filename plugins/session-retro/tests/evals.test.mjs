@@ -106,11 +106,15 @@ describe('the eval cases', () => {
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 
-  test('orchestrator-wait: two coordinators below the main thread each start four checkers, and the command that briefs them is in the project', () => {
+  test('orchestrator-wait: the profile shows both coordinators\' caches written again after a 12-minute wait on their agents, and the command that briefs them is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'orchestrator-wait'));
     expect(report).toMatch(/subagents by depth: d1=7 d2=8/);
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s1\s+c000000 \[general-purpose\] Coordinate the offline check$/m);
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s1\s+c100000 \[general-purpose\] Coordinate the exports check$/m);
     expect(readFileSync(join(work, '.claude', 'commands', 'release-check.md'), 'utf8')).toContain('The offline coordinator. Brief it: "Read src/offline/ in full');
+    const rewrites = section(report, 'Cache rewritten after a wait');
+    expect(rewrites).toMatch(/^## Cache rewritten after a wait longer than it lives \(2, /);
+    for (const who of ['Coordinate the offline check', 'Coordinate the exports check']) expect(rewrites).toMatch(new RegExp(`12m\\s+5m\\s+1\\s+4× Agent\\s+.*${who}`));
+    for (const name of ['clean-session', 'guard-trap', 'stale-instruction']) expect(section(profileCase(cases.find((c) => c.name === name)).report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
   });
 });

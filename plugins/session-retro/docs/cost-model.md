@@ -34,9 +34,22 @@ A cost proposal cuts cost only by one of these, and only where the quality of wh
 - replacing recall or hand-parsing with a script that reads the source;
 - narrowing what an agent loads;
 - shrinking briefs and reports;
+- keeping a large context from waiting longer than its cache lives;
 - removing friction (refusals, reruns, failing calls).
 
 Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality.
+
+## A wait longer than the cache lives
+
+The cache keeps an agent's context for a while after each call that writes or reads it:
+five minutes or an hour, by the lifetime its writes carry. In the transcripts so far a
+subagent's writes live five minutes and the main thread's an hour. When the agent waits
+longer than that (on agents it started, a slow tool, a person) its next call writes the
+whole context to the cache again, at 1.25× or 2×, where a warm read would have cost 0.1×.
+The cost follows the size of the context, not the length of the wait, and it recurs on
+every run that waits the same way. The usual case is a subagent that reads a lot and
+then waits on agents of its own: the same agents started by the main thread, or started
+before the reading, do the same work while no large context waits.
 
 ## Durations are wall time
 

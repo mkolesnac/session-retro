@@ -435,6 +435,29 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
     for (const c of slow) say(`${fmtDur(c.durationMs).padStart(5)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
   }
 
+  // A wait longer than the agent's cache keeps its context: the next call writes all of it
+  // again at the write price. Its cost sits in the cache-write column among ordinary growth,
+  // so no other section shows it, and it recurs on every run that waits the same way.
+  const rewrites = agents.flatMap((a) => a.cacheRewrites.map((r) => ({ ...r, agent: a }))).sort((x, y) => y.extra - x.extra);
+  const extra = rewrites.reduce((s, r) => s + r.extra, 0);
+  say(`\n## Cache rewritten after a wait longer than it lives (${rewrites.length}${rewrites.length ? `, ${fmtK(extra)} beyond warm reads, ${pct(extra)} of cost` : ''})`);
+  if (!rewrites.length) say('none');
+  else {
+    say("life = how long the agent's cache keeps its context after its last call, from its own writes; extra = the write price paid again, minus the read it replaced");
+    say(' extra  written   wait  life  depth  waited on               agent');
+    const waitedOn = (r) => {
+      if (r.waitedOn === 'reply') return "the user's reply";
+      if (r.waitedOn === 'notice') return 'a notice';
+      const n = new Map();
+      for (const t of r.tools) n.set(t, (n.get(t) ?? 0) + 1);
+      return [...n.entries()].map(([t, k]) => (k > 1 ? `${k}× ${t}` : t)).join(', ') || '—';
+    };
+    for (const r of rewrites.slice(0, top)) {
+      say(`${fmtK(r.extra).padStart(6)}  ${fmtK(r.written).padStart(7)}  ${fmtDur(r.waitMs).padStart(5)}  ${r.lifetime.padStart(4)}  ${String(r.agent.depth).padStart(5)}  ${clip(waitedOn(r), 22).padEnd(22)}  ${label.get(r.agent.id)}`);
+    }
+    if (rewrites.length > top) say(`… ${rewrites.length - top} more in the JSON profile (agents[].cacheRewrites)`);
+  }
+
   const big = allCalls.filter((c) => c.resultChars).sort((x, y) => y.resultChars - x.resultChars).slice(0, top);
   if (big.length) {
     say('\n## Largest tool results');
