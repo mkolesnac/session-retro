@@ -58,8 +58,10 @@ export function openingCommand(main) {
  *   endedAt  when the session ended (ms); the last transcript line's time when not given
  *   noted    whether the watcher kept a note about it
  *   roots    the project's roots (main tree, worktrees), to which instruction file paths are made relative
+ *   backfill whether `session-retro ledger backfill` added it, after the session ended, in
+ *            place of the watcher (so no note was ever considered)
  */
-export function entryFor(profile, { endedAt = null, noted = false, roots = [], home = homedir() } = {}) {
+export function entryFor(profile, { endedAt = null, noted = false, roots = [], home = homedir(), backfill = false } = {}) {
   const agents = profile.agents ?? [];
   const main = agents.find((a) => a.id === 'main') ?? agents[0] ?? {};
   const first = Math.min(...agents.map((a) => a.firstTs ?? Infinity));
@@ -91,6 +93,7 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
     signals: signalsOf(profile).map(({ kind, text }) => ({ kind, text })),
     noted: Boolean(noted),
     ranRetro: ranTheRetro(agents),
+    ...(backfill ? { backfill: true } : {}),
   };
 }
 
@@ -159,6 +162,26 @@ export function byCommand(entries, { minSessions = 1 } = {}) {
 
 /** The entries that ended within the last `days` days of `now`. */
 export const since = (entries, days, now = Date.now()) => entries.filter((e) => now - Date.parse(e.endedAt) <= days * 864e5);
+
+/**
+ * The sessions a backfill profiles: those whose transcript changed in the last `days` days,
+ * not yet in the ledger, and not the session the backfill runs in (it has not ended). Oldest
+ * first, so the ledger's lines keep the order the sessions ended in.
+ *   sessions  [{ id, mtimeMs }], one per main-thread transcript
+ */
+export function backfillCandidates(sessions, { inLedger = new Set(), current = null, days = 30, now = Date.now() } = {}) {
+  return sessions
+    .filter((s) => now - s.mtimeMs <= days * 864e5 && !inLedger.has(s.id) && s.id !== current)
+    .sort((a, b) => a.mtimeMs - b.mtimeMs)
+    .map((s) => s.id);
+}
+
+/**
+ * The line a session that asked for quiet (`/session-retro:quiet`) leaves when it ends: no
+ * profile, only its id, so that a backfill does not add it later. The report leaves it out.
+ * If the session is resumed and ends again, its full line replaces this one.
+ */
+export const quietEntry = (session, endedAt = Date.now()) => ({ v: LEDGER_VERSION, session, endedAt: new Date(endedAt).toISOString(), quiet: true });
 
 /** An entry as one line of the ledger file. */
 export const ledgerLine = (entry) => `${JSON.stringify(entry)}\n`;

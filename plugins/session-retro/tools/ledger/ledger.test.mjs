@@ -3,14 +3,15 @@
  * table per command, one command's sessions, --json, an empty ledger and wrong usage.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
 
+import { EVALS_DIR } from '../../evals/fixtures.mjs';
 import { projectSlug } from '../../lib/projectRoot.mjs';
 import { BIN, cleanup, git, tempDir } from '../../tests/helpers.mjs';
-import { ledgerLine } from './ledgerLib.mjs';
+import { ledgerLine, quietEntry } from './ledgerLib.mjs';
 
 afterAll(cleanup);
 
@@ -94,5 +95,52 @@ describe('session-retro ledger', () => {
     expect(run(['--days', '0']).status).toBe(2);
     expect(run(['--nope']).status).toBe(2);
     expect(run(['--command']).status).toBe(2);
+    expect(run(['backfill', '--days', 'x']).status).toBe(2);
+    expect(run(['backfill', '--nope']).status).toBe(2);
+  });
+});
+
+describe('session-retro ledger backfill', () => {
+  const FETCH = 'a1e0b2c3-1111-4aaa-8aaa-0000000000a1';
+
+  /** The repeated-fetch eval case's project, scaffolded as an eval run scaffolds it. */
+  function fixtureProject() {
+    const work = tempDir('sr-backfill-');
+    const s = spawnSync('bash', [join(EVALS_DIR, 'repeated-fetch', 'scaffold.sh')], { cwd: work, encoding: 'utf8' });
+    expect(s.status, s.stderr).toBe(0);
+    git(['init', '-q', '-b', 'main'], work);
+    const home = tempDir('sr-backfill-home-');
+    const env = { ...process.env, HOME: home, TMPDIR: tempDir('sr-backfill-tmp-'), SESSION_RETRO_PROJECTS_DIR: join(work, '.transcripts'), CLAUDE_CODE_SESSION_ID: 'the-test-s-own' };
+    for (const k of ['SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    const ledger = join(home, '.cache', 'session-retro', projectSlug(work), 'ledger.jsonl');
+    const run = (args, extra = {}) => spawnSync(BIN, ['ledger', ...args], { cwd: work, env: { ...env, ...extra }, encoding: 'utf8' });
+    return { run, ledger };
+  }
+
+  test('adds the earlier sessions not in the ledger, once, marked as backfilled', () => {
+    const { run, ledger } = fixtureProject();
+    const r = run(['backfill']);
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('Added 1 session(s) from the last 30 days');
+    const lines = readFileSync(ledger, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ session: FETCH, backfill: true, noted: false, command: '/check-feed' });
+    expect(lines[0].signals[0].kind).toBe('repeated-fetch');
+    expect(run(['backfill']).stdout).toContain('Added 0 session(s)');
+    expect(run(['--command', 'check-feed']).stdout).toContain(FETCH);
+  });
+
+  test('leaves out a session that asked for quiet, and the report does not count it', () => {
+    const { run, ledger } = fixtureProject();
+    mkdirSync(dirname(ledger), { recursive: true });
+    writeFileSync(ledger, ledgerLine(quietEntry(FETCH)));
+    expect(run(['backfill']).stdout).toContain('Added 0 session(s)');
+    expect(run([]).stdout).toContain('The session ledger has no sessions yet');
+  });
+
+  test('leaves out the session it runs in, which has not ended', () => {
+    const { run, ledger } = fixtureProject();
+    expect(run(['backfill'], { CLAUDE_CODE_SESSION_ID: FETCH }).stdout).toContain('Added 0 session(s)');
+    expect(existsSync(ledger)).toBe(false);
   });
 });

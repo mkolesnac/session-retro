@@ -116,7 +116,25 @@ Each line records:
 
 The ledger is a file in the JSON Lines format (one JSON object per line) at `~/.cache/session-retro/<project slug>/ledger.jsonl`. The project slug is the main checkout's path with every character that is not a letter or a digit replaced by `-`, so sessions started in the project's git worktrees go into the same ledger. A session that you resume and that ends again gets a new line, which replaces its earlier one, because its new profile covers the whole session. The ledger is never trimmed, and a line is usually under one kilobyte.
 
-The ledger can be deleted at any time, but its history is lost, and it starts again with the next session that ends.
+#### Adding earlier sessions
+
+The watcher adds only the sessions that end while it is installed and on. A new ledger therefore starts empty, and the comparison in "Cost per slash command" needs 6 sessions of one slash command before it shows a change. The project's earlier sessions can be added to the ledger after the fact, from their transcripts. This is called a backfill.
+
+To backfill, ask Claude to backfill the session ledger. Claude runs `session-retro ledger backfill`, which profiles each of the project's sessions not yet in the ledger whose transcript changed in the last 30 days, oldest first, and adds a line for each. The project's sessions include those started in its git worktrees. To reach further back, ask for a number of days: Claude adds `--days <n>`. Claude Code itself deletes transcripts older than its `cleanupPeriodDays` setting (30 days unless you changed it), so a backfill cannot reach further back than that.
+
+A backfill leaves out:
+
+- the sessions already in the ledger, so running it twice adds only what is new;
+- the sessions in which you typed `/session-retro:quiet`;
+- the session it runs in, which has not ended yet.
+
+A session still open in another window is added with what it has done so far, and its line is replaced by the watcher's when it ends. Sessions that ended while the watcher was off are added: the backfill is your request, not the watcher's.
+
+A backfill makes no model call, and Claude reads only its short summary of what it added, so it costs a few lines' worth of tokens. It reads every transcript it adds, so on a long history it can take minutes, during which Claude waits for it. A backfilled line holds the same fields as the watcher's, measured from the transcript, including the instruction files at the size they had in that session, so the report treats both alike. It carries the field `"backfill": true`, and it never has a note, because no note was considered for it.
+
+#### Deleting the ledger
+
+The ledger can be deleted at any time, but its history is lost. It starts again with the next session that ends, or with a backfill.
 
 ### Cost per slash command
 
@@ -148,8 +166,8 @@ Two more options narrow the report. `--days <n>` keeps only the sessions that en
 
 The watcher is on by default. Two switches turn it off:
 
-- **For one session:** type `/session-retro:quiet` in that session. When it ends, it is not profiled, gets no note and gets no line in the session ledger. This cannot be undone in that session. The next session is watched as usual. If you resume the quiet session later and it ends again, it is watched again like any other session: its profile then covers the whole session, and it can get a note and gets a line in the ledger. The notes about earlier sessions are not affected.
-- **Everywhere:** turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project. It is not one of the project's settings in `session-retro.json`. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends, no line is added to the session ledger, and no note is shown when a session starts. Notes and ledger lines kept before you turned it off stay. If you turn the option on again, they are shown at the next start, unless they are older than 14 days by then. A change to the option applies from the next session on.
+- **For one session:** type `/session-retro:quiet` in that session. When it ends, it is not profiled and gets no note. The session ledger records only that it was quiet, so neither the ledger's report nor a backfill counts it. This cannot be undone in that session. The next session is watched as usual. If you resume the quiet session later and it ends again, it is watched again like any other session: its profile then covers the whole session, and it can get a note and gets a line in the ledger. The notes about earlier sessions are not affected.
+- **Everywhere:** turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project. It is not one of the project's settings in `session-retro.json`. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends, the watcher adds no line to the session ledger, and no note is shown when a session starts. A backfill you ask for still adds those sessions later. Notes and ledger lines kept before you turned it off stay. If you turn the option on again, they are shown at the next start, unless they are older than 14 days by then. A change to the option applies from the next session on.
 
 The retro itself does not depend on the watcher: `/session-retro:retro` works with the watcher on or off.
 
@@ -168,7 +186,7 @@ The settings are described in [`plugins/session-retro/docs/settings.md`](plugins
 
 ## The skills and the commands
 
-You start the skills. Claude runs the commands: the skill calls them, except `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
+You start the skills. Claude runs the commands, when a skill calls them or when you ask Claude for what a command does, such as the ledger's report. The one exception is `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
 
 | Name | What it does |
 | --- | --- |
@@ -178,7 +196,8 @@ You start the skills. Claude runs the commands: the skill calls them, except `se
 | `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |
 | `session-retro config show` | Prints the settings in effect, with paths made absolute and defaults marked. `--json` prints them as data. |
 | `session-retro watch` | The session watcher's command, which the plugin's hooks call when a session ends and when one starts (see "The session watcher"). Nobody calls it by hand. |
-| `session-retro ledger` | Prints, for each slash command that opened sessions, the medians of their cost and time and how these changed, from the session ledger (see "Cost per slash command"). `--command <name>` lists the sessions of one slash command instead, `--days <n>` keeps the last n days, `--min-sessions <n>` hides the slash commands with fewer sessions, and `--json` prints it as data. |
+| `session-retro ledger` | Prints, for each slash command that opened sessions, the medians of their cost and time and how these changed, from the session ledger (see "Cost per slash command"). `--command <name>` lists the sessions of one slash command instead, `--days <n>` keeps only the sessions that ended in the last n days, `--min-sessions <n>` hides the slash commands with fewer sessions, and `--json` prints it as data. |
+| `session-retro ledger backfill` | Adds the project's earlier sessions to the session ledger (see "Adding earlier sessions"). It reaches 30 days back by default; with `--days <n>` it reaches n days back. |
 | `session-retro docs path <name>` | Prints the path of one of the plugin's docs (`settings`, `instructions`, `cost-model`). |
 | `session-retro help` | Lists the commands and prints the plugin's root folder. |
 

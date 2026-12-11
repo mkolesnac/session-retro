@@ -20,19 +20,36 @@
  *                       sessions opened by a plain message
  *   --json              the same as data
  *
+ *   session-retro ledger backfill [--days <n>]
+ *
+ *   profiles the project's earlier sessions that are not in the ledger yet, those whose
+ *   transcript changed in the last n days (default 30), oldest first, and adds a line for
+ *   each, marked `backfill: true`. The watcher only records sessions that end while it is
+ *   on, so without a backfill the ledger starts empty. The session it runs in is left out:
+ *   it has not ended. It keeps no notes. It reads every transcript it profiles, so on a long
+ *   history it takes minutes; it prints its progress on stderr and what it added on stdout.
+ *
  * Cost is in input-token equivalents, as in `session-retro profile`. Active time is wall time
  * minus the time spent waiting on the user. A command's change compares the median of its
  * latest third of sessions with that of its earliest third (rounded down), from 6 sessions on.
  *
- * Reads only the ledger: no model call, no transcript. Runs in the project's directory.
+ * The report reads only the ledger; the backfill reads transcripts. Neither makes a model
+ * call. Runs in the project's directory.
  *
- * Exit codes: 0 done (an empty ledger included), 2 used wrongly.
+ * Exit codes: 0 done (an empty ledger included, and a backfill in which some sessions could
+ * not be profiled, which it lists), 2 used wrongly.
  */
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { projectContext } from '../../lib/projectRoot.mjs';
-import { byCommand, LEDGER_FILE, parseLedger, since } from './ledgerLib.mjs';
+import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
+import { sessionFiles } from '../../lib/transcripts.mjs';
+import { backfillCandidates, byCommand, entryFor, LEDGER_FILE, ledgerLine, parseLedger, since } from './ledgerLib.mjs';
+
+const PROFILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'profile', 'profile.mjs');
 
 function die(msg) {
   console.error(`session-retro ledger: ${msg}`);
@@ -71,10 +88,51 @@ function parseArgs(argv) {
   return opts;
 }
 
+/** `backfill`: profiles the earlier sessions not in the ledger and adds them. */
+function backfill(argv) {
+  let days = 30;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== '--days') die(`unknown argument "${argv[i]}" for backfill (--days <n>)`);
+    days = Number(argv[++i]);
+    if (!Number.isInteger(days) || days < 1) die('--days takes a whole number of at least 1');
+  }
+  const ctx = projectContext(process.cwd(), process.env);
+  const path = join(ctx.userStateDir, LEDGER_FILE);
+  const inLedger = new Set((existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : []).map((e) => e.session));
+  const sessions = sessionFiles(ctx.transcriptDirs.filter((d) => existsSync(d))).map((s) => ({ id: s.id, mtimeMs: s.stat.mtimeMs }));
+  const ids = backfillCandidates(sessions, { inLedger, current: process.env.CLAUDE_CODE_SESSION_ID ?? null, days });
+  const env = { ...process.env };
+  delete env.SESSION_RETRO_SESSION_ID;
+  delete env.EVAL_SESSION_RETRO_SESSION_ID;
+  const roots = projectRoots(ctx);
+  const failed = [];
+  let added = 0;
+  mkdirSync(ctx.userStateDir, { recursive: true });
+  ids.forEach((id, i) => {
+    process.stderr.write(`session-retro ledger backfill: ${i + 1}/${ids.length} ${id}\n`);
+    const r = spawnSync(process.execPath, [PROFILE, '--session', id], { cwd: process.cwd(), env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) {
+      failed.push({ id, reason: (r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n')[0] });
+      return;
+    }
+    const profile = JSON.parse(readFileSync(join(tmpdir(), 'session-retro', `${id}.json`), 'utf8'));
+    appendFileSync(path, ledgerLine(entryFor(profile, { roots, backfill: true })));
+    added++;
+  });
+  console.log(`Added ${added} session(s) from the last ${days} days to the session ledger (${path}), which held ${inLedger.size} before.`);
+  for (const f of failed) console.log(`Not profiled: ${f.id}: ${f.reason}`);
+}
+
+if (process.argv[2] === 'backfill') {
+  backfill(process.argv.slice(3));
+  process.exit(0);
+}
+
 const opts = parseArgs(process.argv.slice(2));
 const ctx = projectContext(process.cwd(), process.env);
 const path = join(ctx.userStateDir, LEDGER_FILE);
-let entries = existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : [];
+// A quiet session's line only keeps a backfill from adding it: it is no session to report.
+let entries = (existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : []).filter((e) => !e.quiet);
 if (opts.days !== null) entries = since(entries, opts.days);
 
 if (opts.command !== undefined) {
@@ -103,7 +161,7 @@ if (opts.json) {
 }
 if (!entries.length) {
   console.log(`The session ledger has no sessions${opts.days !== null ? ` from the last ${opts.days} days` : ''} yet (${path}).`);
-  console.log('The session watcher adds a line when a session of this project ends.');
+  console.log('The session watcher adds a line when a session of this project ends; `session-retro ledger backfill` adds the earlier ones.');
   process.exit(0);
 }
 console.log(`# Session ledger: ${entries.length} session(s), ${day(entries[0].endedAt)} to ${day(entries.at(-1).endedAt)}`);

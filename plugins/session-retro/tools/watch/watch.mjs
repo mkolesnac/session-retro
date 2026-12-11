@@ -30,7 +30,8 @@
  * Every profiled session, noted or not, gets one line in the session ledger,
  * `~/.cache/session-retro/<project slug>/ledger.jsonl` (tools/ledger/ledgerLib.mjs): what it
  * cost, how long it took and waited on the user, the command that opened it, the instruction
- * files it loaded and what the watcher found. A session skipped by `quiet` gets none.
+ * files it loaded and what the watcher found. A session skipped by `quiet` gets only a line
+ * that says so (`quiet: true`), which keeps `session-retro ledger backfill` from adding it.
  *
  * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/`:
  *   notes/<session>.json   a session worth a retro, not yet shown
@@ -52,7 +53,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
-import { entryFor, LEDGER_FILE, ledgerLine } from '../ledger/ledgerLib.mjs';
+import { entryFor, LEDGER_FILE, ledgerLine, quietEntry } from '../ledger/ledgerLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
 import { noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
@@ -99,6 +100,9 @@ function sessionEnd() {
   const marker = join(watchDir(projectContext(cwd, process.env)), 'quiet', input.session_id);
   if (existsSync(marker)) {
     rmSync(marker, { force: true });
+    const ctx = projectContext(cwd, process.env);
+    mkdirSync(ctx.userStateDir, { recursive: true });
+    appendFileSync(join(ctx.userStateDir, LEDGER_FILE), ledgerLine(quietEntry(input.session_id)));
     return;
   }
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'check', '--session', input.session_id], {

@@ -66,7 +66,9 @@ describe('the off switches', () => {
     expect(existsSync(join(watchDir, 'quiet', FETCH))).toBe(false);
     await new Promise((ok) => setTimeout(ok, 1500));
     expect(existsSync(join(watchDir, 'notes', `${FETCH}.json`))).toBe(false);
-    expect(existsSync(join(watchDir, '..', 'ledger.jsonl'))).toBe(false);
+    // the ledger only records that the session was quiet, so a backfill leaves it out
+    const quietLines = readFileSync(join(watchDir, '..', 'ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(quietLines).toEqual([{ v: 1, session: FETCH, endedAt: expect.any(String), quiet: true }]);
     // the marker is gone, so the session is watched again if it is resumed and ends again
     watch(['session-end'], { session_id: FETCH, cwd: work });
     expect(await appears(join(watchDir, 'notes', `${FETCH}.json`))).toBe(true);

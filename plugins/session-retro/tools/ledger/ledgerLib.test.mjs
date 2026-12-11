@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { entryFor, ledgerLine, ledgerPath, median, openingCommand, parseLedger, since, trend, byCommand } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, ledgerLine, ledgerPath, median, openingCommand, parseLedger, since, trend } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -64,6 +64,11 @@ describe('entryFor', () => {
     const e = entryFor(profile({ main: { promptWaitMs: 90 * min } }));
     expect(e.userWaitMs).toBe(30 * min);
     expect(e.activeMs).toBe(0);
+  });
+
+  it('marks a line a backfill added, and only such a line', () => {
+    expect(entryFor(profile(), { backfill: true }).backfill).toBe(true);
+    expect('backfill' in entryFor(profile())).toBe(false);
   });
 
   it('marks a session that ran the retro', () => {
@@ -155,6 +160,21 @@ describe('byCommand', () => {
   it('gives no change for the sessions opened by a plain message, however many', () => {
     const plain = [1, 2, 3, 4, 5, 6, 7].map((d) => run(null, d, d * 100));
     expect(byCommand(plain)[0]).toMatchObject({ command: null, sessions: 7, trend: null });
+  });
+});
+
+describe('backfillCandidates', () => {
+  it('takes the recent sessions not in the ledger, oldest first, never the one running', () => {
+    const now = Date.parse('2025-03-31T12:00:00Z');
+    const at = (d) => Date.parse(`2025-03-${String(d).padStart(2, '0')}T12:00:00Z`);
+    const sessions = [
+      { id: 'new', mtimeMs: at(30) },
+      { id: 'old', mtimeMs: at(1) },
+      { id: 'known', mtimeMs: at(20) },
+      { id: 'mid', mtimeMs: at(10) },
+      { id: 'running', mtimeMs: at(31) },
+    ];
+    expect(backfillCandidates(sessions, { inLedger: new Set(['known']), current: 'running', days: 25, now })).toEqual(['mid', 'new']);
   });
 });
 
