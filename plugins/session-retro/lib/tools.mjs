@@ -22,4 +22,10 @@ export const TOOLS = [
     path: 'tools/profile/profile.mjs',
     summary: 'cost and wait profile of this session: per-agent tokens, repeats, friction, script history',
   },
+  {
+    name: 'watch',
+    run: 'node',
+    path: 'tools/watch/watch.mjs',
+    summary: 'the session watcher the plugin\'s hooks call: notes a finished session worth a retro, shows it at the next start',
+  },
 ];

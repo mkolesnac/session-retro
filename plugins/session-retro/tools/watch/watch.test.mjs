@@ -1,0 +1,100 @@
+/**
+ * The watcher end to end, through the dispatcher, on the eval cases' fixture projects
+ * (scaffolded as an eval run scaffolds them): `check` keeps a note for repeated-fetch and none
+ * for clean-session, `session-start` shows a note once, and `session-end` returns at once and
+ * leaves the profiling to a detached process.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { afterAll, describe, expect, test } from 'vitest';
+
+import { EVALS_DIR } from '../../evals/fixtures.mjs';
+import { projectSlug } from '../../lib/projectRoot.mjs';
+import { BIN, cleanup, git, PLUGIN_ROOT, tempDir } from '../../tests/helpers.mjs';
+
+afterAll(cleanup);
+
+const FETCH = 'a1e0b2c3-1111-4aaa-8aaa-0000000000a1';
+const CLEAN = 'c1ea0d00-2222-4bbb-8bbb-0000000000c1';
+
+function project(caseName) {
+  const work = tempDir('sr-watch-');
+  const s = spawnSync('bash', [join(EVALS_DIR, caseName, 'scaffold.sh')], { cwd: work, encoding: 'utf8' });
+  expect(s.status, s.stderr).toBe(0);
+  git(['init', '-q', '-b', 'main'], work);
+  const home = tempDir('sr-watch-home-');
+  const env = { ...process.env, HOME: home, TMPDIR: tempDir('sr-watch-tmp-'), SESSION_RETRO_PROJECTS_DIR: join(work, '.transcripts'), CLAUDE_CODE_SESSION_ID: 'the-test-s-own' };
+  for (const k of ['SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PLUGIN_OPTION_WATCH']) delete env[k];
+  const watchDir = join(home, '.cache', 'session-retro', projectSlug(work), 'watch');
+  const watch = (args, input = null) => spawnSync(BIN, ['watch', ...args], { cwd: work, env, encoding: 'utf8', input: input === null ? '' : JSON.stringify(input) });
+  return { work, watchDir, watch };
+}
+
+describe('the plugin\'s hooks', () => {
+  test('call the watcher through the dispatcher when a session ends and when one starts afresh', () => {
+    const { hooks } = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'hooks', 'hooks.json'), 'utf8'));
+    const command = (event) => hooks[event].flatMap((m) => m.hooks.map((h) => h.command));
+    expect(command('SessionEnd')).toEqual(['"${CLAUDE_PLUGIN_ROOT}/bin/session-retro" watch session-end']);
+    expect(command('SessionStart')).toEqual(['"${CLAUDE_PLUGIN_ROOT}/bin/session-retro" watch session-start']);
+    // a resumed or compacted session already saw its notes when it started
+    expect(hooks.SessionStart[0].matcher).toBe('startup|clear');
+    expect(Object.keys(hooks).sort()).toEqual(['SessionEnd', 'SessionStart']);
+  });
+});
+
+describe('session-retro watch', () => {
+  test('check keeps a note for a session with avoidable work, and session-start shows it once', () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    const r = watch(['check', '--session', FETCH]);
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    const note = JSON.parse(readFileSync(join(watchDir, 'notes', `${FETCH}.json`), 'utf8'));
+    expect(note.signals[0].kind).toBe('repeated-fetch');
+    expect(readFileSync(join(watchDir, 'log'), 'utf8')).toContain(`${FETCH} noted: repeated-fetch`);
+
+    const start = watch(['session-start'], { session_id: 'a-new-session', cwd: work, source: 'startup', hook_event_name: 'SessionStart' });
+    expect(start.status).toBe(0);
+    const out = JSON.parse(start.stdout);
+    expect(out.systemMessage).toContain(FETCH);
+    expect(out.hookSpecificOutput.additionalContext).toContain('3 agents fetched the same source');
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
+    expect(watch(['session-start'], { session_id: 'another', cwd: work, source: 'startup' }).stdout).toBe('');
+  });
+
+  test('check keeps no note for a session whose cost was the work', () => {
+    const { watchDir, watch } = project('clean-session');
+    expect(watch(['check', '--session', CLEAN]).status).toBe(0);
+    expect(existsSync(join(watchDir, 'notes'))).toBe(false);
+    expect(readFileSync(join(watchDir, 'log'), 'utf8')).toContain(`${CLEAN} nothing to note`);
+  });
+
+  test('session-end returns within the hook budget and the detached check writes the note', async () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    const t0 = Date.now();
+    const r = watch(['session-end'], { session_id: FETCH, cwd: work, hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' });
+    expect(r.status).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(1500);
+    const path = join(watchDir, 'notes', `${FETCH}.json`);
+    for (let i = 0; i < 100 && !existsSync(path); i++) await new Promise((ok) => setTimeout(ok, 50));
+    expect(existsSync(path)).toBe(true);
+  });
+
+  test('a cwd that no longer exists (a removed worktree) falls back to the folder above it', () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    watch(['check', '--session', FETCH]);
+    const start = watch(['session-start'], { session_id: 'x', cwd: join(work, '.claude', 'worktrees', 'gone'), source: 'startup' });
+    expect(JSON.parse(start.stdout).systemMessage).toContain(FETCH);
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
+  });
+
+  test('the hooks never fail the session; check and an unknown subcommand are used wrongly', () => {
+    const { watch } = project('clean-session');
+    expect(watch(['session-end'], 'not json').status).toBe(0);
+    expect(watch(['session-start']).status).toBe(0);
+    expect(watch(['check', '--session', '../x']).status).toBe(2);
+    expect(watch(['nope']).status).toBe(2);
+    expect(watch(['check', '--session', 'no-such-session']).status).toBe(1);
+  });
+});

@@ -1,0 +1,109 @@
+/**
+ * The watcher's pure half. Its data is the eval cases' fixture sessions (evals/fixtures.mjs),
+ * whose right answers are known: a retro of repeated-fetch proposes a change, so the watcher
+ * leaves a note for it; clean-session, guard-trap and contradictory-instructions have nothing
+ * a retro would propose for their cost, so it leaves none.
+ */
+import { basename } from 'node:path';
+
+import { describe, expect, it } from 'vitest';
+
+import { buildCases } from '../../evals/fixtures.mjs';
+import { profileTranscript } from '../profile/sessionLib.mjs';
+import { NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage } from './watchLib.mjs';
+
+/** A fixture session as `session-retro profile` loads it: the main thread, then each subagent with its meta. */
+function profileOf({ sessionId, files }) {
+  const lines = (rel) => files[rel].split('\n');
+  const agents = [{ id: 'main', label: 'main thread', ...profileTranscript(lines(`transcripts/${sessionId}.jsonl`)) }];
+  for (const rel of Object.keys(files).filter((r) => r.startsWith(`transcripts/${sessionId}/subagents/`) && r.endsWith('.jsonl'))) {
+    const meta = JSON.parse(files[rel.replace(/\.jsonl$/, '.meta.json')] ?? '{}');
+    agents.push({ id: basename(rel, '.jsonl').replace(/^agent-/, ''), label: meta.description ?? '?', ...profileTranscript(lines(rel)) });
+  }
+  return { session: sessionId, agents, scripts: { groups: [], externalRepeats: [] } };
+}
+
+const cases = Object.fromEntries(buildCases().map((c) => [c.name, profileOf(c)]));
+
+const call = (name, input, extra = {}) => ({ id: `${name}-${Math.random()}`, name, input, isError: false, errorText: null, resultChars: 10, durationMs: 1, ...extra });
+const agent = (id, calls, label = id) => ({ id, label, calls });
+
+describe('the eval sessions', () => {
+  it('repeated-fetch: a note, for the page three agents fetched', () => {
+    const note = noteFor(cases['repeated-fetch'], { endedAt: 1 });
+    expect(note.session).toBe('a1e0b2c3-1111-4aaa-8aaa-0000000000a1');
+    expect(note.signals.map((s) => s.kind)).toEqual(['repeated-fetch']);
+    expect(note.signals[0].text).toMatch(/^3 agents fetched the same source \(.*closures-feed\/v3/);
+  });
+
+  it.each(['clean-session', 'guard-trap', 'contradictory-instructions'])('%s: no note', (name) => {
+    expect(signalsOf(cases[name])).toEqual([]);
+    expect(noteFor(cases[name])).toBeNull();
+  });
+});
+
+describe('the signals', () => {
+  it('a source fetched by two agents is one; a file read by two is not', () => {
+    const fetch = (id) => agent(id, [call('WebFetch', { url: 'https://trails.example.org/api' })]);
+    expect(signalsOf({ agents: [agent('main', []), fetch('a'), fetch('b')] }).map((s) => s.kind)).toEqual(['repeated-fetch']);
+    const read = (id) => agent(id, [call('Read', { file_path: '/home/ann/trailnotes/src/notes.ts' })]);
+    expect(signalsOf({ agents: [agent('main', []), read('a'), read('b')] })).toEqual([]);
+  });
+
+  it('a subagent started twice is one', () => {
+    const s = signalsOf({ agents: [agent('main', []), agent('a', [], 'Check the map tiles'), agent('b', [], 'check the map tiles')] });
+    expect(s).toEqual([{ kind: 'respawn', text: 'the subagent "Check the map tiles" was started 2 times' }]);
+  });
+
+  it('an error three times is one, twice is not', () => {
+    const failing = (n) => Array.from({ length: n }, (_, i) => call('Bash', { command: `npm run sync-${i}` }, { isError: true, errorText: 'PreToolUse:Bash hook error: offline-guard refuses network calls' }));
+    expect(signalsOf({ agents: [agent('main', failing(2))] })).toEqual([]);
+    expect(signalsOf({ agents: [agent('main', failing(3))] }).map((s) => s.kind)).toEqual(['repeated-error']);
+  });
+
+  it('the same failing call three times is a loop', () => {
+    const same = Array.from({ length: 3 }, () => call('Bash', { command: 'npm run build' }, { isError: true, errorText: 'exit 1' }));
+    expect(signalsOf({ agents: [agent('main', same)] }).map((s) => s.kind)).toEqual(['error-loop', 'repeated-error']);
+  });
+
+  it('a throwaway script three earlier sessions wrote is one, and an outside input fetched again', () => {
+    const scripts = {
+      groups: [{ names: ['crop.mjs'], earlierSessions: [{}, {}, {}] }, { names: ['once.mjs'], earlierSessions: [{}] }],
+      externalRepeats: [{ script: 'tools/capture.mjs', target: 'https://trails.example.org', sessions: 5, currentCalls: 1 }, { script: 'tools/capture.mjs', target: 'https://other.example.org', sessions: 4, currentCalls: 0 }],
+    };
+    expect(signalsOf({ agents: [agent('main', [])], scripts }).map((s) => s.kind)).toEqual(['script-again', 'input-again']);
+  });
+});
+
+describe('a session that ran the retro', () => {
+  it('is recognised by the skill or by the profile call, and gets no note', () => {
+    expect(ranTheRetro([agent('main', [call('Skill', { skill: 'session-retro:retro' })])])).toBe(true);
+    expect(ranTheRetro([agent('main', [call('Bash', { command: 'session-retro profile --top 20' })])])).toBe(true);
+    expect(ranTheRetro([agent('main', [call('Skill', { skill: 'trail-retro' })])])).toBe(false);
+    const profile = cases['repeated-fetch'];
+    expect(noteFor({ ...profile, agents: [...profile.agents, agent('x', [call('Skill', { skill: 'session-retro:retro' })])] })).toBeNull();
+  });
+});
+
+describe('the notes shown at a session start', () => {
+  const day = 864e5;
+  const note = (session, endedAt) => ({ session, endedAt, firstPrompt: 'Add a GPX export', signals: [{ kind: 'repeated-fetch', text: '3 agents fetched the same source (x)' }] });
+
+  it('newest first, at most three, never the session that is starting; too old ones are dropped', () => {
+    const now = 100 * day;
+    const notes = [note('a', now - day), note('b', now - 2 * day), note('c', now - 3 * day), note('d', now - 4 * day), note('cur', now), note('old', now - (NOTE_MAX_AGE_DAYS + 1) * day)];
+    const { show, drop } = notesToShow(notes, { now, current: 'cur' });
+    expect(show.map((n) => n.session)).toEqual(['a', 'b', 'c']);
+    expect(drop.map((n) => n.session)).toEqual(['old']);
+  });
+
+  it('tell the person and Claude, and tell Claude not to start the retro unasked', () => {
+    expect(startMessage([])).toBeNull();
+    const m = startMessage([note('a1e0b2c3-1111-4aaa-8aaa-0000000000a1', Date.UTC(2027, 0, 5, 9, 30))]);
+    expect(m.systemMessage).toContain('an earlier session looks worth a retro');
+    expect(m.systemMessage).toContain('a1e0b2c3-1111-4aaa-8aaa-0000000000a1 (ended 2027-01-05 09:30 UTC, first message "Add a GPX export"): 3 agents fetched the same source (x)');
+    expect(m.systemMessage).toContain('ask Claude for a retro of that session');
+    expect(m.hookSpecificOutput.hookEventName).toBe('SessionStart');
+    expect(m.hookSpecificOutput.additionalContext).toContain('Do not run the retro on your own.');
+  });
+});

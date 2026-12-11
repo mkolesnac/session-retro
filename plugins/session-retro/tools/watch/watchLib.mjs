@@ -1,0 +1,124 @@
+/**
+ * The pure half of `session-retro watch`: from a finished session's profile, whether it is
+ * worth a retro and why; the note the watcher keeps; the message the next session shows.
+ *
+ * A session is worth a retro only on a signal of avoidable work, the kind the retro itself
+ * looks for (skills/retro/SKILL.md, Step 4: "a cost driver earns a proposal only when the
+ * profile shows avoidable work"). Size alone is not one: a large session whose cost was the
+ * work gets no note, as a retro of it would propose nothing.
+ */
+import { findErrorLoops, findRepeatedErrors, findRepeats } from '../profile/sessionLib.mjs';
+
+/** The call kinds that reach outside the project: one fetched by several agents is work done twice. */
+export const OUTSIDE_KINDS = ['web-fetch', 'web-search', 'bash-fetch', 'mcp', 'bash-pdf'];
+
+/** The thresholds of each signal. */
+export const THRESHOLDS = {
+  /** Agents that fetched the same outside page, search or service. */
+  fetchAgents: 2,
+  /** Times one subagent description was started. */
+  spawns: 2,
+  /** The same failing call, in one agent. */
+  errorLoop: 3,
+  /** The same error or hook refusal, across the session. */
+  repeatedError: 3,
+  /** Earlier sessions that wrote the same kind of throwaway script. */
+  scriptSessions: 3,
+};
+
+/** How long a note is kept before it is dropped unshown. */
+export const NOTE_MAX_AGE_DAYS = 14;
+
+/** At most this many notes are shown when a session starts. */
+export const NOTES_SHOWN = 3;
+
+const clip = (s, n) => {
+  const t = String(s ?? '').replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+/** Whether the session ran the retro: a watcher note about a retro would be about the retro itself. */
+export function ranTheRetro(agents) {
+  return agents.some((a) =>
+    a.calls.some(
+      (c) => (c.name === 'Skill' && /(^|:)retro$/.test(String(c.input?.skill ?? '')) && String(c.input?.skill).startsWith('session-retro')) ||
+        (c.name === 'Bash' && /\bsession-retro\s+profile\b/.test(String(c.input?.command ?? ''))),
+    ),
+  );
+}
+
+/**
+ * The signals of avoidable work in a profile (`{ agents, scripts }`, as `session-retro profile`
+ * writes its JSON): [{ kind, text }], strongest first, empty when there is none.
+ */
+export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
+  const out = [];
+  for (const r of findRepeats(agents)) {
+    if (OUTSIDE_KINDS.includes(r.kind) && r.agentCount >= t.fetchAgents) {
+      out.push({ kind: 'repeated-fetch', text: `${r.agentCount} agents fetched the same ${r.kind === 'web-search' ? 'search' : 'source'} (${clip(r.key, 80)})` });
+    }
+  }
+  const spawned = new Map();
+  for (const a of agents.slice(1)) {
+    const k = String(a.label ?? '').toLowerCase().trim();
+    if (k) spawned.set(k, { label: spawned.get(k)?.label ?? a.label, n: (spawned.get(k)?.n ?? 0) + 1 });
+  }
+  for (const s of spawned.values()) if (s.n >= t.spawns) out.push({ kind: 'respawn', text: `the subagent "${clip(s.label, 60)}" was started ${s.n} times` });
+  for (const a of agents) {
+    for (const l of findErrorLoops(a, { minRun: t.errorLoop })) out.push({ kind: 'error-loop', text: `the same failing call ran ${l.n} times (${clip(l.key, 80)})` });
+  }
+  for (const e of findRepeatedErrors(agents, { minCount: t.repeatedError })) out.push({ kind: 'repeated-error', text: `the same error came back ${e.n} times (${clip(e.key, 80)})` });
+  for (const g of scripts?.groups ?? []) {
+    if ((g.earlierSessions?.length ?? 0) >= t.scriptSessions) out.push({ kind: 'script-again', text: `a throwaway script (${clip(g.names?.join(', '), 50)}) that ${g.earlierSessions.length} earlier sessions also wrote` });
+  }
+  for (const r of scripts?.externalRepeats ?? []) {
+    if (r.currentCalls) out.push({ kind: 'input-again', text: `${r.script} fetched ${clip(r.target, 60)} again, as ${r.sessions} sessions did` });
+  }
+  return out;
+}
+
+/** The note kept for a session worth a retro, or null when it is not one. */
+export function noteFor(profile, { endedAt = Date.now() } = {}) {
+  if (ranTheRetro(profile.agents)) return null;
+  const signals = signalsOf(profile);
+  if (!signals.length) return null;
+  const first = profile.agents[0];
+  return { session: profile.session, endedAt, firstPrompt: clip(first?.firstPrompt, 100), signals };
+}
+
+/**
+ * Which of the kept notes to show now, and which to drop: a note is shown once, never to the
+ * session it is about, and dropped unshown after `NOTE_MAX_AGE_DAYS`. Newest first.
+ */
+export function notesToShow(notes, { now = Date.now(), current = null } = {}) {
+  const maxAge = NOTE_MAX_AGE_DAYS * 864e5;
+  const drop = notes.filter((n) => now - n.endedAt > maxAge);
+  const live = notes.filter((n) => !drop.includes(n) && n.session !== current).sort((a, b) => b.endedAt - a.endedAt);
+  return { show: live.slice(0, NOTES_SHOWN), drop };
+}
+
+const day = (ts) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
+
+/**
+ * What a session start shows: `systemMessage` for the person, `additionalContext` for Claude,
+ * the SessionStart hook's JSON output. Null when there is nothing to show.
+ */
+export function startMessage(shown) {
+  if (!shown.length) return null;
+  const lines = shown.map(
+    (n) => `- ${n.session} (ended ${day(n.endedAt)} UTC${n.firstPrompt ? `, first message "${n.firstPrompt}"` : ''}): ${n.signals.slice(0, 3).map((s) => s.text).join('; ')}`,
+  );
+  const head = shown.length === 1 ? 'session-retro: an earlier session looks worth a retro.' : `session-retro: ${shown.length} earlier sessions look worth a retro.`;
+  const how = 'To look, ask Claude for a retro of that session (by its id). Or ignore this: the note is not shown again.';
+  return {
+    systemMessage: [head, ...lines, how].join('\n'),
+    hookSpecificOutput: {
+      hookEventName: 'SessionStart',
+      additionalContext: [
+        `${head} The session-retro watcher profiled it when it ended and found avoidable work:`,
+        ...lines,
+        'Do not run the retro on your own. If the user asks for it, start the skill session-retro:retro for that session: it profiles an earlier session with `session-retro profile --session <id>`.',
+      ].join('\n'),
+    },
+  };
+}

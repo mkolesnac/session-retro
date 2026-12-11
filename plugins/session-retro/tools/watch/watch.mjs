@@ -1,0 +1,146 @@
+#!/usr/bin/env node
+/**
+ * session-retro watch -- the session watcher: profiles each session of the project when it
+ * ends, for free, and at the start of the next one shows a note about a session that looks
+ * worth a retro. The plugin's hooks (hooks/hooks.json) call it; nobody types it.
+ *
+ * Usage:
+ *   session-retro watch session-end      the SessionEnd hook: reads the hook's JSON on stdin,
+ *                                        starts `check` in the background and returns at once
+ *   session-retro watch check --session <id>
+ *                                        profiles the session (`session-retro profile --session`)
+ *                                        and keeps a note when it shows avoidable work
+ *   session-retro watch session-start    the SessionStart hook: prints the notes not yet shown,
+ *                                        as the hook's JSON output, and marks them shown
+ *
+ * A session is worth a retro only on a signal of avoidable work (tools/watch/watchLib.mjs:
+ * the same outside source fetched by several agents, a subagent started again, a failing call
+ * or an error repeated, a throwaway script or an outside input that earlier sessions also
+ * made); a session that ran the retro is skipped. The SessionEnd hook has 1.5 seconds before
+ * Claude Code stops waiting, so the profile runs in a process of its own, detached.
+ *
+ * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/`:
+ *   notes/<session>.json   a session worth a retro, not yet shown
+ *   log                    what `check` did, one line per session, and any failure
+ * A note is shown once, at most three at a time, never to the session it is about, and
+ * dropped unshown after 14 days.
+ *
+ * The project is the one the hook's `cwd` is in. A worktree removed before the session
+ * ended leaves a `cwd` that no longer exists: the nearest folder above it that does is used.
+ *
+ * Exit codes: 0 always for the hooks (a watcher's failure never reaches the session; it goes
+ * to the log), 1 `check` could not profile, 2 used wrongly.
+ */
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { projectContext } from '../../lib/projectRoot.mjs';
+import { isSessionId } from '../profile/sessionLib.mjs';
+import { noteFor, notesToShow, startMessage } from './watchLib.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PROFILE = join(HERE, '..', 'profile', 'profile.mjs');
+
+function die(msg, code = 2) {
+  console.error(`session-retro watch: ${msg}`);
+  process.exit(code);
+}
+
+/** The nearest existing folder at or above `dir`. */
+function existingDir(dir) {
+  let d = dir;
+  while (d && !existsSync(d) && dirname(d) !== d) d = dirname(d);
+  return existsSync(d) ? d : process.cwd();
+}
+
+function readStdin() {
+  try {
+    const text = readFileSync(0, 'utf8');
+    return text.trim() ? JSON.parse(text) : {};
+  } catch {
+    return {};
+  }
+}
+
+const watchDir = (ctx) => join(ctx.userStateDir, 'watch');
+
+function log(ctx, line) {
+  try {
+    mkdirSync(watchDir(ctx), { recursive: true });
+    appendFileSync(join(watchDir(ctx), 'log'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    // the log is a convenience; a watcher never fails a session over it
+  }
+}
+
+function sessionEnd() {
+  const input = readStdin();
+  if (!isSessionId(input.session_id)) return;
+  const cwd = existingDir(input.cwd ?? process.cwd());
+  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'check', '--session', input.session_id], {
+    cwd,
+    detached: true,
+    stdio: 'ignore',
+    env: process.env,
+  });
+  child.unref();
+}
+
+function check(args) {
+  if (args[0] !== '--session' || !isSessionId(args[1]) || args.length !== 2) die('usage: session-retro watch check --session <id>');
+  const session = args[1];
+  const ctx = projectContext(process.cwd(), process.env);
+  const env = { ...process.env };
+  delete env.SESSION_RETRO_SESSION_ID;
+  delete env.EVAL_SESSION_RETRO_SESSION_ID;
+  const r = spawnSync(process.execPath, [PROFILE, '--session', session], { cwd: process.cwd(), env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) {
+    log(ctx, `${session} not profiled: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n')[0]}`);
+    process.exit(1);
+  }
+  const profile = JSON.parse(readFileSync(join(tmpdir(), 'session-retro', `${session}.json`), 'utf8'));
+  const note = noteFor(profile);
+  log(ctx, `${session} ${note ? `noted: ${note.signals.map((s) => s.kind).join(', ')}` : 'nothing to note'}`);
+  if (!note) return;
+  mkdirSync(join(watchDir(ctx), 'notes'), { recursive: true });
+  writeFileSync(join(watchDir(ctx), 'notes', `${session}.json`), `${JSON.stringify(note, null, 1)}\n`);
+}
+
+function sessionStart() {
+  const input = readStdin();
+  const ctx = projectContext(existingDir(input.cwd ?? process.cwd()), process.env);
+  const dir = join(watchDir(ctx), 'notes');
+  if (!existsSync(dir)) return;
+  const notes = [];
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      notes.push({ ...JSON.parse(readFileSync(join(dir, f), 'utf8')), file: join(dir, f) });
+    } catch {
+      rmSync(join(dir, f), { force: true });
+    }
+  }
+  const { show, drop } = notesToShow(notes, { current: input.session_id ?? null });
+  for (const n of [...show, ...drop]) rmSync(n.file, { force: true });
+  const message = startMessage(show);
+  if (message) process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+const [command, ...args] = process.argv.slice(2);
+if (command === 'check') check(args);
+else if (command === 'session-end' || command === 'session-start') {
+  if (args.length) die(`${command} takes no arguments: it reads the hook's JSON on stdin`);
+  try {
+    (command === 'session-end' ? sessionEnd : sessionStart)();
+  } catch (err) {
+    try {
+      log(projectContext(process.cwd(), process.env), `${command} failed: ${err?.message ?? err}`);
+    } catch {
+      // nowhere to log: stay silent
+    }
+  }
+  process.exit(0);
+} else die(`unknown subcommand "${command ?? ''}" (session-end, check, session-start)`);

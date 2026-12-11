@@ -23,8 +23,10 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   lib/plugins.mjs                   the dispatchers of the installed plugins
   lib/transcripts.mjs               the project's transcript files: sessions, subagents, lines
   lib/setup.mjs                     `setup`: detects the settings and what it is unsure of, writes session-retro.json
+  hooks/hooks.json                  the session watcher's hooks: SessionEnd and SessionStart call `session-retro watch`
   schema/session-retro.schema.json  the settings file's schema (version 1)
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
+  tools/watch/                      the session watcher: notes a finished session worth a retro, shows it at the next start
   skills/retro/SKILL.md             /session-retro:retro, the method
   docs/                             settings.md, instructions.md, cost-model.md
   evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers
@@ -49,7 +51,7 @@ owns them.
   project's own retro instructions file, and a change made for one project is written
   here in terms that hold for any project.
 - **No `${CLAUDE_PLUGIN_ROOT}` at run time.** It is not in the Bash tool's environment.
-  Only skill text names it. `bin/session-retro` finds the plugin root from its own
+  Only skill text and `hooks/hooks.json`, which Claude Code expands, name it. `bin/session-retro` finds the plugin root from its own
   location (symlinks followed); a tool started by the dispatcher gets it as
   `SESSION_RETRO_PLUGIN_ROOT`, or finds it from its own file.
 - **One name to call.** The skill, the docs and consuming projects call

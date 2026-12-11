@@ -84,6 +84,8 @@ A valid `session-retro.json` is the starting point of the next run, so a value t
 | The settings file | `<main tree>/session-retro.json` |
 | The cache of what earlier sessions' scripts did | `~/.cache/session-retro/<project slug>/script-history-cache.json` |
 | The full JSON of the last profile of a session | `<system temp folder>/session-retro/<session id>.json` |
+| The session watcher's notes: a finished session that looks worth a retro, not yet shown | `~/.cache/session-retro/<project slug>/watch/notes/<session id>.json` |
+| What the session watcher did with each finished session | `~/.cache/session-retro/<project slug>/watch/log` |
 | Project state a command writes | `<main tree>/.session-retro/` (no command writes any today) |
 
 The project slug is the main tree's absolute path with every character that is not a letter or a digit replaced by `-`. It is also the name Claude Code gives the project's transcript folder, so a worktree session (whose folder name is the slug followed by `--` and the worktree's name) belongs to the same project.

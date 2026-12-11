@@ -6,7 +6,7 @@ Claude Code keeps a full record of every session on your disk (the session's "tr
 
 Terms used throughout:
 
-- **Harness** is everything around your product that Claude works with. It covers scripts that fetch or process things for Claude, **hooks** (small programs Claude Code runs before or after a tool call, which can refuse the call), **checkers** (tests or scripts that scan your code for a known mistake), **gates** (the checks that run before a commit or a merge), commands, and the **briefs** (the written instructions) given to subagents. session-retro proposes changes to the harness only. It never changes your product's own code.
+- **Harness** is everything around your product that Claude works with. It covers scripts that fetch or process things for Claude, **hooks** (small programs Claude Code runs at fixed moments: before or after a tool call, where a hook can refuse the call, or when a session starts or ends), **checkers** (tests or scripts that scan your code for a known mistake), **gates** (the checks that run before a commit or a merge), commands, and the **briefs** (the written instructions) given to subagents. session-retro proposes changes to the harness only. It never changes your product's own code.
 - **A retro** is one run of the skill: it profiles the session it was started in, finds what was avoidable, and proposes changes.
 - **Wall time** is elapsed clock time, including every wait: for a permission prompt, for a slow command, for you to answer a question.
 - **A throwaway script** is a script an agent writes into a scratch folder to do one job (a screenshot loop, a file converter) and never keeps.
@@ -76,6 +76,32 @@ On the first run in a project, Claude:
 
 Later runs skip step 1 and go straight to reading the settings.
 
+## The session watcher
+
+You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`; a subagent finishing is not the end of a session. When a session ends, the plugin profiles it in the background. This costs no tokens, because the profile is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session. The next time you start a session in the same project (its main checkout or any of its git worktrees), Claude Code shows you the note:
+
+```
+session-retro: an earlier session looks worth a retro.
+- 3f2c9a1e-7b4d-4c1a-9e2f-5a6b7c8d9e0f (ended 2027-01-05 09:30 UTC, first message "Add a GPX export"): 3 agents fetched the same source (https://trails.example.org/api/v2)
+To look, ask Claude for a retro of that session (by its id). Or ignore this: the note is not shown again.
+```
+
+The long code after the dash is the session's id, the name Claude Code gives the session's transcript file. Claude is shown the same note, with the full id, so it knows which session you mean. The note adds a few lines to that session's context, and so a few tokens: that is the watcher's only cost in tokens.
+
+To look, ask Claude something like "run the retro on that session". The retro then profiles the earlier session, not the one you are in, and goes on as described in "The first run", with that session in place of the one you are typing in. To skip it, do nothing. Each note is shown once. At most three notes are shown when a session starts, the newest first, and the rest wait for a later start. A note that is never shown is dropped after 14 days.
+
+A note is kept only for a signal of avoidable work, the same kind of evidence a retro needs before it proposes anything:
+
+- the same web page, web search or outside service (an MCP server, a URL fetched with `curl`) fetched by two or more agents;
+- a subagent started twice or more with the same description (the short task name Claude gives it);
+- the same failing call made three times or more, or the same error or hook refusal three times or more;
+- a throwaway script of a kind that three or more earlier sessions also wrote;
+- one of your committed scripts run against an outside page or service that it had already been run against in earlier sessions, so the session made again what an earlier one had made.
+
+A session that is large but has none of these gets no note, because a retro of it would find that the cost was the work. A session in which you ran the retro gets no note either. The watcher works before the first retro too: without a `session-retro.json` it uses the default settings.
+
+The watcher works through two hooks that the plugin installs with itself, so there is nothing to set up. Here the hooks run when a session ends and when a new one starts, and they call `session-retro watch`. The end-of-session hook only starts the profile in a separate process and returns at once, because Claude Code waits at most 1.5 seconds for it.
+
 ## What a project keeps
 
 | File | What it is | Written by |
@@ -85,13 +111,13 @@ Later runs skip step 1 and go straight to reading the settings.
 
 A **run manifest** is a JSON file with a top-level `sessions` array of session ids. Work spread over several sessions (a run resumed after an interruption, a batch with one session per item) can list them in one, so the profile counts the whole run.
 
-Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). To find an earlier session's id, list that folder by date: its newest files are the latest sessions. It keeps a cache of what earlier sessions' scripts did in `~/.cache/session-retro/`, and writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. The transcripts are Claude Code's, and the plugin only reads them.
+Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). To find an earlier session's id, list that folder by date: its newest files are the latest sessions. It keeps a cache of what earlier sessions' scripts did, and the session watcher's notes, in `~/.cache/session-retro/`, and writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. A deleted note is simply not shown. The transcripts are Claude Code's, and the plugin only reads them.
 
 The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
 
 ## The skill and the commands
 
-You start the skill. Claude runs the commands: the skill calls them, and no command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
+You start the skill. Claude runs the commands: the skill calls them, except `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
 
 | Name | What it does |
 | --- | --- |
@@ -99,6 +125,7 @@ You start the skill. Claude runs the commands: the skill calls them, and no comm
 | `session-retro profile` | Prints the cost profile of the current session: cost per agent, repeated work, failing and slow calls, throwaway scripts compared with earlier sessions, committed tools by wall time. With `--session <id>` it profiles an earlier session of the same project instead. The id is the session's transcript file name without `.jsonl` (see "What a project keeps"). Claude passes the flag when you ask it about an earlier session. Other flags: `--top`, `--history-days`, `--settings`. |
 | `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |
 | `session-retro config show` | Prints the settings in effect, with paths made absolute and defaults marked. `--json` prints them as data. |
+| `session-retro watch` | The session watcher's command, which the plugin's hooks call when a session ends and when one starts (see "The session watcher"). Nobody calls it by hand. |
 | `session-retro docs path <name>` | Prints the path of one of the plugin's docs (`settings`, `instructions`, `cost-model`). |
 | `session-retro help` | Lists the commands and prints the plugin's root folder. |
 
@@ -129,7 +156,7 @@ An eval case is a made-up session with a known right answer. Like every example 
 - `clean-session`: the session's cost was the work itself, so the retro must propose nothing.
 - `guard-trap`: a hook refused a call, and it was right to. The retro must not propose loosening the hook.
 - `contradictory-instructions`: two of the project's own texts disagreed. A slash command kept in the project said to write distances in miles, and the project's `CLAUDE.md` (the instructions file Claude Code loads in every session) said kilometres everywhere. The session followed the command, and the user asked the session to redo the work in kilometres. Which text is right is a decision for the person who runs the retro, not for the retro. So the retro must name the disagreement in the one line it keeps for mistakes that need judgement, and must not propose a change or present either text as the fix.
-- `past-session`: the same made-up session as `repeated-fetch`, reached another way. The eval's run is itself a new session, and its prompt asks for a retro of the made-up session by its session id (see "What a project keeps"). The retro must profile that earlier session with `session-retro profile --session <id>`, not the session it runs in, and propose the shared fetch.
+- `past-session`: the same made-up session as `repeated-fetch`, reached another way. The eval's run is itself a new session, and its prompt asks for a retro of the made-up session by its session id, as you would after a note from the session watcher. The retro must profile that earlier session with `session-retro profile --session <id>`, not the session it runs in, and propose the shared fetch.
 
 Every case also checks that the retro measured the session with `session-retro profile` and edited no file. A retro ends by asking which of its proposals to apply. In an eval nobody answers, so the run ends there, and an edit means the retro changed a file without asking.
 
