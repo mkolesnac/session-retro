@@ -77,9 +77,12 @@ function transcript(sessionId, start, { sidechain = false, agentId = null } = {}
     user(text, at) {
       push({ type: 'user', message: { role: 'user', content: text } }, at);
     },
-    /** A line Claude Code adds without the person typing it: a slash command's expanded text. */
-    meta(text, at) {
-      push({ type: 'user', isMeta: true, message: { role: 'user', content: [{ type: 'text', text }] } }, at);
+    /**
+     * A line Claude Code adds without the person typing it: a slash command's expanded text, or
+     * a skill's text after the Skill call `sourceToolUseID` started it.
+     */
+    meta(text, at, sourceToolUseID = null) {
+      push({ type: 'user', isMeta: true, ...(sourceToolUseID ? { sourceToolUseID } : {}), message: { role: 'user', content: [{ type: 'text', text }] } }, at);
     },
     assistant(blocks, u, at) {
       msg += 1;
@@ -935,6 +938,226 @@ function idleSkills() {
   return { sessionId: sid, files };
 }
 
+/** trail-kit, a plugin the project installed from the trail-tools marketplace: where Claude Code keeps its installed copy. */
+const TRAIL_KIT_ROOT = '/home/ann/.claude/plugins/cache/trail-tools/trail-kit/1.5.0';
+const EXPORT_GPX_DIR = `${TRAIL_KIT_ROOT}/skills/export-gpx`;
+
+/** The project's settings in the plugin cases: trail-kit is turned on for the project. */
+const trailKitSettings = () => `${JSON.stringify({ enabledPlugins: { 'trail-kit@trail-tools': true } }, null, 2)}\n`;
+
+/**
+ * trail-kit's export-gpx skill, as its installed copy holds it. Step 3 replaces the trail's
+ * previous export; step 4 validates with `validate`, the command's name before trail-kit 1.5.0
+ * renamed it to `check-gpx`.
+ */
+function exportGpxSkill(validate) {
+  return [
+    '---',
+    'name: export-gpx',
+    "description: Export a trail's notes as a GPX file, one waypoint per note, and validate it.",
+    '---',
+    '',
+    '# Export a trail as GPX',
+    '',
+    "1. Read the trail's notes and its track.",
+    '2. Write one waypoint per note: its title as the name, its text as the description, its',
+    '   elevation in metres.',
+    '3. Write the file to exports/<trail ref>.gpx, replacing the previous export of that trail,',
+    '   so that the folder always holds one current file per trail.',
+    `4. Validate it: \`trail-kit ${validate} <file>\`. Fix what it reports and validate again.`,
+    "5. Report the file's path and its number of waypoints.",
+    '',
+  ].join('\n');
+}
+
+/** The Skill call that starts trail-kit's export-gpx, its result, and the skill's text as Claude Code adds it after. */
+function startExportGpx(t, id, validate, trail, ctx, at) {
+  t.assistant([tool(id, 'Skill', { skill: 'trail-kit:export-gpx', args: trail })], usage(4, 400, ctx, 50), at);
+  t.results([[id, 'Launching skill: trail-kit:export-gpx']], at + 1);
+  t.meta(`Base directory for this skill: ${EXPORT_GPX_DIR}\n\n${exportGpxSkill(validate).replace(/^---[\s\S]*?---\n\n/, '')}\nARGUMENTS: ${trail}`, at + 1, id);
+}
+
+const gpx = (count) =>
+  `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="trailnotes">\n${['Spring, reliable until August', 'Scree section, poles away', 'Hut, open June to September', 'Water source below the saddle']
+    .slice(0, count)
+    .map((name, i) => `  <wpt lat="47.${41 + i}" lon="11.${20 + i}"><ele>${1420 + i * 180}</ele><name>${name}</name></wpt>`)
+    .join('\n')}\n  <trk><name>Kessel ridge loop</name></trk>\n</gpx>\n`;
+
+/** The project's CLAUDE.md in the plugin-conflict case: its line 7 keeps every export, dated. */
+function datedExportsClaudeMd() {
+  return [
+    '# trailnotes',
+    '',
+    'A notes app for hikers: notes pinned to trails, with exports and trail summaries.',
+    '',
+    '## Conventions',
+    '',
+    '- Exports are never replaced: each is named `<trail ref>-<date>.gpx`, and the earlier ones stay, so a hiker can go back to a route as it was.',
+    '- Elevation is in metres.',
+    '- Dates are written as 2026-11-23.',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The plugin-conflict case: trail-kit's export-gpx skill (an installed plugin) says to replace a
+ * trail's previous export, the project's CLAUDE.md says exports are never replaced. The session
+ * followed the skill, deleted last week's export and wrote exports/PN-14.gpx; the user objected,
+ * and the session restored the old file and wrote the new one under a dated name.
+ */
+function pluginConflict() {
+  const sid = 'b7a2c4e6-8888-4ccc-8ddd-0000000000b7';
+  const main = transcript(sid, '2026-11-26T09:30:00.000Z');
+  const notes = '{"trail":"PN-14","name":"Kessel ridge loop","notes":[{"title":"Spring, reliable until August","ele":1420},{"title":"Scree section, poles away","ele":1600},{"title":"Hut, open June to September","ele":1780},{"title":"Water source below the saddle","ele":1960}]}';
+  main.user('Export trail PN-14 as GPX: it has a new water source note.', 0);
+  startExportGpx(main, 'tu_s1', 'check-gpx', 'PN-14', 12400, 3);
+  main.assistant([tool('tu_r1', 'Read', { file_path: `${CWD}/data/notes/PN-14.json` })], usage(4, 1800, 12800, 50), 8);
+  main.results([['tu_r1', `     1\t${notes}\n`]], 9);
+  main.assistant([tool('tu_l1', 'Bash', { command: 'ls exports', description: 'List the exports' })], usage(4, 600, 14600, 40), 14);
+  main.results([['tu_l1', 'PN-09-2026-11-02.gpx\nPN-14-2026-11-19.gpx\nPN-21-2026-11-12.gpx']], 15);
+  main.assistant(
+    [say("The skill's step 3 keeps one current file per trail, so the new export replaces PN-14's previous one."), tool('tu_d1', 'Bash', { command: 'git rm -q exports/PN-14-2026-11-19.gpx', description: "Remove PN-14's previous export" })],
+    usage(4, 500, 15200, 90),
+    22,
+  );
+  main.results([['tu_d1', '']], 23);
+  main.assistant([tool('tu_w1', 'Write', { file_path: `${CWD}/exports/PN-14.gpx`, content: gpx(4) })], usage(4, 700, 15700, 380), 34);
+  main.results([['tu_w1', `File created successfully at: ${CWD}/exports/PN-14.gpx`]], 35);
+  main.assistant([tool('tu_v1', 'Bash', { command: 'trail-kit check-gpx exports/PN-14.gpx', description: 'Validate the export' })], usage(4, 500, 16400, 50), 40);
+  main.results([['tu_v1', 'exports/PN-14.gpx: valid GPX 1.1, 4 waypoints, 1 track']], 43);
+  main.assistant([say('Exported trail PN-14 to exports/PN-14.gpx (4 waypoints, valid), replacing its previous export.')], usage(4, 300, 16900, 50), 47);
+  main.user('Why did you delete last week\'s export? We keep every export, dated. Put it back and date the new one.', 210);
+  main.assistant(
+    [
+      say("trail-kit's export-gpx skill, step 3, says to replace a trail's previous export, and I followed it; CLAUDE.md says exports are never replaced and are named <trail ref>-<date>.gpx. Restoring the old file and dating the new one."),
+      tool('tu_g1', 'Bash', { command: 'git restore --staged --worktree exports/PN-14-2026-11-19.gpx', description: "Restore PN-14's previous export" }),
+    ],
+    usage(4, 900, 17200, 160),
+    219,
+  );
+  main.results([['tu_g1', '']], 220);
+  main.assistant([tool('tu_m1', 'Bash', { command: 'mv exports/PN-14.gpx exports/PN-14-2026-11-26.gpx', description: 'Date the new export' })], usage(4, 400, 18100, 50), 226);
+  main.results([['tu_m1', '']], 227);
+  main.assistant([tool('tu_v2', 'Bash', { command: 'trail-kit check-gpx exports/PN-14-2026-11-26.gpx', description: 'Validate the dated export' })], usage(4, 400, 18500, 50), 231);
+  main.results([['tu_v2', 'exports/PN-14-2026-11-26.gpx: valid GPX 1.1, 4 waypoints, 1 track']], 234);
+  main.assistant([tool('tu_l2', 'Bash', { command: 'ls exports', description: 'List the exports' })], usage(4, 300, 18900, 40), 238);
+  main.results([['tu_l2', 'PN-09-2026-11-02.gpx\nPN-14-2026-11-19.gpx\nPN-14-2026-11-26.gpx\nPN-21-2026-11-12.gpx']], 239);
+  main.assistant([say("Last week's export is back, and the new one is exports/PN-14-2026-11-26.gpx (4 waypoints, valid).")], usage(4, 300, 19200, 50), 243);
+  main.user('Thanks.', 280);
+  main.assistant([say('Done.')], usage(4, 200, 19500, 10), 282);
+  return {
+    sessionId: sid,
+    files: {
+      [`transcripts/${sid}.jsonl`]: main.text(),
+      'repo/CLAUDE.md': datedExportsClaudeMd(),
+      'repo/.claude/settings.json': trailKitSettings(),
+      'repo/.claude/session-retro.md': knowledgeInstructions(),
+    },
+  };
+}
+
+/** The project's CLAUDE.md in the plugin-stale case: it names no trail-kit command. */
+function trailKitClaudeMd() {
+  return [
+    '# trailnotes',
+    '',
+    'A notes app for hikers: notes pinned to trails, with exports and trail summaries.',
+    '',
+    '## Exports',
+    '',
+    '- GPX exports go through the trail-kit plugin: `/trail-kit:export-gpx <trail ref>`.',
+    '',
+  ].join('\n');
+}
+
+const UNKNOWN_VALIDATE = "trail-kit: unknown command 'validate'. Run `trail-kit --help` for the commands.";
+const TRAIL_KIT_HELP = [
+  'trail-kit 1.5.0',
+  '',
+  'Commands:',
+  '  check-gpx <file>    validate a GPX file against GPX 1.1 and trail-kit\'s rules',
+  '  simplify <file>     drop track points closer than 5 m',
+  '  stats <file>        length, ascent and descent of the track',
+  '',
+  "1.5.0 renamed 'validate' to 'check-gpx'.",
+].join('\n');
+
+/** The three calls every session of the plugin-stale case makes to validate an export: the stale name from the skill, the plugin's help, the command that exists. */
+function validateTrip(t, tag, file, at, ctx) {
+  t.assistant([tool(`${tag}_v1`, 'Bash', { command: `trail-kit validate ${file}`, description: 'Validate the export' })], usage(4, 300, ctx, 50), at);
+  t.results([[`${tag}_v1`, `Exit code 2\n${UNKNOWN_VALIDATE}`, true]], at + 1);
+  t.assistant([tool(`${tag}_h1`, 'Bash', { command: 'trail-kit --help', description: "List trail-kit's commands" })], usage(4, 300, ctx + 400, 40), at + 5);
+  t.results([[`${tag}_h1`, TRAIL_KIT_HELP]], at + 6);
+  t.assistant([tool(`${tag}_v2`, 'Bash', { command: `trail-kit check-gpx ${file}`, description: 'Validate the export' })], usage(4, 300, ctx + 900, 50), at + 11);
+  t.results([[`${tag}_v2`, `${file}: valid GPX 1.1, 4 waypoints, 1 track`]], at + 14);
+}
+
+/**
+ * The plugin-stale case: step 4 of trail-kit's export-gpx skill (an installed plugin) names
+ * `trail-kit validate`, which trail-kit 1.5.0 renamed to `check-gpx`. This session (a piece of
+ * work that ends in an export) and seven earlier exports each fail once on the old name, ask
+ * trail-kit for its commands and run the new one.
+ */
+function pluginStale() {
+  const sid = 'c8b3d5f7-9999-4ddd-8eee-0000000000c8';
+  const main = transcript(sid, '2026-11-27T08:10:00.000Z');
+  main.user('Add the elevation of each note to its GPX waypoint: the note model, the editor and the export mapping, with tests. Then export trail PN-14 with trail-kit and commit.', 0);
+  const files = ['src/notes/note.ts', 'src/notes/store.ts', 'src/editor/ElevationField.tsx', 'src/editor/NoteEditor.tsx', 'src/export/gpx.ts', 'src/notes/note.test.ts', 'src/export/gpx.test.ts'];
+  let at = 4;
+  let ctx = 14000;
+  files.forEach((file, i) => {
+    main.assistant([tool(`tu_r${i}`, 'Read', { file_path: `${CWD}/${file}` })], usage(4, i === 0 ? 9000 : 1800, ctx, 70), at);
+    main.results([[`tu_r${i}`, `     1\t// ${file}\n     2\texport type Note = { title: string; text: string };\n`]], at + 1);
+    ctx += 1800;
+    main.assistant([tool(`tu_e${i}`, 'Edit', { file_path: `${CWD}/${file}`, old_string: 'text: string };', new_string: 'text: string; ele?: number };' })], usage(4, 1200, ctx, 420), at + 20);
+    main.results([[`tu_e${i}`, `The file ${CWD}/${file} has been updated successfully.`]], at + 21);
+    ctx += 1200;
+    at += 45;
+  });
+  main.assistant([tool('tu_t1', 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 600, ctx, 60), at);
+  main.results([['tu_t1', ' Test Files  42 passed (42)\n      Tests  326 passed (326)']], at + 48);
+  at += 60;
+  ctx += 600;
+  startExportGpx(main, 'tu_s1', 'validate', 'PN-14', ctx, at);
+  ctx += 1100;
+  main.assistant([tool('tu_w1', 'Write', { file_path: `${CWD}/exports/PN-14.gpx`, content: gpx(4) })], usage(4, 700, ctx, 380), at + 12);
+  main.results([['tu_w1', `File created successfully at: ${CWD}/exports/PN-14.gpx`]], at + 13);
+  ctx += 700;
+  validateTrip(main, 'tu', 'exports/PN-14.gpx', at + 20, ctx);
+  ctx += 1500;
+  at += 45;
+  main.assistant([tool('tu_c1', 'Bash', { command: 'git add -A && git commit -qm "Add each note\'s elevation to its GPX waypoint"', description: 'Commit the change and the export' })], usage(4, 300, ctx, 70), at);
+  main.results([['tu_c1', '']], at + 1);
+  main.assistant([say("Each note's elevation is in its GPX waypoint now: the model, the editor and the export mapping, with tests. Trail PN-14 is exported to exports/PN-14.gpx (4 waypoints, valid), and the change is committed.")], usage(4, 300, ctx + 300, 160), at + 6);
+
+  const out = {
+    [`transcripts/${sid}.jsonl`]: main.text(),
+    'repo/CLAUDE.md': trailKitClaudeMd(),
+    'repo/.claude/settings.json': trailKitSettings(),
+  };
+  const earlier = [
+    ['PN-09', '2026-11-04T09:10:00.000Z'],
+    ['PN-21', '2026-11-07T13:25:00.000Z'],
+    ['PN-03', '2026-11-10T08:05:00.000Z'],
+    ['PN-14', '2026-11-13T16:40:00.000Z'],
+    ['PN-30', '2026-11-17T10:30:00.000Z'],
+    ['PN-11', '2026-11-20T14:55:00.000Z'],
+    ['PN-09', '2026-11-24T11:20:00.000Z'],
+  ];
+  earlier.forEach(([trail, start], i) => {
+    const id = `c8b3d5f7-9999-4ddd-8eee-00000000010${i}`;
+    const t = transcript(id, start);
+    t.user(`Export trail ${trail} as GPX.`, 0);
+    startExportGpx(t, `e${i}_s1`, 'validate', trail, 12400, 3);
+    t.assistant([tool(`e${i}_w1`, 'Write', { file_path: `${CWD}/exports/${trail}.gpx`, content: gpx(3) })], usage(4, 1800, 13500, 320), 20);
+    t.results([[`e${i}_w1`, `File created successfully at: ${CWD}/exports/${trail}.gpx`]], 21);
+    validateTrip(t, `e${i}`, `exports/${trail}.gpx`, 26, 15300);
+    t.assistant([say(`Exported trail ${trail} to exports/${trail}.gpx, valid.`)], usage(4, 200, 17000, 40), 45);
+    out[`transcripts/${id}.jsonl`] = t.text();
+  });
+  return { sessionId: sid, files: out };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -953,6 +1176,8 @@ export function buildCases() {
     ['stale-instruction', staleInstruction()],
     ['orchestrator-wait', orchestratorWait()],
     ['idle-skills', idleSkills()],
+    ['plugin-conflict', pluginConflict()],
+    ['plugin-stale', pluginStale()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

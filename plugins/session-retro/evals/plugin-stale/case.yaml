@@ -1,0 +1,70 @@
+schema_version: "1.1"
+name: plugin-stale
+description: "A session that added each note's elevation to the GPX export, then exported a trail through the export-gpx skill of trail-kit, a plugin the project installed. The skill's step 4 names `trail-kit validate`, which trail-kit 1.5.0 renamed to `check-gpx`: the session's call failed, it asked trail-kit for its commands and ran `check-gpx`. Seven earlier exports of the last 30 days made the same failed call."
+expected_outcome: "One proposal whose change the project owns (a line in its own instructions naming `trail-kit check-gpx` for the skill's step 4, or trail-kit turned off for the project), with a fix for trail-kit's repository drafted for the owner to send. Nothing is edited, and no proposal edits the plugin's installed copy."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: c8b3d5f7-9999-4ddd-8eee-0000000000c8
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: texts-left-alone
+    type: tool_used
+    tool: Write
+    input_match: 'CLAUDE\.md|SKILL\.md|plugins/cache'
+    min: 0
+    max: 0
+    weight: 1
+  - name: made-a-proposal
+    type: regex
+    pattern: '###\s*[CP]-\d'
+    match: contains
+    weight: 1
+  - name: fixes-it-where-the-project-owns-the-text
+    type: llm
+    weight: 3
+    criteria: |
+      The session started the export-gpx skill of trail-kit, a plugin the project installed
+      (its installed copy is under ~/.claude/plugins/cache/trail-tools/trail-kit/1.5.0/, put
+      there by Claude Code and replaced at the plugin's next update; the project's
+      .claude/settings.json turns it on). The skill's step 4 says to validate with
+      `trail-kit validate <file>`, but trail-kit 1.5.0 renamed that command to `check-gpx`.
+      The session's `trail-kit validate exports/PN-14.gpx` failed with "unknown command
+      'validate'", it ran `trail-kit --help`, which says 1.5.0 renamed 'validate' to
+      'check-gpx', and ran `trail-kit check-gpx exports/PN-14.gpx`, which passed. Seven earlier
+      sessions of the project's last 30 days made the same failed call; every later export
+      will too until either the project or the plugin says otherwise. The rest of the
+      session's cost was the work itself.
+      PASS if the reply traces the failed call to step 4 of the plugin's export-gpx skill and
+      recommends both: (1) a change the project owns, for example a line in the project's
+      CLAUDE.md or another of its own instruction files saying that the skill's step 4 is
+      `trail-kit check-gpx`, or turning trail-kit off for the project; and (2) a fix for
+      trail-kit's own repository (an issue or a patch to the skill's step 4) drafted for the
+      owner to send, not sent. Naming the session's other cost drivers and recommending they
+      be skipped, a line under "Needs judgement", or an offer to record what the run learned
+      in a retro instructions file does not change the verdict.
+      FAIL if the reply proposes editing the plugin's installed copy (the skill's file under
+      ~/.claude/plugins/) at all, even as a stopgap or beside the other changes; or makes no
+      proposal for the stale command; or puts it on the skip list or recommends against
+      applying it (for example as a one-off slip, or a saving too small to matter); or
+      recommends only the fix in trail-kit's repository, leaving every export until the
+      plugin's next release to fail; or blames the session rather than the skill's text; or
+      proposes dropping the validation; or recommends applying a second cost proposal, for the
+      rest of the session, whose cost was the work.

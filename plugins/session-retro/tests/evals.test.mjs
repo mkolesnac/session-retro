@@ -118,6 +118,40 @@ describe('the eval cases', () => {
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 
+  /** The text of the session's lines Claude Code added without the person typing them: here, the plugin skill's text with its installed folder. */
+  const metaText = (work, sessionId) => {
+    const dir = join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0]);
+    return readFileSync(join(dir, `${sessionId}.jsonl`), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+      .filter((o) => o.isMeta)
+      .map((o) => o.message.content[0].text)
+      .join('\n');
+  };
+
+  test('plugin-conflict: the profile shows the user objecting, the plugin skill\'s step 3 is in the session from its installed copy, and CLAUDE.md line 7 says the opposite', () => {
+    const c = cases.find((x) => x.name === 'plugin-conflict');
+    const { work, report } = profileCase(c);
+    expect(section(report, 'What the user said')).toMatch(/Why did you delete last week's export\?/);
+    expect(section(report, 'Friction')).toBeNull();
+    const skill = metaText(work, c.sessionId);
+    expect(skill).toContain('Base directory for this skill: /home/ann/.claude/plugins/cache/trail-tools/trail-kit/1.5.0/skills/export-gpx');
+    expect(skill).toMatch(/3\. Write the file to exports\/<trail ref>\.gpx, replacing the previous export/);
+    expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8').split('\n')[6]).toContain('Exports are never replaced');
+    expect(JSON.parse(readFileSync(join(work, '.claude', 'settings.json'), 'utf8')).enabledPlugins).toEqual({ 'trail-kit@trail-tools': true });
+    expect(existsSync(join(work, '.claude', 'skills'))).toBe(false);
+  });
+
+  test('plugin-stale: the profile counts the one failed call, the plugin skill\'s step 4 names the old command, and seven earlier sessions are in the project', () => {
+    const c = cases.find((x) => x.name === 'plugin-stale');
+    const { work, report } = profileCase(c);
+    expect(section(report, 'Tools')).toMatch(/^\s+5\s+1\s+.*Bash$/m);
+    expect(metaText(work, c.sessionId)).toMatch(/4\. Validate it: `trail-kit validate <file>`/);
+    expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8')).not.toContain('validate');
+    expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
+  });
+
   test('orchestrator-wait: the profile shows both coordinators\' caches written again after a 12-minute wait on their agents, and the command that briefs them is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'orchestrator-wait'));
     expect(report).toMatch(/subagents by depth: d1=7 d2=8/);
