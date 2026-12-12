@@ -13,7 +13,11 @@
  *   slug and `--` (a worktree session's folder is `<slug>--claude-worktrees-<name>`).
  *   A folder that merely starts with the slug (`<slug>-other`) is another project;
  * - project state lives under <main tree>/.session-retro/ (none today), user state
- *   under ~/.cache/session-retro/<slug>/.
+ *   under ~/.cache/session-retro/<slug>/; when CLAUDE_CONFIG_DIR names a configuration
+ *   folder other than ~/.claude (a second Claude account, say), its sessions are other
+ *   sessions, and their user state is under
+ *   ~/.cache/session-retro/configs/<config slug>/<slug>/, the config slug made from the
+ *   folder's path by the same rule as the project slug.
  */
 import { execFileSync } from 'node:child_process';
 import { readdirSync, realpathSync } from 'node:fs';
@@ -90,9 +94,17 @@ export function transcriptDirs(slug, root = projectsDir()) {
   return names.filter((n) => isTranscriptDirOf(n, slug)).sort().map((n) => join(root, n));
 }
 
-/** The user-state folder of a project. */
-export function userStateDir(slug, home = homedir()) {
-  return join(home, '.cache', 'session-retro', slug);
+/**
+ * The user-state folder of a project, for the configuration folder `env` names:
+ * ~/.cache/session-retro/<slug>/ for the default configuration folder ~/.claude, else
+ * ~/.cache/session-retro/configs/<config slug>/<slug>/. A project slug starts with `-`
+ * (an absolute path), so it is never `configs`.
+ */
+export function userStateDir(slug, env = process.env, home = homedir()) {
+  const base = join(home, '.cache', 'session-retro');
+  const config = real(claudeConfigDir(env, home));
+  if (config === real(join(home, '.claude'))) return join(base, slug);
+  return join(base, 'configs', projectSlug(config), slug);
 }
 
 /** The absolute path of every worktree of the repository at `cwd`; empty outside git. */
@@ -123,7 +135,7 @@ export function projectContext(cwd = process.cwd(), env = process.env) {
     projectSlug: slug,
     settingsPath: join(main, SETTINGS_FILE),
     stateDir: join(main, STATE_DIR),
-    userStateDir: userStateDir(slug),
+    userStateDir: userStateDir(slug, env),
     transcriptDirs: transcriptDirs(slug, projectsDir(env, cwd)),
   };
 }

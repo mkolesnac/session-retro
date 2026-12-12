@@ -1,7 +1,8 @@
 /**
  * The pure half of the session ledger: one line per finished session of the project, kept by
  * the session watcher (`session-retro watch check`) in
- * `~/.cache/session-retro/<project slug>/ledger.jsonl`. A line is made from the session's
+ * `~/.cache/session-retro/<project slug>/ledger.jsonl` (one ledger per Claude Code configuration
+ * folder: lib/projectRoot.mjs, userStateDir). A line is made from the session's
  * profile (the JSON `session-retro profile` writes) with no model call, so the ledger costs
  * nothing to keep. It is what later sessions are compared against: what each session cost,
  * how long it took, how much of that was waiting on the user, the command that opened it,

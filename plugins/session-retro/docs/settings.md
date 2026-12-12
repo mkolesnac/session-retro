@@ -82,13 +82,15 @@ A valid `session-retro.json` is the starting point of the next run, so a value t
 | What | Where |
 | --- | --- |
 | The settings file | `<main tree>/session-retro.json` |
-| The cache of what earlier sessions' scripts did | `~/.cache/session-retro/<project slug>/script-history-cache.json` |
+| The cache of what earlier sessions' scripts did | `<user state folder>/script-history-cache.json` |
 | The full JSON of the last profile of a session | `<system temp folder>/session-retro/<session id>.json` |
-| The session watcher's notes: a finished session that looks worth a retro, not yet shown | `~/.cache/session-retro/<project slug>/watch/notes/<session id>.json` |
-| What the session watcher did with each finished session | `~/.cache/session-retro/<project slug>/watch/log` |
-| The session ledger: one line per profiled session (cost, wall and waiting time, opening command, instruction files loaded, signals) | `~/.cache/session-retro/<project slug>/ledger.jsonl` |
-| A session `/session-retro:quiet` asked the watcher to skip, until it ends | `~/.cache/session-retro/<project slug>/watch/quiet/<session id>` |
+| The session watcher's notes: a finished session that looks worth a retro, not yet shown | `<user state folder>/watch/notes/<session id>.json` |
+| What the session watcher did with each finished session | `<user state folder>/watch/log` |
+| The session ledger: one line per profiled session (cost, wall and waiting time, opening command, instruction files loaded, signals) | `<user state folder>/ledger.jsonl` |
+| A session `/session-retro:quiet` asked the watcher to skip, until it ends | `<user state folder>/watch/quiet/<session id>` |
 | Project state a command writes | `<main tree>/.session-retro/` (no command writes any today) |
+
+The user state folder is `~/.cache/session-retro/<project slug>/`. When `CLAUDE_CONFIG_DIR` names a configuration folder other than `~/.claude`, such as a second Claude account's, that folder's sessions are other sessions, and its user state folder is `~/.cache/session-retro/configs/<config slug>/<project slug>/` instead, the config slug made from the configuration folder's absolute path by the same rule as the project slug. `session-retro config show` prints the folder in use.
 
 The project slug is the main tree's absolute path with every character that is not a letter or a digit replaced by `-`. It is also the name Claude Code gives the project's transcript folder, so a worktree session (whose folder name is the slug followed by `--` and the worktree's name) belongs to the same project.
 
@@ -99,7 +101,7 @@ The project slug is the main tree's absolute path with every character that is n
 | `CLAUDE_CODE_SESSION_ID` | The session `session-retro profile` profiles when no `--session <id>` names another. Claude Code sets it for every Bash call, so the session a command runs in needs no argument. |
 | `SESSION_RETRO_SESSION_ID` | Another session for `session-retro profile` to profile, in place of `CLAUDE_CODE_SESSION_ID`, when no `--session` is given: a test's or an eval case's fixture session. |
 | `EVAL_SESSION_RETRO_SESSION_ID` | The same, read when `SESSION_RETRO_SESSION_ID` is not set: an eval case of `claude plugin eval` may only pass variables named `EVAL_*`. |
-| `CLAUDE_CONFIG_DIR` | Claude Code's configuration folder, in place of `~/.claude`. Where it is set, the transcripts are read from its `projects/` folder and the installed plugins from its `plugins/` folder. |
+| `CLAUDE_CONFIG_DIR` | Claude Code's configuration folder, in place of `~/.claude`. Where it is set, the transcripts are read from its `projects/` folder and the installed plugins from its `plugins/` folder, and a folder other than `~/.claude` gets a user state folder of its own (see "State the commands keep"). |
 | `SESSION_RETRO_PROJECTS_DIR` | The folder that holds the transcript folders, in place of `~/.claude/projects`. Tests and reproducible runs set it. |
 | `EVAL_SESSION_RETRO_PROJECTS_DIR` | The same, read when `SESSION_RETRO_PROJECTS_DIR` is not set: an eval case of `claude plugin eval` may only pass variables named `EVAL_*`. A relative path in either is taken from the working directory. |
 | `CLAUDE_PLUGIN_OPTION_WATCH` | The plugin option `watch` (a row in Claude Code's `/config`), as Claude Code gives it to the plugin's hooks. `false` turns the session watcher off; unset means on. It is the user's, not the project's, so it is not a key of this file. |

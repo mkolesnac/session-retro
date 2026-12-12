@@ -53,6 +53,7 @@ function profile(args = [], { session = MAIN, cwd = repo, env = {} } = {}) {
       HOME: home,
       TMPDIR: tmp,
       SESSION_RETRO_PROJECTS_DIR: projects,
+      CLAUDE_CONFIG_DIR: '',
       ...(session === null ? { CLAUDE_CODE_SESSION_ID: '' } : { CLAUDE_CODE_SESSION_ID: session }),
       ...env,
     },

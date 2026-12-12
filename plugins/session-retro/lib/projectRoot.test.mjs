@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, symlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -84,7 +84,27 @@ describe('the project slug and the transcript folders', () => {
     expect(projectContext(dir, { EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts' }).transcriptDirs).toEqual([join(dir, '.transcripts', slug)]);
   });
 
-  test('the user state folder is under ~/.cache/session-retro/<slug>', () => {
-    expect(userStateDir('-x-y', '/home/ann')).toBe('/home/ann/.cache/session-retro/-x-y');
+  test('the user state folder is under ~/.cache/session-retro/<slug> for the default configuration folder', () => {
+    expect(userStateDir('-x-y', {}, '/home/ann')).toBe('/home/ann/.cache/session-retro/-x-y');
+    expect(userStateDir('-x-y', { CLAUDE_CONFIG_DIR: '' }, '/home/ann')).toBe('/home/ann/.cache/session-retro/-x-y');
+    expect(userStateDir('-x-y', { CLAUDE_CONFIG_DIR: '/home/ann/.claude/' }, '/home/ann')).toBe('/home/ann/.cache/session-retro/-x-y');
+  });
+
+  test('another configuration folder keeps its own user state, under configs/<config slug>/<slug>', () => {
+    expect(userStateDir('-x-y', { CLAUDE_CONFIG_DIR: '/home/ann/.claude-work' }, '/home/ann')).toBe('/home/ann/.cache/session-retro/configs/-home-ann--claude-work/-x-y');
+    expect(userStateDir('-x-y', { CLAUDE_CONFIG_DIR: '/c' }, '/home/ann')).not.toBe(userStateDir('-x-y', { CLAUDE_CONFIG_DIR: '/d' }, '/home/ann'));
+  });
+
+  test('the default configuration folder reached through a symlink is still the default', () => {
+    const home = tempDir();
+    mkdirSync(join(home, '.claude'));
+    symlinkSync(join(home, '.claude'), join(home, 'claude-link'));
+    expect(userStateDir('-x-y', { CLAUDE_CONFIG_DIR: join(home, 'claude-link') }, home)).toBe(join(home, '.cache', 'session-retro', '-x-y'));
+  });
+
+  test('projectContext keys the user state folder by the CLAUDE_CONFIG_DIR it is given', () => {
+    const dir = tempDir();
+    const ctx = projectContext(dir, { CLAUDE_CONFIG_DIR: '/elsewhere/claude' });
+    expect(ctx.userStateDir).toContain(join('.cache', 'session-retro', 'configs', '-elsewhere-claude', projectSlug(ctx.mainTree)));
   });
 });

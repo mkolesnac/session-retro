@@ -55,7 +55,8 @@
  * session's of the last `--history-days`, and with the project's committed scripts:
  * the repetition one session cannot see on its own (`scriptHistoryLib.mjs`). That pass
  * caches what each transcript wrote in
- * `~/.cache/session-retro/<slug>/script-history-cache.json`, so only the first run
+ * `script-history-cache.json` in the project's user state folder (lib/projectRoot.mjs,
+ * userStateDir), so only the first run
  * reads the whole history.
  *
  * The text report is sized for a model's context (a few hundred lines at most). The

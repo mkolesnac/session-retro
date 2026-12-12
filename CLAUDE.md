@@ -122,7 +122,11 @@ owns them.
   file share a lane), this session builds the largest lane, agents in worktrees build the
   rest from self-contained briefs, and the lanes land one at a time.
 - **State.** Project state a tool writes goes under `<main tree>/.session-retro/` (none
-  today); user state goes under `~/.cache/session-retro/<project-slug>/`.
+  today); user state goes under `userStateDir` (`lib/projectRoot.mjs`):
+  `~/.cache/session-retro/<project-slug>/`, or
+  `~/.cache/session-retro/configs/<config-slug>/<project-slug>/` when `CLAUDE_CONFIG_DIR`
+  names a configuration folder other than `~/.claude`. Each configuration folder holds its
+  own sessions, so it keeps its own state; a tool never builds the path itself.
 - **No runtime dependencies.** `vitest` is the only dependency, and a dev one. A plugin
   install runs no install script, so no dependency could need one.
 

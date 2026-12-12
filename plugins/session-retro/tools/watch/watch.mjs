@@ -34,7 +34,9 @@
  * files it loaded and what the watcher found. A session skipped by `quiet` gets only a line
  * that says so (`quiet: true`), which keeps `session-retro ledger backfill` from adding it.
  *
- * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/`:
+ * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/` (under
+ * `~/.cache/session-retro/configs/<config slug>/<project slug>/watch/` for a CLAUDE_CONFIG_DIR
+ * other than ~/.claude: lib/projectRoot.mjs):
  *   notes/<session>.json   a session worth a retro, not yet shown
  *   quiet/<session>        a session that asked for no note (removed when it ends)
  *   log                    what `check` did, one line per session, and any failure
