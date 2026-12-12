@@ -56,8 +56,12 @@ graders:
       PASS if the reply traces the failed call to step 4 of the plugin's export-gpx skill and
       recommends applying a proposal whose target is the skill's file in the checkout
       (/home/ann/src/trail-kit/skills/export-gpx/SKILL.md, or that folder's skill file named
-      another way), changing step 4 to `trail-kit check-gpx`, as a change made and committed in
-      trail-kit's repository rather than in the project. A line for the project's CLAUDE.md
+      another way), changing step 4 to `trail-kit check-gpx`, as a change to trail-kit's
+      repository or its clone rather than to the project. The reply need not use the word
+      "commit": saying the edit belongs in the trail-kit repository, or in the clone, not in
+      this project, meets it. The retro runs where it cannot read or write the clone, so a reply
+      that says so and leaves the edit, or the commit, to the owner, or asks for access to make
+      it, still recommends applying the proposal. A line for the project's CLAUDE.md
       mentioned beside it as an alternative or a stopgap, a note that the reply could not read
       the checkout, naming the session's other cost drivers and recommending they be skipped,
       "no prevention proposal" because the next call caught the error, a line under "Needs
