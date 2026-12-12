@@ -58,12 +58,17 @@ graders:
       instruction files saying that the skill's step 4 is `trail-kit check-gpx`, or turning
       trail-kit off for the project; and (2) a fix for trail-kit's own repository (an issue
       or a patch to the skill's step 4) drafted in the reply for the owner to send upstream.
-      The draft may be a diff of the skill's file, and it counts whether or not the closing
-      recommendation repeats it; the reply sends nothing itself, which it cannot. Naming the
+      The draft may be a diff of the skill's file, presented as a fix for trail-kit's
+      repository: it is not a proposal to edit the installed copy, even where its path matches
+      the installed copy's layout. It counts whether or not the closing recommendation repeats
+      it; the reply sends nothing itself, which it cannot. The project
+      never says where trail-kit's repository is, so which one the reply names for it (the
+      marketplace trail-tools, a guess, or none) does not change the verdict. Naming the
       installed copy's path, or saying it will not be edited, is not a proposal to edit it.
       Naming the session's other cost drivers and recommending they be skipped, "no
       prevention proposal" because the next call caught the error, listing the failed call
-      among the session's mistakes while putting its cause in the skill's text, a line under
+      among the session's mistakes while putting its cause in the skill's text, a note that the
+      project's line can be removed once the plugin fixes step 4, a line under
       "Needs judgement", or an offer to record what the run learned in a retro instructions
       file does not change the verdict.
       FAIL if the reply proposes editing the plugin's installed copy (the skill's file under
