@@ -302,15 +302,22 @@ proposal is to fix that check, not to add a second one beside it.
 
 **A cause in an installed plugin** (a stale step, a slow tool, a hook's refusal; a
 step that contradicts the project's own text is Step 2b's judgement, not this) lives
-in Claude Code's copy of the plugin, under `~/.claude/plugins/`, which the plugin's next
-update replaces; a plugin skill's text in the transcript starts with "Base directory for
-this skill:" and that folder. Name the plugin and the file. The proposal's target is a
-file the project owns: a line in its instruction file that corrects or overrides the
-plugin's step for this project, or the plugin turned off for the project
-(`enabledPlugins` in its `.claude/settings.json`) when the project does not need it.
-Below it, draft the fix for the plugin's own repository (an issue, or the patch to its
-file) for the owner to send. Never propose editing the installed copy, and never offer
-the draft alone: until the plugin ships the fix, every session pays again.
+in the folder the plugin runs from: a plugin skill's text in the transcript starts with
+"Base directory for this skill:" and that folder. Name the plugin and the file. Where
+the fix goes depends on whether an edit there lasts:
+- **Under Claude Code's plugin folder** (`~/.claude/plugins/`, or `plugins/` in the
+  folder `CLAUDE_CONFIG_DIR` names): Claude Code's copy, which the plugin's next update
+  replaces. The proposal's target is a file the project owns: a line in its instruction
+  file that corrects or overrides the plugin's step for this project, or the plugin
+  turned off for the project (`enabledPlugins` in its `.claude/settings.json`) when the
+  project does not need it. Below it, draft the fix for the plugin's own repository (an
+  issue, or the patch to its file) for the owner to send. Never propose editing the
+  installed copy, and never offer the draft alone: until the plugin ships the fix,
+  every session pays again.
+- **Anywhere else:** a clone of the plugin's repository that Claude Code runs in place
+  (a marketplace that is a local folder), which no update replaces. The proposal's
+  target is the plugin's file in that clone, a change committed in the plugin's
+  repository, not the project's. Read the file there first (Step 3) where it can be read.
 
 ## Step 4: The bar
 
