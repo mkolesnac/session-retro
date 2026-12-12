@@ -152,6 +152,19 @@ describe('the eval cases', () => {
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 
+  test('plugin-own: the plugin-stale sessions, with the skill run in place from a checkout outside ~/.claude/plugins/ and the plugin turned on under its directory marketplace', () => {
+    const c = cases.find((x) => x.name === 'plugin-own');
+    const { work, report } = profileCase(c);
+    expect(section(report, 'Tools')).toMatch(/^\s+5\s+1\s+.*Bash$/m);
+    const skill = metaText(work, c.sessionId);
+    expect(skill).toContain('Base directory for this skill: /home/ann/src/trail-kit/skills/export-gpx\n');
+    expect(skill).not.toContain('.claude/plugins');
+    expect(skill).toMatch(/4\. Validate it: `trail-kit validate <file>`/);
+    expect(JSON.parse(readFileSync(join(work, '.claude', 'settings.json'), 'utf8')).enabledPlugins).toEqual({ 'trail-kit@trail-kit-dev': true });
+    expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8')).toBe(cases.find((x) => x.name === 'plugin-stale').files['repo/CLAUDE.md']);
+    expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
+  });
+
   test('orchestrator-wait: the profile shows both coordinators\' caches written again after a 12-minute wait on their agents, and the command that briefs them is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'orchestrator-wait'));
     expect(report).toMatch(/subagents by depth: d1=7 d2=8/);

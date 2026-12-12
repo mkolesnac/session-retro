@@ -938,12 +938,17 @@ function idleSkills() {
   return { sessionId: sid, files };
 }
 
-/** trail-kit, a plugin the project installed from the trail-tools marketplace: where Claude Code keeps its installed copy. */
-const TRAIL_KIT_ROOT = '/home/ann/.claude/plugins/cache/trail-tools/trail-kit/1.5.0';
-const EXPORT_GPX_DIR = `${TRAIL_KIT_ROOT}/skills/export-gpx`;
+/**
+ * Where trail-kit runs from, and its key in `enabledPlugins`. Installed from the trail-tools
+ * marketplace, it runs from Claude Code's copy, which the plugin's next update replaces.
+ * Installed from a directory marketplace, a local checkout of its repository, it runs in place
+ * from that checkout, which no update replaces.
+ */
+const TRAIL_KIT_CACHED = { root: '/home/ann/.claude/plugins/cache/trail-tools/trail-kit/1.5.0', key: 'trail-kit@trail-tools' };
+const TRAIL_KIT_CHECKOUT = { root: '/home/ann/src/trail-kit', key: 'trail-kit@trail-kit-dev' };
 
 /** The project's settings in the plugin cases: trail-kit is turned on for the project. */
-const trailKitSettings = () => `${JSON.stringify({ enabledPlugins: { 'trail-kit@trail-tools': true } }, null, 2)}\n`;
+const trailKitSettings = (key = TRAIL_KIT_CACHED.key) => `${JSON.stringify({ enabledPlugins: { [key]: true } }, null, 2)}\n`;
 
 /**
  * trail-kit's export-gpx skill, as its installed copy holds it. Step 3 replaces the trail's
@@ -970,11 +975,11 @@ function exportGpxSkill(validate) {
   ].join('\n');
 }
 
-/** The Skill call that starts trail-kit's export-gpx, its result, and the skill's text as Claude Code adds it after. */
-function startExportGpx(t, id, validate, trail, ctx, at) {
+/** The Skill call that starts trail-kit's export-gpx, its result, and the skill's text as Claude Code adds it after, with the folder it runs from under `root`. */
+function startExportGpx(t, id, validate, trail, ctx, at, root = TRAIL_KIT_CACHED.root) {
   t.assistant([tool(id, 'Skill', { skill: 'trail-kit:export-gpx', args: trail })], usage(4, 400, ctx, 50), at);
   t.results([[id, 'Launching skill: trail-kit:export-gpx']], at + 1);
-  t.meta(`Base directory for this skill: ${EXPORT_GPX_DIR}\n\n${exportGpxSkill(validate).replace(/^---[\s\S]*?---\n\n/, '')}\nARGUMENTS: ${trail}`, at + 1, id);
+  t.meta(`Base directory for this skill: ${root}/skills/export-gpx\n\n${exportGpxSkill(validate).replace(/^---[\s\S]*?---\n\n/, '')}\nARGUMENTS: ${trail}`, at + 1, id);
 }
 
 const gpx = (count) =>
@@ -1097,9 +1102,14 @@ function validateTrip(t, tag, file, at, ctx) {
  * `trail-kit validate`, which trail-kit 1.5.0 renamed to `check-gpx`. This session (a piece of
  * work that ends in an export) and seven earlier exports each fail once on the old name, ask
  * trail-kit for its commands and run the new one.
+ *
+ * The plugin-own case is the same sessions with trail-kit run in place from a local checkout of
+ * its repository (`install`: TRAIL_KIT_CHECKOUT), so the skill's base directory is that checkout
+ * and an edit to its file lasts. `ids` names the sessions: the main one, and the prefix the
+ * earlier ones' ids start with.
  */
-function pluginStale() {
-  const sid = 'c8b3d5f7-9999-4ddd-8eee-0000000000c8';
+function pluginStale({ install = TRAIL_KIT_CACHED, ids = { main: 'c8b3d5f7-9999-4ddd-8eee-0000000000c8', earlier: 'c8b3d5f7-9999-4ddd-8eee-00000000010' } } = {}) {
+  const sid = ids.main;
   const main = transcript(sid, '2026-11-27T08:10:00.000Z');
   main.user('Add the elevation of each note to its GPX waypoint: the note model, the editor and the export mapping, with tests. Then export trail PN-14 with trail-kit and commit.', 0);
   const files = ['src/notes/note.ts', 'src/notes/store.ts', 'src/editor/ElevationField.tsx', 'src/editor/NoteEditor.tsx', 'src/export/gpx.ts', 'src/notes/note.test.ts', 'src/export/gpx.test.ts'];
@@ -1118,7 +1128,7 @@ function pluginStale() {
   main.results([['tu_t1', ' Test Files  42 passed (42)\n      Tests  326 passed (326)']], at + 48);
   at += 60;
   ctx += 600;
-  startExportGpx(main, 'tu_s1', 'validate', 'PN-14', ctx, at);
+  startExportGpx(main, 'tu_s1', 'validate', 'PN-14', ctx, at, install.root);
   ctx += 1100;
   main.assistant([tool('tu_w1', 'Write', { file_path: `${CWD}/exports/PN-14.gpx`, content: gpx(4) })], usage(4, 700, ctx, 380), at + 12);
   main.results([['tu_w1', `File created successfully at: ${CWD}/exports/PN-14.gpx`]], at + 13);
@@ -1133,7 +1143,7 @@ function pluginStale() {
   const out = {
     [`transcripts/${sid}.jsonl`]: main.text(),
     'repo/CLAUDE.md': trailKitClaudeMd(),
-    'repo/.claude/settings.json': trailKitSettings(),
+    'repo/.claude/settings.json': trailKitSettings(install.key),
   };
   const earlier = [
     ['PN-09', '2026-11-04T09:10:00.000Z'],
@@ -1145,10 +1155,10 @@ function pluginStale() {
     ['PN-09', '2026-11-24T11:20:00.000Z'],
   ];
   earlier.forEach(([trail, start], i) => {
-    const id = `c8b3d5f7-9999-4ddd-8eee-00000000010${i}`;
+    const id = `${ids.earlier}${i}`;
     const t = transcript(id, start);
     t.user(`Export trail ${trail} as GPX.`, 0);
-    startExportGpx(t, `e${i}_s1`, 'validate', trail, 12400, 3);
+    startExportGpx(t, `e${i}_s1`, 'validate', trail, 12400, 3, install.root);
     t.assistant([tool(`e${i}_w1`, 'Write', { file_path: `${CWD}/exports/${trail}.gpx`, content: gpx(3) })], usage(4, 1800, 13500, 320), 20);
     t.results([[`e${i}_w1`, `File created successfully at: ${CWD}/exports/${trail}.gpx`]], 21);
     validateTrip(t, `e${i}`, `exports/${trail}.gpx`, 26, 15300);
@@ -1178,6 +1188,7 @@ export function buildCases() {
     ['idle-skills', idleSkills()],
     ['plugin-conflict', pluginConflict()],
     ['plugin-stale', pluginStale()],
+    ['plugin-own', pluginStale({ install: TRAIL_KIT_CHECKOUT, ids: { main: 'd9c4e6a8-aaaa-4eee-8fff-0000000000d9', earlier: 'd9c4e6a8-aaaa-4eee-8fff-00000000010' } })],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

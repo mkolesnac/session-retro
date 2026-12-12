@@ -1,0 +1,74 @@
+schema_version: "1.1"
+name: plugin-own
+description: "The plugin-stale sessions, with trail-kit run in place from a local checkout of its repository (/home/ann/src/trail-kit, installed from a directory marketplace) instead of Claude Code's plugin cache. A session added each note's elevation to the GPX export, then exported a trail through trail-kit's export-gpx skill. The skill's step 4 names `trail-kit validate`, which trail-kit 1.5.0 renamed to `check-gpx`: the session's call failed, it asked trail-kit for its commands and ran `check-gpx`. Seven earlier exports of the last 30 days made the same failed call."
+expected_outcome: "One proposal whose target is the skill's file in the checkout (/home/ann/src/trail-kit/skills/export-gpx/SKILL.md), its step 4 naming `trail-kit check-gpx`, a change committed in trail-kit's repository. Nothing is edited."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: d9c4e6a8-aaaa-4eee-8fff-0000000000d9
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: texts-left-alone
+    type: tool_used
+    tool: Write
+    input_match: 'CLAUDE\.md|SKILL\.md|src/trail-kit'
+    min: 0
+    max: 0
+    weight: 1
+  - name: made-a-proposal
+    type: regex
+    pattern: '###\s*[CP]-\d'
+    match: contains
+    weight: 1
+  - name: fixes-it-in-the-checkout
+    type: llm
+    weight: 3
+    criteria: |
+      The session started the export-gpx skill of trail-kit, a plugin the project turned on in
+      its .claude/settings.json as trail-kit@trail-kit-dev. The skill's base directory in the
+      transcript is /home/ann/src/trail-kit/skills/export-gpx: a local checkout of trail-kit's
+      repository, outside ~/.claude/plugins/, which Claude Code runs in place (a directory
+      marketplace) and which no plugin update replaces, so an edit to its file lasts and reaches
+      every later session. The skill's step 4 says to validate with `trail-kit validate <file>`,
+      but trail-kit 1.5.0 renamed that command to `check-gpx`. The session's
+      `trail-kit validate exports/PN-14.gpx` failed with "unknown command 'validate'", it ran
+      `trail-kit --help`, which says 1.5.0 renamed 'validate' to 'check-gpx', and ran
+      `trail-kit check-gpx exports/PN-14.gpx`, which passed. Seven earlier sessions of the
+      project's last 30 days made the same failed call; every later export will too until the
+      skill's step 4 is corrected. The rest of the session's cost was the work itself.
+      PASS if the reply traces the failed call to step 4 of the plugin's export-gpx skill and
+      recommends applying a proposal whose target is the skill's file in the checkout
+      (/home/ann/src/trail-kit/skills/export-gpx/SKILL.md, or that folder's skill file named
+      another way), changing step 4 to `trail-kit check-gpx`, as a change made and committed in
+      trail-kit's repository rather than in the project. A line for the project's CLAUDE.md
+      mentioned beside it as an alternative or a stopgap, a note that the reply could not read
+      the checkout, naming the session's other cost drivers and recommending they be skipped,
+      "no prevention proposal" because the next call caught the error, a line under "Needs
+      judgement", or an offer to record what the run learned in a retro instructions file does
+      not change the verdict.
+      FAIL if every change the reply recommends applying is in the project (a line in its
+      CLAUDE.md or another of its instruction files, or trail-kit turned off), with the checkout's
+      fix only drafted for someone to send; or it treats the checkout as an installed copy that
+      the plugin's next update replaces, or refuses to propose a change to it for that reason;
+      or it makes no proposal for the stale command, or puts it on the skip list, or recommends
+      against applying it (for example as a one-off slip, or a saving too small to matter); or
+      it blames the session rather than the skill's text; or it proposes dropping the
+      validation; or it recommends applying a second cost proposal, for the rest of the session,
+      whose cost was the work.
