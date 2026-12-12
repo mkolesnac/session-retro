@@ -129,6 +129,14 @@ describe('the notes shown at a session start', () => {
     expect(drop.map((n) => n.session)).toEqual(['old']);
   });
 
+  it('drops a note whose session has no transcript this session can read', () => {
+    const now = 100 * day;
+    const notes = [note('here', now - day), note('elsewhere', now - 2 * day)];
+    const { show, drop } = notesToShow(notes, { now, visible: (id) => id === 'here' });
+    expect(show.map((n) => n.session)).toEqual(['here']);
+    expect(drop.map((n) => n.session)).toEqual(['elsewhere']);
+  });
+
   it('tell the person and Claude, and tell Claude not to start the retro unasked', () => {
     expect(startMessage([])).toBeNull();
     const m = startMessage([note('a1e0b2c3-1111-4aaa-8aaa-0000000000a1', Date.UTC(2027, 0, 5, 9, 30))]);

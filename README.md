@@ -88,7 +88,7 @@ To look, ask Claude for a retro of that session (by its id). Or ignore this: the
 
 The long code after the dash is the session's id, the name Claude Code gives the session's transcript file. Claude is shown the same note, with the full id, so it knows which session you mean. The note adds a few lines to the context of the new session where it is shown, and so a few tokens: that is the watcher's only cost in tokens.
 
-To look, ask Claude something like "run the retro on that session". The retro then profiles the earlier session, not the one you are in, and goes on as described in "The first run", with that session in place of the one you are typing in. To skip it, do nothing. Each note is shown once. At most three notes are shown when a session starts, the newest first, and the rest wait for a later start. A note that is never shown is dropped after 14 days.
+To look, ask Claude something like "run the retro on that session". The retro then profiles the earlier session, not the one you are in, and goes on as described in "The first run", with that session in place of the one you are typing in. To skip it, do nothing. Each note is shown once. At most three notes are shown when a session starts, the newest first, and the rest wait for a later start. A note that is never shown is dropped after 14 days. A note is also dropped, without being shown, when the session it names no longer has a transcript, because Claude Code has deleted it. A retro of that session could not find it.
 
 A note is kept only for a signal of avoidable work, the same kind of evidence a retro needs before it proposes anything:
 

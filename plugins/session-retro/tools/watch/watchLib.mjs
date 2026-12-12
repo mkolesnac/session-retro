@@ -103,11 +103,14 @@ export function noteFor(profile, { endedAt = Date.now() } = {}) {
 
 /**
  * Which of the kept notes to show now, and which to drop: a note is shown once, never to the
- * session it is about, and dropped unshown after `NOTE_MAX_AGE_DAYS`. Newest first.
+ * session it is about, and dropped unshown after `NOTE_MAX_AGE_DAYS`, or when `visible(id)`
+ * says its session's transcript is not in the transcripts this session can read (another
+ * configuration folder's session, or one Claude Code has deleted): the retro it suggests
+ * could not find the session. Newest first.
  */
-export function notesToShow(notes, { now = Date.now(), current = null } = {}) {
+export function notesToShow(notes, { now = Date.now(), current = null, visible = () => true } = {}) {
   const maxAge = NOTE_MAX_AGE_DAYS * 864e5;
-  const drop = notes.filter((n) => now - n.endedAt > maxAge);
+  const drop = notes.filter((n) => now - n.endedAt > maxAge || !visible(n.session));
   const live = notes.filter((n) => !drop.includes(n) && n.session !== current).sort((a, b) => b.endedAt - a.endedAt);
   return { show: live.slice(0, NOTES_SHOWN), drop };
 }

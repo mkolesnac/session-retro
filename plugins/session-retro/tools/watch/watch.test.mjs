@@ -112,6 +112,14 @@ describe('session-retro watch', () => {
     expect(watch(['session-start'], { session_id: 'another', cwd: work, source: 'startup' }).stdout).toBe('');
   });
 
+  test('session-start drops a note whose session has no transcript here, without showing it', () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    expect(watch(['check', '--session', FETCH]).status).toBe(0);
+    const elsewhere = { SESSION_RETRO_PROJECTS_DIR: join(work, '.no-transcripts') };
+    expect(watch(['session-start'], { session_id: 'a-new-session', cwd: work, source: 'startup' }, elsewhere).stdout).toBe('');
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
+  });
+
   test('check keeps no note for a session whose cost was the work', () => {
     const { watchDir, watch } = project('clean-session');
     expect(watch(['check', '--session', CLEAN]).status).toBe(0);

@@ -41,7 +41,8 @@
  *   quiet/<session>        a session that asked for no note (removed when it ends)
  *   log                    what `check` did, one line per session, and any failure
  * A note is shown once, at most three at a time, never to the session it is about, and
- * dropped unshown after 14 days.
+ * dropped unshown after 14 days, or when the session's transcript is not in the transcripts
+ * the starting session reads (another configuration folder's, or deleted).
  *
  * The project is the one the hook's `cwd` is in. A worktree removed before the session
  * ended leaves a `cwd` that no longer exists: the nearest folder above it that does is used.
@@ -56,6 +57,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
+import { hasTranscript } from '../../lib/transcripts.mjs';
 import { ledgerFile } from '../ledger/ledgerFile.mjs';
 import { entryFor, ledgerLine, quietEntry } from '../ledger/ledgerLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
@@ -155,7 +157,7 @@ function sessionStart() {
       rmSync(join(dir, f), { force: true });
     }
   }
-  const { show, drop } = notesToShow(notes, { current: input.session_id ?? null });
+  const { show, drop } = notesToShow(notes, { current: input.session_id ?? null, visible: (id) => hasTranscript(ctx.transcriptDirs, id) });
   for (const n of [...show, ...drop]) rmSync(n.file, { force: true });
   const message = startMessage(show);
   if (message) process.stdout.write(`${JSON.stringify(message)}\n`);
