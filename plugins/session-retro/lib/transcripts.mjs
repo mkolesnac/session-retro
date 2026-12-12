@@ -6,7 +6,7 @@
  *   <session>.jsonl                          the main thread of a session
  *   <session>/subagents/agent-<id>.jsonl     each subagent, at any depth
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 /** The main-thread transcripts: [{ id, path, dir, stat }]. */
@@ -20,6 +20,11 @@ export function sessionFiles(dirs) {
     }
   }
   return out;
+}
+
+/** Whether the session `id` has its main-thread transcript in one of `dirs`. */
+export function hasTranscript(dirs, id) {
+  return dirs.some((dir) => existsSync(join(dir, `${id}.jsonl`)));
 }
 
 /** Every transcript, main threads and subagents: [{ path, session, agent }]. */

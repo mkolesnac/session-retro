@@ -56,7 +56,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
-import { entryFor, LEDGER_FILE, ledgerLine, quietEntry } from '../ledger/ledgerLib.mjs';
+import { ledgerFile } from '../ledger/ledgerFile.mjs';
+import { entryFor, ledgerLine, quietEntry } from '../ledger/ledgerLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
 import { noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
@@ -105,7 +106,7 @@ function sessionEnd() {
     rmSync(marker, { force: true });
     const ctx = projectContext(cwd, process.env);
     mkdirSync(ctx.userStateDir, { recursive: true });
-    appendFileSync(join(ctx.userStateDir, LEDGER_FILE), ledgerLine(quietEntry(input.session_id)));
+    appendFileSync(ledgerFile(ctx), ledgerLine(quietEntry(input.session_id)));
     return;
   }
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'check', '--session', input.session_id], {
@@ -133,7 +134,7 @@ function check(args) {
   const note = noteFor(profile);
   log(ctx, `${session} ${note ? `noted: ${note.signals.map((s) => s.kind).join(', ')}` : 'nothing to note'}`);
   mkdirSync(ctx.userStateDir, { recursive: true });
-  appendFileSync(join(ctx.userStateDir, LEDGER_FILE), ledgerLine(entryFor(profile, { endedAt: Date.now(), noted: Boolean(note), roots: projectRoots(ctx) })));
+  appendFileSync(ledgerFile(ctx), ledgerLine(entryFor(profile, { endedAt: Date.now(), noted: Boolean(note), roots: projectRoots(ctx) })));
   if (!note) return;
   mkdirSync(join(watchDir(ctx), 'notes'), { recursive: true });
   writeFileSync(join(watchDir(ctx), 'notes', `${session}.json`), `${JSON.stringify(note, null, 1)}\n`);

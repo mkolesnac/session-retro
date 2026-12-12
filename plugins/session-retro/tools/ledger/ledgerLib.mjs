@@ -245,3 +245,22 @@ export function parseLedger(text) {
   }
   return [...bySession.values()].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
 }
+
+/**
+ * The lines of a ledger whose session `keep(id)` accepts, as they were written, quiet lines
+ * included: what a configuration folder takes from the ledger it once shared with others
+ * (tools/ledger/ledgerFile.mjs). A torn line is dropped.
+ */
+export function migratedLedger(text, keep) {
+  const lines = String(text ?? '')
+    .split('\n')
+    .filter((line) => {
+      try {
+        const e = JSON.parse(line);
+        return Boolean(e) && typeof e.session === 'string' && keep(e.session);
+      } catch {
+        return false;
+      }
+    });
+  return lines.map((l) => `${l}\n`).join('');
+}

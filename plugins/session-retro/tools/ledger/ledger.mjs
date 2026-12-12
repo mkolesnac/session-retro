@@ -54,7 +54,8 @@ import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
 import { sessionFiles } from '../../lib/transcripts.mjs';
-import { backfillCandidates, byCommand, entryFor, isDay, LEDGER_FILE, ledgerLine, parseLedger, reportable, since, SPLIT_MIN_SESSIONS, splitAt } from './ledgerLib.mjs';
+import { ledgerFile } from './ledgerFile.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, parseLedger, reportable, since, SPLIT_MIN_SESSIONS, splitAt } from './ledgerLib.mjs';
 
 const PROFILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'profile', 'profile.mjs');
 
@@ -110,7 +111,7 @@ function backfill(argv) {
     if (!Number.isInteger(days) || days < 1) die('--days takes a whole number of at least 1');
   }
   const ctx = projectContext(process.cwd(), process.env);
-  const path = join(ctx.userStateDir, LEDGER_FILE);
+  const path = ledgerFile(ctx);
   const inLedger = new Set((existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : []).map((e) => e.session));
   const sessions = sessionFiles(ctx.transcriptDirs.filter((d) => existsSync(d))).map((s) => ({ id: s.id, mtimeMs: s.stat.mtimeMs }));
   const ids = backfillCandidates(sessions, { inLedger, current: process.env.CLAUDE_CODE_SESSION_ID ?? null, days });
@@ -143,7 +144,7 @@ if (process.argv[2] === 'backfill') {
 
 const opts = parseArgs(process.argv.slice(2));
 const ctx = projectContext(process.cwd(), process.env);
-const path = join(ctx.userStateDir, LEDGER_FILE);
+const path = ledgerFile(ctx);
 let entries = reportable(existsSync(path) ? parseLedger(readFileSync(path, 'utf8')) : []);
 if (opts.days !== null) entries = since(entries, opts.days);
 

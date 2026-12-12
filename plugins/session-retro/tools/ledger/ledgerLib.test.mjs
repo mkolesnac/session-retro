@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, openingCommand, parseLedger, quietEntry, reportable, since, splitAt, trend } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, openingCommand, parseLedger, quietEntry, reportable, since, splitAt, trend } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -115,6 +115,21 @@ describe('parseLedger', () => {
     const b2 = { session: 'b', endedAt: '2025-03-06T00:00:00.000Z', cost: 3 };
     const text = ledgerLine(a) + ledgerLine(b1) + '{"session":"c","endedAt"\n' + ledgerLine(b2);
     expect(parseLedger(text)).toEqual([a, b2]);
+  });
+});
+
+describe('migratedLedger', () => {
+  it('keeps the lines of the sessions it is told to keep, as written, quiet lines included', () => {
+    const mine = ledgerLine({ v: 1, session: 'mine', endedAt: '2025-03-04T10:00:00.000Z', cost: 5, noted: true });
+    const quiet = ledgerLine(quietEntry('mine-quiet', T0));
+    const theirs = ledgerLine({ v: 1, session: 'theirs', endedAt: '2025-03-04T11:00:00.000Z', cost: 7 });
+    const text = mine + theirs + '{"torn\n' + quiet;
+    expect(migratedLedger(text, (id) => id.startsWith('mine'))).toBe(mine + quiet);
+  });
+
+  it('keeps nothing from an empty ledger or one with no session to keep', () => {
+    expect(migratedLedger('', () => true)).toBe('');
+    expect(migratedLedger(ledgerLine(quietEntry('x', T0)), () => false)).toBe('');
   });
 });
 

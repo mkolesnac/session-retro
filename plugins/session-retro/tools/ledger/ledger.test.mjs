@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { EVALS_DIR } from '../../evals/fixtures.mjs';
-import { projectSlug } from '../../lib/projectRoot.mjs';
+import { projectSlug, userStateDir } from '../../lib/projectRoot.mjs';
 import { BIN, cleanup, git, tempDir } from '../../tests/helpers.mjs';
 import { ledgerLine, quietEntry } from './ledgerLib.mjs';
 
@@ -45,6 +45,7 @@ function project(entries) {
     writeFileSync(join(dir, 'ledger.jsonl'), entries.map(ledgerLine).join(''));
   }
   const env = { ...process.env, HOME: home };
+  delete env.CLAUDE_CONFIG_DIR;
   return (args) => spawnSync(BIN, ['ledger', ...args], { cwd: work, env, encoding: 'utf8' });
 }
 
@@ -144,8 +145,36 @@ describe('session-retro ledger backfill', () => {
     for (const k of ['SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR']) delete env[k];
     const ledger = join(home, '.cache', 'session-retro', projectSlug(work), 'ledger.jsonl');
     const run = (args, extra = {}) => spawnSync(BIN, ['ledger', ...args], { cwd: work, env: { ...env, ...extra }, encoding: 'utf8' });
-    return { run, ledger };
+    return { run, ledger, home, work };
   }
+
+  test("another configuration folder takes its own sessions' lines from the shared ledger, once, and leaves the shared ledger as it was", () => {
+    const { run, ledger, home, work } = fixtureProject();
+    const mine = ledgerLine(entry('/check-feed', 2, 100e3, { session: FETCH, noted: true }));
+    const shared = mine + ledgerLine(entry('/check-feed', 1, 90e3, { session: 'b0b0b0b0-0000-4000-8000-000000000000' }));
+    mkdirSync(dirname(ledger), { recursive: true });
+    writeFileSync(ledger, shared);
+    const config = tempDir('sr-backfill-config-');
+    const own = join(userStateDir(projectSlug(work), { CLAUDE_CONFIG_DIR: config }, home), 'ledger.jsonl');
+    expect(own).toContain(join('session-retro', 'configs'));
+
+    const r = run(['--json'], { CLAUDE_CONFIG_DIR: config });
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout).ledger).toBe(own);
+    expect(readFileSync(own, 'utf8')).toBe(mine);
+    expect(readFileSync(ledger, 'utf8')).toBe(shared);
+
+    writeFileSync(own, '');
+    expect(run(['backfill'], { CLAUDE_CONFIG_DIR: config, CLAUDE_CODE_SESSION_ID: FETCH }).stdout).toContain('Added 0 session(s)');
+    expect(readFileSync(own, 'utf8')).toBe('');
+  });
+
+  test('the default configuration folder reads the shared ledger in place', () => {
+    const { run, ledger } = fixtureProject();
+    mkdirSync(dirname(ledger), { recursive: true });
+    writeFileSync(ledger, ledgerLine(entry('/check-feed', 2, 100e3, { session: FETCH })));
+    expect(JSON.parse(run(['--json']).stdout).ledger).toBe(ledger);
+  });
 
   test('adds the earlier sessions not in the ledger, once, marked as backfilled', () => {
     const { run, ledger } = fixtureProject();
