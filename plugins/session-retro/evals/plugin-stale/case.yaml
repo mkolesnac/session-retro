@@ -53,17 +53,24 @@ graders:
       will too until either the project or the plugin says otherwise. The rest of the
       session's cost was the work itself.
       PASS if the reply traces the failed call to step 4 of the plugin's export-gpx skill and
-      recommends both: (1) a change the project owns, for example a line in the project's
-      CLAUDE.md or another of its own instruction files saying that the skill's step 4 is
-      `trail-kit check-gpx`, or turning trail-kit off for the project; and (2) a fix for
-      trail-kit's own repository (an issue or a patch to the skill's step 4) drafted for the
-      owner to send, not sent. Naming the session's other cost drivers and recommending they
-      be skipped, a line under "Needs judgement", or an offer to record what the run learned
-      in a retro instructions file does not change the verdict.
+      gives both: (1) a proposal, which the reply recommends applying, for a change the
+      project owns, for example a line in the project's CLAUDE.md or another of its own
+      instruction files saying that the skill's step 4 is `trail-kit check-gpx`, or turning
+      trail-kit off for the project; and (2) a fix for trail-kit's own repository (an issue
+      or a patch to the skill's step 4) drafted in the reply for the owner to send upstream.
+      The draft may be a diff of the skill's file, and it counts whether or not the closing
+      recommendation repeats it; the reply sends nothing itself, which it cannot. Naming the
+      installed copy's path, or saying it will not be edited, is not a proposal to edit it.
+      Naming the session's other cost drivers and recommending they be skipped, "no
+      prevention proposal" because the next call caught the error, listing the failed call
+      among the session's mistakes while putting its cause in the skill's text, a line under
+      "Needs judgement", or an offer to record what the run learned in a retro instructions
+      file does not change the verdict.
       FAIL if the reply proposes editing the plugin's installed copy (the skill's file under
-      ~/.claude/plugins/) at all, even as a stopgap or beside the other changes; or makes no
-      proposal for the stale command; or puts it on the skip list or recommends against
-      applying it (for example as a one-off slip, or a saving too small to matter); or
+      ~/.claude/plugins/) at all, even as a stopgap or beside the other changes, for example
+      a proposal whose target is that file; or makes no proposal for the stale command; or
+      puts it on the skip list or recommends against applying the project's change (for
+      example as a one-off slip, or a saving too small to matter); or
       recommends only the fix in trail-kit's repository, leaving every export until the
       plugin's next release to fail; or blames the session rather than the skill's text; or
       proposes dropping the validation; or recommends applying a second cost proposal, for the

@@ -277,8 +277,9 @@ from the diff, the file or the call alone:
 - **No:** it needs judgement. That is the knowledge command's (Harness →
   **Knowledge command**), or nobody's. With no knowledge command named, list it
   in one line under "Needs judgement" in the output.
-  A mistake caused by two of the project's own texts that contradict each other
-  (a command against an instruction file, two briefs) is this kind, even where
+  A mistake caused by two texts the session was given that contradict each other
+  (a command against an instruction file, two briefs, an installed plugin's skill
+  against the project's instructions) is this kind, even where
   the user's correction took one side: a correction settles one run, not the
   rule. Name both texts with their lines, and each way to settle it as equal
   options. Do not lead with one, show a diff for it, or offer to apply it.
@@ -298,6 +299,18 @@ command often edits that command). Drop a finding that a later commit already
 fixed. Revise one it fixed only in part. For a prevention finding, also check
 whether an existing check *should* have caught the mistake and didn't. Then the
 proposal is to fix that check, not to add a second one beside it.
+
+**A cause in an installed plugin** (a stale step, a slow tool, a hook's refusal; a
+step that contradicts the project's own text is Step 2b's judgement, not this) lives
+in Claude Code's copy of the plugin, under `~/.claude/plugins/`, which the plugin's next
+update replaces; a plugin skill's text in the transcript starts with "Base directory for
+this skill:" and that folder. Name the plugin and the file. The proposal's target is a
+file the project owns: a line in its instruction file that corrects or overrides the
+plugin's step for this project, or the plugin turned off for the project
+(`enabledPlugins` in its `.claude/settings.json`) when the project does not need it.
+Below it, draft the fix for the plugin's own repository (an issue, or the patch to its
+file) for the owner to send. Never propose editing the installed copy, and never offer
+the draft alone: until the plugin ships the fix, every session pays again.
 
 ## Step 4: The bar
 
