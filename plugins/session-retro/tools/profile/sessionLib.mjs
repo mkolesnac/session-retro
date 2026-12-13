@@ -16,10 +16,14 @@
  *   - `type: 'attachment'` with `attachment.type === 'hook_blocking_error'`
  *     — a PreToolUse/Stop hook refused something.
  *   - `type: 'system'` with `subtype === 'compact_boundary'` — a compaction.
+ *   - `type: 'attachment'` with `attachment.type === 'instructions'` — the instruction
+ *     files loaded (`files[]`: path, type, content); and a `user` line with `isMeta` — text
+ *     Claude Code added: a skill's, which starts "Base directory for this skill: <folder>",
+ *     or a slash command's. These are the texts the session was given.
  *   - every line carries an ISO `timestamp`.
  */
 
-import { committedScriptOf } from './scriptHistoryLib.mjs';
+import { calledName, committedScriptOf, isMissingName } from './scriptHistoryLib.mjs';
 
 /**
  * Relative price of each usage bucket in "input-token equivalents". These are
@@ -140,6 +144,7 @@ export function profileTranscript(lines) {
   const turnById = new Map();
   let lastInputTs = null;
   let pendingAfter = null; // 'human' or 'notice': a prompt that arrived since the last call
+  const givenTexts = []; // { source, text }: the instruction files, skills' and slash commands' texts
 
   for (const line of lines) {
     const o = typeof line === 'string' ? parseLine(line) : line;
@@ -154,6 +159,7 @@ export function profileTranscript(lines) {
     if (o.type === 'attachment' && o.attachment?.type === 'instructions') {
       for (const f of Array.isArray(o.attachment.files) ? o.attachment.files : []) {
         if (typeof f?.path === 'string') instructionFiles.set(f.path, { path: f.path, kind: f.type ?? null, chars: String(f.content ?? '').length });
+        if (typeof f?.path === 'string' && f.content) givenTexts.push({ source: f.path, text: String(f.content) });
       }
     }
     if (o.type === 'attachment' && o.attachment?.type === 'hook_blocking_error') {
@@ -205,6 +211,11 @@ export function profileTranscript(lines) {
     if (o.type === 'user' && o.message) {
       const content = o.message.content;
       if (Number.isFinite(ts)) lastInputTs = ts;
+      if (o.isMeta) {
+        const text = typeof content === 'string' ? content : resultText(content);
+        const dir = /^Base directory for this skill: (\S+)/.exec(text)?.[1];
+        if (text) givenTexts.push({ source: dir ? `skill at ${dir}` : "a slash command's text", text });
+      }
       if (!o.isMeta) {
         const text = promptText(content);
         if (text) {
@@ -235,6 +246,16 @@ export function profileTranscript(lines) {
         if (call.startedAt !== null && Number.isFinite(ts)) call.durationMs = Math.max(ts - call.startedAt, 0);
       }
     }
+  }
+
+  // A Bash call that failed on a name that does not exist, and the texts the session was given
+  // that name it: the texts are dropped here, only the sources stay on the call.
+  for (const call of calls.values()) {
+    if (call.name !== 'Bash' || !call.isError || !isMissingName(call.errorText)) continue;
+    const name = calledName(call.input?.command);
+    if (!name) continue;
+    call.failedName = name;
+    call.namedIn = [...new Set(givenTexts.filter((g) => g.text.includes(name)).map((g) => g.source))];
   }
 
   return {

@@ -53,7 +53,10 @@
  * time that a store could keep), and compares the throwaway scripts the session wrote
  * (scratchpad and /tmp files, inline `node -e` / heredoc bodies) with every other
  * session's of the last `--history-days`, and with the project's committed scripts:
- * the repetition one session cannot see on its own (`scriptHistoryLib.mjs`). That pass
+ * the repetition one session cannot see on its own (`scriptHistoryLib.mjs`). It lists the
+ * calls that failed on a name that does not exist (an unknown command, a missing script)
+ * while a text the session was given names it, with the earlier sessions where the same
+ * name failed: a stale text costs each session two turns, and only the count shows it. That pass
  * caches what each transcript wrote in
  * `script-history-cache.json` in the project's user state folder (lib/projectRoot.mjs,
  * userStateDir), so only the first run
@@ -87,17 +90,21 @@ import {
   isSessionId,
   profileTranscript,
   parseLine,
+  resultText,
   selectRun,
   sessionToProfile,
   toolTotals,
 } from './sessionLib.mjs';
 import {
   addSkillUse,
+  calledName,
   committedScriptOf,
   externalTargetsOf,
   extractScripts,
+  failedNameHistory,
   historyCacheKey,
   idleSkills,
+  isMissingName,
   matchScriptHistory,
   skillHome,
   pathTokens,
@@ -250,6 +257,7 @@ function scriptHistory(days, known) {
   const scripts = [];
   const scriptCalls = [];
   const skillUse = [];
+  const failedNames = [];
   const pathOpts = { trackedDirs: project.trackedDirs, roots: known.roots };
   for (const t of allTranscripts(project.transcriptDirs)) {
     // Other live sessions add and remove transcripts while this runs.
@@ -268,6 +276,8 @@ function scriptHistory(days, known) {
       // Bash calls that run a committed tool, timed from the call to its result.
       const started = new Map();
       const timed = [];
+      const bashNames = new Map(); // tool_use id → the name the Bash call ran
+      const failed = [];
       const skills = { listed: {}, invoked: [], typed: [] };
       for (const line of lines) {
         if (line.includes('"skill_listing"') || line.includes('"Skill"') || line.includes('command-name')) addSkillUse(skills, parseLine(line));
@@ -283,24 +293,30 @@ function scriptHistory(days, known) {
             }
             const script = block.name === 'Bash' ? committedScriptOf(block.input?.command, known) : null;
             if (script && Number.isFinite(ts)) started.set(block.id, { script, ts, targets: externalTargetsOf(block.input?.command) });
-          } else if (block?.type === 'tool_result' && started.has(block.tool_use_id) && Number.isFinite(ts)) {
+            const name = block.name === 'Bash' ? calledName(block.input?.command) : null;
+            if (name) bashNames.set(block.id, name);
+          } else if (block?.type === 'tool_result' && block.is_error && bashNames.has(block.tool_use_id) && isMissingName(resultText(block.content))) {
+            failed.push({ name: bashNames.get(block.tool_use_id), ts: Number.isFinite(ts) ? ts : null });
+          }
+          if (block?.type === 'tool_result' && started.has(block.tool_use_id) && Number.isFinite(ts)) {
             const s = started.get(block.tool_use_id);
             timed.push({ script: s.script, ts: s.ts, ms: Math.max(ts - s.ts, 0), targets: s.targets });
             started.delete(block.tool_use_id);
           }
         }
       }
-      entry = { size: st.size, mtimeMs: st.mtimeMs, scripts: found, scriptCalls: timed, skills };
+      entry = { size: st.size, mtimeMs: st.mtimeMs, scripts: found, scriptCalls: timed, skills, failedNames: failed };
     }
     files[t.path] = entry;
     // The path tokens depend on the project's tracked folders as they are now, so they are resolved on every run.
     for (const s of entry.scripts) scripts.push({ ...s, session: t.session, agent: t.agent, path: t.path, tokens: new Set([...s.tokens, ...pathTokens(s.paths, pathOpts)]) });
     for (const c of entry.scriptCalls ?? []) if (c.ts >= since) scriptCalls.push({ ...c, session: t.session });
     if (entry.skills) skillUse.push({ session: t.session, ...entry.skills });
+    for (const f of entry.failedNames ?? []) failedNames.push({ ...f, session: t.session });
   }
   mkdirSync(project.userStateDir, { recursive: true });
   writeFileSync(cachePath, JSON.stringify({ version: CACHE_KEY, files }));
-  return { scripts, scriptCalls, skillUse };
+  return { scripts, scriptCalls, skillUse, failedNames };
 }
 
 /** The project's committed scripts (tracked, under `scriptDirs`), the shared tools a throwaway one may duplicate. */
@@ -320,7 +336,7 @@ function committedScripts(known) {
 
 function scriptHistoryReport(sessionIds, days) {
   const known = projectKnowledge();
-  const { scripts: all, scriptCalls, skillUse } = scriptHistory(days, known);
+  const { scripts: all, scriptCalls, skillUse, failedNames } = scriptHistory(days, known);
   const current = all.filter((s) => sessionIds.has(s.session));
   const history = all.filter((s) => !sessionIds.has(s.session));
   const committed = committedScripts(known);
@@ -335,7 +351,7 @@ function scriptHistoryReport(sessionIds, days) {
   };
   const skills = idleSkills(skillUse);
   for (const s of skills.idle) s.home = skillHome(s.name, has);
-  return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats, skills };
+  return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats, skills, failedNames: failedNameHistory(failedNames, sessionIds) };
 }
 
 function report({ session, agents }, top, scripts, run = null, known = null) {
@@ -348,6 +364,7 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
   const first = Math.min(...agents.map((a) => a.firstTs ?? Infinity));
   const last = Math.max(...agents.map((a) => a.lastTs ?? -Infinity));
   const label = new Map(agents.map((a) => [a.id, a.id === 'main' ? 'main' : `${a.id.slice(0, 7)} „${clip(a.label, 40)}"`]));
+  const day = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : '?');
 
   say(`# Session ${session.id}`);
   if (run) say(`run ${run.path} spans ${run.sessions.length} sessions; ${run.loaded.length} earlier one(s) are included as main@<id> (wall time includes the gaps between them)`);
@@ -496,6 +513,30 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
     for (const a of agents) for (const s of a.hookBlockSamples) say(`hook block (${label.get(a.id)}): ${clip(s, 140)}`);
   }
 
+  // A call that failed on a name that does not exist (an unknown command, a missing script)
+  // while a text the session was given names it: the text is stale, and every session that
+  // follows it fails once and finds the name again. One session's share is two turns; only
+  // the earlier sessions' count shows what it costs.
+  const named = new Map();
+  for (const c of allCalls) {
+    if (!c.failedName || !c.namedIn?.length) continue;
+    const g = named.get(c.failedName) ?? { name: c.failedName, n: 0, sources: new Set() };
+    g.n++;
+    for (const s of c.namedIn) g.sources.add(s);
+    named.set(c.failedName, g);
+  }
+  say(`\n## Failed on a name that does not exist, named in a text the session was given (${named.size})`);
+  if (!named.size) say('none');
+  else {
+    say(`earlier = other sessions of the last ${scripts.days} days where a call failed on the same name`);
+    const earlier = new Map((scripts.failedNames ?? []).map((r) => [r.name, r]));
+    for (const g of named.values()) {
+      const e = earlier.get(g.name);
+      say(`${String(g.n).padStart(3)}×  ${g.name}  — named in: ${[...g.sources].join(', ')}`);
+      say(`        earlier: ${e ? `${e.sessions} session(s), ${day(e.firstTs)} … ${day(e.lastTs)}` : 'none'}`);
+    }
+  }
+
   // Committed scripts ranked by the wall time every session spent waiting on
   // them: minutes that cost almost no tokens, so the token ranking above never
   // shows them, and each session's own share looks small.
@@ -514,7 +555,6 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
   // after session, its output kept by nothing: each run cheap, the tool the
   // shared one, so neither the token ranking nor the two sections around this
   // one ever shows it.
-  const day = (ts) => (ts ? new Date(ts).toISOString().slice(0, 10) : '?');
   const ext = scripts.externalRepeats ?? [];
   say(`\n## The same outside input fetched again by a committed script, last ${scripts.days} days (≥ 3 sessions)`);
   if (!ext.length) say('none');

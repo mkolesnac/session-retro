@@ -741,10 +741,69 @@ export function skillHome(name, has) {
   return 'plugin or built-in';
 }
 
+// ── A call that failed on a name that does not exist ─────────────────────────
+
+/**
+ * An error that says the command, subcommand or file a call ran does not exist: a stale name,
+ * the kind a text the session was given (a skill's, a slash command's, an instruction file)
+ * can keep sending every session into. Other failures (a red test, a refused call) are not it.
+ */
+const MISSING_NAME = /unknown (?:sub)?command|command not found|no such (?:file or directory|command)|unrecognized (?:sub)?command|invalid choice|is not a [\w.-]+ command|^exit code 127\b/i;
+
+/** Whether a failed call's error text says the name it ran does not exist. */
+export function isMissingName(errorText) {
+  return MISSING_NAME.test(String(errorText ?? '').trim());
+}
+
+/** Words that run the next one: dropped, so `bash scripts/x.sh` is named by its script. */
+const RUNNERS = new Set(['bash', 'sh', 'zsh', 'node', 'python', 'python3', 'npx', 'bun', 'deno', 'ruby', 'perl', 'exec', 'sudo', 'env', 'time', 'command']);
+
+/**
+ * The name a Bash call ran, as a text would write it: its first command's program and, when the
+ * program is a bare word, the subcommand after it (`trail-kit validate`), or the script it runs
+ * (`scripts/check-offline.sh` for `bash scripts/check-offline.sh`). `VAR=value` prefixes and the
+ * runners above are skipped; an option, a quote or a variable ends the name. Null when nothing is
+ * left, or only a bare word, which any text names.
+ */
+export function calledName(command) {
+  const first = String(command ?? '').split(/&&|\|\||[;|\n]/)[0];
+  const words = first.trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
+  while (i < words.length && RUNNERS.has(words[i])) i++;
+  const plain = (w) => typeof w === 'string' && /^[A-Za-z0-9_./@~+:-]+$/.test(w) && !w.startsWith('-');
+  const pathLike = (w) => w.includes('/') || /\.[A-Za-z0-9]+$/.test(w);
+  const program = words[i];
+  if (!plain(program)) return null;
+  if (pathLike(program)) return program;
+  const sub = words[i + 1];
+  return plain(sub) && !pathLike(sub) ? `${program} ${sub}` : null;
+}
+
+/**
+ * The failed names of the sessions other than `currentSessions`, by name: `{ name, sessions,
+ * calls, firstTs, lastTs }`. `failures` are `{ name, ts, session }`, one a failed call.
+ */
+export function failedNameHistory(failures, currentSessions = new Set()) {
+  const by = new Map();
+  for (const f of failures) {
+    if (!f?.name || currentSessions.has(f.session)) continue;
+    const row = by.get(f.name) ?? { name: f.name, sessions: new Set(), calls: 0, firstTs: null, lastTs: null };
+    row.sessions.add(f.session);
+    row.calls += 1;
+    if (Number.isFinite(f.ts)) {
+      if (row.firstTs === null || f.ts < row.firstTs) row.firstTs = f.ts;
+      if (row.lastTs === null || f.ts > row.lastTs) row.lastTs = f.ts;
+    }
+    by.set(f.name, row);
+  }
+  return [...by.values()].map((r) => ({ ...r, sessions: r.sessions.size })).sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
+}
+
 // ── The cache of what each transcript wrote ──────────────────────────────────
 
-/** Bump when the cached entries change shape. */
-export const CACHE_FORMAT = 3;
+/** Bump when the cached entries change shape. 4: each entry holds its failed names (`failedNames`). */
+export const CACHE_FORMAT = 4;
 
 /**
  * The key a cache of per-transcript results is valid for: the fingerprint code

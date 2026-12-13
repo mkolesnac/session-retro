@@ -124,6 +124,14 @@ the size of the context, not the length of the wait, and it sits in the cache-wr
 column among ordinary growth, so no other section shows it. The JSON profile's
 `agents[].cacheRewrites` holds every row.
 
+After the friction, "Failed on a name that does not exist, named in a text the session was
+given" lists each call that failed because the command, subcommand or script it ran does not
+exist, when an instruction file, a skill's text or a slash command's text the session loaded
+names it: where it is named, and the earlier sessions where a call failed on the same name.
+Each session fails once and finds the name again, so it looks like a slip; the earlier count
+shows the text sends every session into it. The JSON profile holds `calls[].failedName` and
+`namedIn`, and `scripts.failedNames`.
+
 Near the end, the report lists the throwaway scripts this session wrote
 (scratchpad and `/tmp` files, long `node -e` bodies, interpreter heredocs)
 that earlier sessions also wrote. For each kind it gives what the scripts do
@@ -221,6 +229,7 @@ found.
 | The same URL, search or source-script call in several agents, or sibling briefs whose *task* paragraphs overlap (not just shared boilerplate) | The orchestrating command split work by document or section, but the facts underneath (a provision, a reference page) cut across that split, so each agent verified them again | Split by fact, not by document. Or add one verification stage whose output, a verified-facts file in the run's scratchpad, later stages read instead of re-fetching |
 | A large file read by most agents (the command itself, a whole reference document) | Every brief says "read X" when the agent needs one section of it | The brief passes the section (line range, or an extract the orchestrator writes once). Or the file is split so a stage loads only its part |
 | One external source reached through many WebFetch / curl / pdftotext / ad-hoc parsing calls, or a source script run with hand-tuned flags over and over | No tool answers the question directly, so agents rebuild the lookup each time | A script among the project's source tools (Harness → **Source tools**), modelled on the ones there: the source's facts in the header, a cache, retries that never turn a failure into "nothing found", exit codes that tell found, not found and inconclusive apart, a pure lib with a test. Then the command or skill that should call it |
+| A row in "Failed on a name that does not exist, named in a text the session was given" | The text names a command or script by a name it no longer has (renamed, moved), so every session that follows it fails once and finds the name again: the text's cost, not the session's slip | Correct the name in that text, cited with the earlier sessions' count. A text in an installed plugin: "A cause in an installed plugin" (Step 3) says where the fix goes |
 | One subagent description spawned more than once | A rerun after a failure: the concurrency cap, the auto-mode classifier giving no verdict, a crashed agent | Find the failure in the Friction section. Fix the orchestration (respect the concurrency cap, resume rather than respawn), not the agent |
 | The same refusal across many agents (an isolation guard, a code-reference guard), or "No such tool" | The briefs do not tell agents a rule the harness enforces, or name a tool they lack | Put the rule into the brief. Change a hook (Harness → **Hooks**) only when its refusal is a false positive, and say which |
 | High mean context with few tool calls, or a large `report` column | Oversized briefs, or subagents returning essays to a parent that keeps them for the rest of the run | A cap on report length, and findings written to a file that the parent reads selectively |

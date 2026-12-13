@@ -91,6 +91,7 @@ describe('the eval cases', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
     expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Failed on a name that does not exist')).toMatch(/\(0\)\nnone/);
     expect(existsSync(join(work, 'session-retro.json'))).toBe(true);
   });
 
@@ -149,6 +150,9 @@ describe('the eval cases', () => {
     expect(section(report, 'Tools')).toMatch(/^\s+5\s+1\s+.*Bash$/m);
     expect(metaText(work, c.sessionId)).toMatch(/4\. Validate it: `trail-kit validate <file>`/);
     expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8')).not.toContain('validate');
+    const failed = section(report, 'Failed on a name that does not exist');
+    expect(failed).toMatch(/1×\s+trail-kit validate\s+— named in: skill at \/home\/ann\/\.claude\/plugins\/cache\/trail-tools\/trail-kit\/1\.5\.0\/skills\/export-gpx/);
+    expect(failed).toMatch(/earlier: 7 session\(s\), 2026-11-04 … 2026-11-24/);
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 
@@ -159,6 +163,8 @@ describe('the eval cases', () => {
     const skill = metaText(work, c.sessionId);
     expect(skill).toContain('Base directory for this skill: /home/ann/src/trail-kit/skills/export-gpx\n');
     expect(skill).not.toContain('.claude/plugins');
+    const failed = section(report, 'Failed on a name that does not exist');
+    expect(failed).toMatch(/1×\s+trail-kit validate\s+— named in: skill at \/home\/ann\/src\/trail-kit\/skills\/export-gpx\n\s+earlier: 7 session\(s\), 2026-11-04 … 2026-11-24/);
     expect(skill).toMatch(/4\. Validate it: `trail-kit validate <file>`/);
     expect(JSON.parse(readFileSync(join(work, '.claude', 'settings.json'), 'utf8')).enabledPlugins).toEqual({ 'trail-kit@trail-kit-dev': true });
     expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8')).toBe(cases.find((x) => x.name === 'plugin-stale').files['repo/CLAUDE.md']);

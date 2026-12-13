@@ -147,6 +147,39 @@ describe('profileTranscript', () => {
   });
 });
 
+describe('a failed call whose name a text the session was given still uses', () => {
+  const meta = (text, ts = '2025-03-04T10:00:01Z') => JSON.stringify({ type: 'user', isMeta: true, timestamp: ts, message: { role: 'user', content: [{ type: 'text', text }] } });
+  const instructions = (path, content) => JSON.stringify({ type: 'attachment', attachment: { type: 'instructions', files: [{ path, type: 'Project', content }] } });
+  const bash = (id, command, ts) => assistant(`m_${id}`, [{ type: 'tool_use', id, name: 'Bash', input: { command } }], ts);
+
+  it('marks the call and names the skill or the instruction file that names it', () => {
+    const p = profileTranscript([
+      instructions('/home/ann/trailnotes/CLAUDE.md', 'Before committing, run `scripts/check-offline.sh`.'),
+      meta('Base directory for this skill: /home/ann/src/trail-kit/skills/export-gpx\n\n4. Validate it: `trail-kit validate <file>`.'),
+      bash('t1', 'trail-kit validate exports/PN-14.gpx', '2025-03-04T10:00:02Z'),
+      toolResult('t1', "Exit code 2\ntrail-kit: unknown command 'validate'.", '2025-03-04T10:00:03Z', true),
+      bash('t2', 'bash scripts/check-offline.sh', '2025-03-04T10:00:04Z'),
+      toolResult('t2', 'Exit code 127\nbash: scripts/check-offline.sh: No such file or directory', '2025-03-04T10:00:05Z', true),
+    ]);
+    expect(p.calls.map((c) => [c.failedName, c.namedIn])).toEqual([
+      ['trail-kit validate', ['skill at /home/ann/src/trail-kit/skills/export-gpx']],
+      ['scripts/check-offline.sh', ['/home/ann/trailnotes/CLAUDE.md']],
+    ]);
+  });
+
+  it('marks a missing name no text names with no source, and leaves other failures alone', () => {
+    const p = profileTranscript([
+      meta('/trail-summary: Write each distance in kilometres.'),
+      bash('t1', 'trailctl export PN-14', '2025-03-04T10:00:02Z'),
+      toolResult('t1', 'Exit code 127 zsh: command not found: trailctl', '2025-03-04T10:00:03Z', true),
+      bash('t2', 'npm test', '2025-03-04T10:00:04Z'),
+      toolResult('t2', 'Exit code 1\n Test Files  1 failed (42)', '2025-03-04T10:00:05Z', true),
+    ]);
+    expect(p.calls[0]).toMatchObject({ failedName: 'trailctl export', namedIn: [] });
+    expect(p.calls[1].failedName).toBeUndefined();
+  });
+});
+
 describe('cache rewritten after a wait', () => {
   const at = (min) => new Date(Date.parse('2025-03-04T10:00:00Z') + min * 60_000).toISOString();
   const call = (id, min, u, content = [{ type: 'text', text: 'x' }]) =>

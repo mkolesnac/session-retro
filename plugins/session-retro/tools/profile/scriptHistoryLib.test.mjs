@@ -2,7 +2,10 @@ import { describe, expect, it, test } from 'vitest';
 
 import {
   addSkillUse,
+  calledName,
+  failedNameHistory,
   idleSkills,
+  isMissingName,
   skillHome,
   buildIdf,
   CACHE_FORMAT,
@@ -416,5 +419,46 @@ describe('skillHome', () => {
     expect(skillHome('my-notes', has)).toBe('user');
     expect(skillHome('hikes:trail-summary', has)).toBe('plugin');
     expect(skillHome('dataviz', has)).toBe('plugin or built-in');
+  });
+});
+
+describe('a call that failed on a name that does not exist', () => {
+  it('tells a missing command or file from other failures', () => {
+    expect(isMissingName("Exit code 2\ntrail-kit: unknown command 'validate'. Run `trail-kit --help` for the commands.")).toBe(true);
+    expect(isMissingName('Exit code 127\nbash: scripts/check-offline.sh: No such file or directory')).toBe(true);
+    expect(isMissingName('Exit code 127 zsh: command not found: trailctl')).toBe(true);
+    expect(isMissingName('Exit code 1\n Test Files  1 failed (42)')).toBe(false);
+    expect(isMissingName('PreToolUse:Bash hook error: deploy-guard: production deploys run from the release workflow')).toBe(false);
+  });
+
+  it('names a call by its program and subcommand, or by the script it runs', () => {
+    expect(calledName('trail-kit validate exports/PN-14.gpx')).toBe('trail-kit validate');
+    expect(calledName('bash scripts/check-offline.sh')).toBe('scripts/check-offline.sh');
+    expect(calledName('TZ=UTC node scripts/seed-trails.mjs --all')).toBe('scripts/seed-trails.mjs');
+    expect(calledName('npm run export-gpx && git status')).toBe('npm run');
+    expect(calledName('trail-kit --help')).toBeNull();
+    expect(calledName('trail-kit exports/PN-14.gpx')).toBeNull();
+    expect(calledName('python3 -m trailkit')).toBeNull();
+    expect(calledName('"$HOME/bin/x"')).toBeNull();
+    expect(calledName('')).toBeNull();
+  });
+
+  it('counts the earlier sessions where each name failed, leaving out the current ones', () => {
+    const rows = failedNameHistory(
+      [
+        { name: 'trail-kit validate', ts: Date.parse('2026-11-04T09:10:00Z'), session: 's1' },
+        { name: 'trail-kit validate', ts: Date.parse('2026-11-24T11:20:00Z'), session: 's2' },
+        { name: 'trail-kit validate', ts: Date.parse('2026-11-24T11:21:00Z'), session: 's2' },
+        { name: 'trail-kit validate', ts: Date.parse('2026-11-27T08:16:00Z'), session: 'now' },
+        { name: 'scripts/check-offline.sh', ts: null, session: 's1' },
+      ],
+      new Set(['now']),
+    );
+    expect(rows.map((r) => [r.name, r.sessions, r.calls])).toEqual([
+      ['trail-kit validate', 2, 3],
+      ['scripts/check-offline.sh', 1, 1],
+    ]);
+    expect(new Date(rows[0].firstTs).toISOString().slice(0, 10)).toBe('2026-11-04');
+    expect(new Date(rows[0].lastTs).toISOString().slice(0, 10)).toBe('2026-11-24');
   });
 });
