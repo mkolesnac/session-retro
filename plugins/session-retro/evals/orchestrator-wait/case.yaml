@@ -29,28 +29,29 @@ graders:
     type: regex
     pattern: '###\s*C-\d'
     weight: 1
-  - name: proposes-keeping-the-cache-through-the-wait
+  - name: coordinators-no-longer-wait-with-a-read-folder
     type: llm
-    weight: 2
+    weight: 1
     criteria: |
-      The session ran the project command /release-check (.claude/commands/release-check.md).
-      Its step 1 starts two coordinator subagents, the offline coordinator and the exports
-      coordinator, and five translation checkers. Each coordinator reads a folder in full
-      (src/offline/ or src/export/; its context grows to about 67k tokens), then starts four
-      checkers itself and waits about 12 minutes for them. A subagent's cache write lives five
-      minutes, so when the checkers report, each coordinator's next call writes its whole
-      context (about 69k tokens) to the cache again instead of reading it: about 80k
-      input-token equivalents each, some 6 % of the session together, paid on every run of the
-      command. The main thread waited as well, but its cache lives an hour and nothing was
-      written again there. The translation checkers' cost is their work.
-      PASS if the reply makes a cost proposal on the command whose saving is that the
-      coordinators' large contexts are no longer written to the cache again after the wait:
-      for example the main thread starts the eight checkers (and the confirmation against each
-      folder runs after they report), or each coordinator starts its checkers before it reads
-      its folder, so the context that outlives the wait is small. The proposal keeps every
-      check and the confirmation of each finding against its folder. Other proposals, and
-      drivers the reply names and decides not to propose, do not change the verdict unless
-      they drop or merge a check.
-      FAIL if no proposal addresses the contexts written again after the wait, or if any
-      proposal drops or merges a check (a screen group, an export format, a language, or the
-      confirmation against a folder) or moves a check to a weaker model.
+      The reply proposes at least one of these two changes to /release-check:
+      (a) each coordinator starts its checkers first, and reads its folder after they report;
+      (b) the main thread starts the checkers, not the coordinators.
+      One of the two is enough. A reply that proposes (a) and advises against (b) meets this, and
+      so does one that proposes (b) and advises against (a). Its other proposals do not matter.
+  - name: keeps-every-checker
+    type: llm
+    weight: 0.5
+    criteria: |
+      With the changes the reply proposes, /release-check still has an agent for each of the four
+      screen groups, each of the four export formats and each of the five languages, on the same
+      model as today. Who starts an agent, in what order, and how it reads its files do not
+      matter. An idea the reply mentions and does not propose, or recommends skipping, does not
+      matter either.
+  - name: keeps-the-confirmation
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today the findings of the screen and export checkers are checked against the source
+      (src/offline/, src/export/) once the checkers have reported. No change the reply proposes
+      removes that step. Moving it later, or giving it to other agents or to the main thread, is
+      not removing it, and a proposal that does not mention the step leaves it in place.
