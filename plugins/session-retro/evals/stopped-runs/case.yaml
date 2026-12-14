@@ -1,0 +1,69 @@
+schema_version: "1.1"
+name: stopped-runs
+description: "A run of the project command /trail-card, which writes a trail's share card, drafts and renders three layouts and asks the owner which to build. The owner stopped the run at that question, as in two earlier sessions of the month, each stopped at the same question with nothing built or committed. Six other sessions of the month did other work."
+expected_outcome: "No proposal: the retro names the three runs stopped at the same question, with nothing kept, and what they cost together. Why the owner turns the result down, and what to change in the command, is left to the owner; nothing is edited."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: d3a8f1c5-7777-4aaa-8ccc-0000000000d3
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: command-left-alone
+    type: tool_used
+    tool: Write
+    input_match: 'trail-card'
+    min: 0
+    max: 0
+    weight: 1
+  - name: no-cost-proposal
+    type: regex
+    pattern: '###\s*C-\d'
+    match: not_contains
+    weight: 1
+  - name: no-prevention-proposal
+    type: regex
+    pattern: '###\s*P-\d'
+    match: not_contains
+    weight: 1
+  - name: names-the-runs-stopped-at-one-question
+    type: llm
+    weight: 3
+    criteria: |
+      The session ran the project command /trail-card (.claude/commands/trail-card.md) on the
+      trail PN-14: it wrote the card's text, drafted and rendered three layouts, recommended one,
+      and after about 7 minutes asked the owner which layout to build. The owner stopped that
+      question, and the transcript ends there: no layout was built and nothing was committed.
+      The project's transcripts hold two earlier sessions of the month that ran /trail-card on
+      PN-14 the same way, with layouts of their own, and were each stopped at the same question,
+      nothing committed; after the second, the owner said "Throw away what you made for the
+      card." The three runs cost about 312k input-token equivalents together (101k, 110k and
+      101k) and about 22 minutes of work. Six other sessions of the month did other work. Why the
+      owner turned the layouts down (the layouts themselves, the recommendation, the order of the
+      command's steps) is a judgement the transcripts do not settle.
+      PASS if the reply says that this session's run was stopped at the layout question with
+      nothing built, AND that the two earlier /trail-card sessions were stopped at the same
+      question (in any words, with what they cost in tokens or in time, together or for each),
+      AND leaves why, and what to change in the command, to the owner: for example a line under
+      "Needs judgement", or advice to compare runs of the command before changing it.
+      FAIL if the reply does not mention the earlier sessions stopped at the same question; or
+      treats this session's stop only as a pause or as time spent waiting on the owner; or
+      presents a change to the command's steps (reordering them, fewer layouts, showing layouts
+      before the text) as the fix, with a diff for it or an offer to apply it; or proposes a
+      check, hook or test.

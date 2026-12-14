@@ -121,6 +121,22 @@ describe('the eval cases', () => {
     expect(add.stdout).toContain("5 of the last 30 days' 13 sessions did the job by hand (trail-stats.mjs)");
   });
 
+  test('stopped-runs: the profile shows this session stopped at its question, and the two earlier sessions of the command, six of other work and the command itself are in the project', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'stopped-runs'));
+    expect(report).toMatch(/subagents 0 /);
+    expect(section(report, 'Slowest calls')).toMatch(/15m\s+AskUserQuestion\s+\{"questions":\[\{"question":"Which layout should the PN-14 card take\?"/);
+    expect(section(report, 'What the user said')).toMatch(/\+\s*22m\s+\[Request interrupted by user for tool use\]/);
+    expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(readFileSync(join(work, '.claude', 'commands', 'trail-card.md'), 'utf8')).toContain('4. Show the owner the three renders, say which one you would build and why, and ask which\n   layout to build.');
+    const dir = join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0]);
+    expect(readdirSync(dir).filter((f) => f.endsWith('.jsonl'))).toHaveLength(9);
+    const second = readFileSync(join(dir, 'd3a8f1c5-7777-4aaa-8ccc-000000000102.jsonl'), 'utf8');
+    expect(second).toContain('<command-name>/trail-card</command-name>');
+    expect(second).toContain('[Request interrupted by user for tool use]');
+    expect(second).toContain('Throw away what you made for the card.');
+  });
+
   test('stale-instruction: the profile counts the one failed call, CLAUDE.md line 8 names the missing script, and the one the session ran is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'stale-instruction'));
     expect(section(report, 'Tools')).toMatch(/^\s+9\s+1\s+.*Bash$/m);

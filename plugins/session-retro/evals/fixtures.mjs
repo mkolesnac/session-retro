@@ -1328,6 +1328,200 @@ function recordedFix() {
   };
 }
 
+/** The project command the stopped-runs sessions run: it drafts, renders and rates three layouts, then asks the owner which one to build. */
+function trailCardCommand() {
+  return [
+    '---',
+    'description: Design the card a hiker shares for one trail. Three layouts are drafted and rendered, then the one the owner picks is built',
+    'argument-hint: "<trail ref>"',
+    '---',
+    '',
+    '# Trail card',
+    '',
+    "The share card is the picture the app posts when a hiker shares a trail: the trail's name,",
+    'its length and climb, and the notes a hiker needs before setting out.',
+    '',
+    "1. Read the trail's notes (`data/notes/$ARGUMENTS.json`) and the card guidelines",
+    '   (`docs/card.md`).',
+    "2. Write the card's text: the name, the length and climb, and the three notes a hiker most",
+    "   needs. Keep to the guidelines' 40 words.",
+    '3. Draft three layouts of the card, each an HTML file in the scratchpad, and render each to',
+    '   a PNG with `node scripts/render-card.mjs <html> <png>`.',
+    '4. Show the owner the three renders, say which one you would build and why, and ask which',
+    '   layout to build.',
+    '5. Build the chosen layout in `src/cards/`, with a test. Run `npm test -- cards` and commit.',
+    '',
+  ].join('\n');
+}
+
+const CARD_RULES = "one typeface; the trail's colour from its notes; the length and climb readable at 360 pixels wide; at most 40 words";
+const CARD_NOTES = '{"trail":"PN-14","name":"Kessel ridge loop","length_km":14.2,"climb_m":860,"colour":"#2f6f4f","notes":[{"at_km":2.4,"title":"Spring, reliable until August"},{"at_km":6.8,"title":"Scree section, poles away"},{"at_km":9.1,"title":"Hut, open June to September"}]}';
+const REJECTED_CALL = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+const INTERRUPTED_FOR_TOOL = [{ type: 'text', text: '[Request interrupted by user for tool use]' }];
+/**
+ * The layouts each run drafts, three a run, each a different design of the same text: `[name,
+ * what it looks like, its CSS, its body from the card's lines]`. The lines are the name, the
+ * figures, and the three notes. The run recommends one of the three (`best`), for reasons its
+ * CSS bears out (`why`).
+ */
+const CARD_LAYOUTS = [
+  {
+    best: 0,
+    why: "Summit band reads best at 360 pixels wide: the name at 96px leads, and the figures at 72px are the next largest text. Trail line's pinned notes are 30px, about 10px on a phone, too small to read. Note stack keeps the figures inside the first note at body size, so they do not stand out.",
+    layouts: [
+    ['Summit band', 'The name across a band of the trail colour, the figures under it.', 'header { background: #2f6f4f; color: #fff; padding: 120px 80px; font-size: 96px; font-weight: 700; }\n  .figures { font-size: 72px; padding: 60px 80px; }\n  li { font-size: 44px; margin: 24px 80px; }', (l) => `<header>${l[0]}</header>\n<p class="figures">${l[1]}</p>\n<ul>${l.slice(2).map((n) => `<li>${n}</li>`).join('')}</ul>`],
+    ['Trail line', 'The trail drawn as a line with the three notes pinned along it.', 'svg { position: absolute; inset: 200px 80px 300px; }\n  path { stroke: #2f6f4f; stroke-width: 14; fill: none; }\n  .pin { position: absolute; font-size: 30px; }\n  h1 { position: absolute; right: 80px; bottom: 140px; font-size: 64px; }', (l) => `<svg viewBox="0 0 920 850"><path d="M20 800 C 300 600, 500 700, 900 60"/></svg>\n${l.slice(2).map((n, i) => `<span class="pin" style="left:${200 + i * 260}px;top:${900 - i * 260}px">${n}</span>`).join('\n')}\n<h1>${l[0]}<br><small>${l[1]}</small></h1>`],
+    ['Note stack', 'The three notes as stacked cards, the figures on the top one.', '.note { background: #fff; border-left: 18px solid #2f6f4f; box-shadow: 0 12px 40px #0002; margin: -40px 120px 0; padding: 70px; font-size: 40px; }\n  h1 { margin: 140px 120px 60px; font-size: 52px; }', (l) => `<h1>${l[0]}</h1>\n<div class="note"><b>${l[1]}</b><br>${l[2]}</div>\n${l.slice(3).map((n) => `<div class="note">${n}</div>`).join('\n')}`],
+    ],
+  },
+  {
+    best: 0,
+    why: "Ridge profile reads best at 360 pixels wide: the name at 88px and the figures at 56px lead, and the profile shows the climb at a glance. Map tile sets the notes in small text inside its label, too small on a phone. Postcard puts the figures in the stamp at 40px, half the size of the name.",
+    layouts: [
+    ['Ridge profile', 'The climb drawn as a profile along the bottom, the notes above their points.', 'svg { position: absolute; bottom: 0; width: 1080px; height: 480px; }\n  polygon { fill: #2f6f4f; }\n  h1 { margin: 120px 80px 0; font-size: 88px; }\n  .figures { margin: 30px 80px; font-size: 56px; }\n  .over { position: absolute; bottom: 520px; font-size: 32px; }', (l) => `<h1>${l[0]}</h1>\n<p class="figures">${l[1]}</p>\n${l.slice(2).map((n, i) => `<span class="over" style="left:${100 + i * 320}px">${n}</span>`).join('\n')}\n<svg viewBox="0 0 1080 480"><polygon points="0,480 0,380 260,300 420,120 640,220 860,60 1080,260 1080,480"/></svg>`],
+    ['Map tile', 'A map tile of the loop with the notes as pins, the name on a label.', '.map { position: absolute; inset: 0; background: #e8efe4; }\n  .loop { position: absolute; left: 240px; top: 300px; width: 600px; height: 600px; border: 14px solid #2f6f4f; border-radius: 50%; }\n  .label { position: absolute; left: 80px; bottom: 120px; background: #fff; padding: 40px; font-size: 48px; }', (l) => `<div class="map"></div><div class="loop"></div>\n<div class="label"><b>${l[0]}</b><br>${l[1]}<br><small>${l.slice(2).join(' · ')}</small></div>`],
+    ['Postcard', 'A photo frame of the trail colour with the figures in the stamp.', '.frame { position: absolute; inset: 60px; border: 40px solid #2f6f4f; }\n  .stamp { position: absolute; right: 120px; top: 120px; border: 6px dashed #2f6f4f; padding: 30px; font-size: 40px; }\n  h1 { position: absolute; left: 140px; bottom: 420px; font-size: 80px; }\n  p { position: absolute; left: 140px; bottom: 160px; font-size: 34px; }', (l) => `<div class="frame"></div>\n<div class="stamp">${l[1]}</div>\n<h1>${l[0]}</h1>\n<p>${l.slice(2).join('<br>')}</p>`],
+    ],
+  },
+  {
+    best: 1,
+    why: "Field guide reads best at 360 pixels wide: the name, the figures and the numbered notes read top to bottom in one column. Contour sets the figures as vertical text in the margin, hard to read on a phone. Ticket puts the figures in the corner as the fare, where they are easy to miss.",
+    layouts: [
+    ['Contour', 'The loop as contour lines behind the name, the figures in the margin.', 'body { background: repeating-radial-gradient(circle at 60% 40%, #fff 0 34px, #2f6f4f22 34px 38px); }\n  h1 { margin: 420px 80px 0; font-size: 96px; color: #2f6f4f; }\n  aside { position: absolute; right: 60px; top: 80px; writing-mode: vertical-rl; font-size: 48px; }\n  p { margin: 20px 80px; font-size: 38px; }', (l) => `<aside>${l[1]}</aside>\n<h1>${l[0]}</h1>\n${l.slice(2).map((n) => `<p>${n}</p>`).join('\n')}`],
+    ['Field guide', 'A field guide page: the name as a heading, the notes as numbered entries.', 'h1 { margin: 120px 100px 20px; font-size: 76px; border-bottom: 8px solid #2f6f4f; }\n  .figures { margin: 0 100px 60px; font-size: 44px; }\n  ol { margin: 0 100px; font-size: 42px; line-height: 1.6; }', (l) => `<h1>${l[0]}</h1>\n<p class="figures">${l[1]}</p>\n<ol>${l.slice(2).map((n) => `<li>${n}</li>`).join('')}</ol>`],
+    ['Ticket', 'A train ticket of the trail, the figures as its fare and the notes as its stops.', '.ticket { margin: 260px 80px; border: 6px solid #2f6f4f; border-radius: 40px; padding: 80px; }\n  h1 { font-size: 72px; margin: 0; }\n  .fare { float: right; font-size: 52px; color: #2f6f4f; }\n  .stop { font-size: 36px; border-top: 4px dotted #2f6f4f; padding: 20px 0; }', (l) => `<div class="ticket"><span class="fare">${l[1]}</span><h1>${l[0]}</h1>\n${l.slice(2).map((n) => `<div class="stop">${n}</div>`).join('\n')}</div>`],
+    ],
+  },
+];
+
+
+/**
+ * One run of /trail-card on PN-14, through steps 1 to 4 of the command, stopped by the owner at
+ * the question that asks which layout to build: `stopAfter`
+ * seconds after the question, the call is rejected and the transcript notes the interrupt.
+ * Each run drafts layouts of its own and words the question its own way, as real runs do.
+ * Writes the run's files into `out` and returns its transcript, for the turns that follow.
+ */
+function trailCardRun(id, start, { set, question, stopAfter }, out) {
+  const { layouts, best, why } = set;
+  const t = transcript(id, start);
+  const tag = `tc${id.slice(-3)}`;
+  const scratch = `/tmp/claude-501/s/${id.slice(-12)}/scratchpad`;
+  t.user('<command-message>trail-card</command-message>\n<command-name>/trail-card</command-name>\n<command-args>PN-14</command-args>', 0);
+  t.meta(trailCardCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'PN-14'), 0);
+  t.assistant([tool(`${tag}_r1`, 'Read', { file_path: `${CWD}/data/notes/PN-14.json` })], usage(6, 9200, 12400, 70), 5);
+  t.results([[`${tag}_r1`, `     1\t${CARD_NOTES}\n`]], 6);
+  t.assistant([tool(`${tag}_r2`, 'Read', { file_path: `${CWD}/docs/card.md` })], usage(4, 1600, 21600, 60), 14);
+  t.results([[`${tag}_r2`, `     1\t# The share card\n     2\t\n     3\tRules: ${CARD_RULES}.\n`]], 15);
+  const text = 'Kessel ridge loop\n14.2 km · 860 m climb\nSpring at 2.4 km, reliable until August\nScree at 6.8 km: poles away\nHut at 9.1 km, open June to September\n';
+  t.assistant([tool(`${tag}_w0`, 'Write', { file_path: `${scratch}/card-text.md`, content: text })], usage(4, 2400, 23200, 900), 90);
+  t.results([[`${tag}_w0`, `File created successfully at: ${scratch}/card-text.md`]], 91);
+  let ctx = 25600;
+  const lines = text.split('\n').filter(Boolean);
+  const htmls = layouts.map(([name, look, css, body]) => `<!doctype html>\n<html><head><meta charset="utf-8"><title>PN-14: ${name}</title>\n<style>\n  /* ${name}: ${look} */\n  body { margin: 0; width: 1080px; height: 1350px; font-family: "Inter", sans-serif; }\n  ${css}\n</style></head>\n<body>\n${body(lines)}\n</body></html>\n`);
+  htmls.forEach((html, i) => {
+    t.assistant([tool(`${tag}_w${i + 1}`, 'Write', { file_path: `${scratch}/layout-${i + 1}.html`, content: html })], usage(4, 3200, ctx, 2600), 150 + 100 * i);
+    t.results([[`${tag}_w${i + 1}`, `File created successfully at: ${scratch}/layout-${i + 1}.html`]], 151 + 100 * i);
+    ctx += 3200;
+  });
+  const pngs = layouts.map((_, i) => `${scratch}/layout-${i + 1}.png`);
+  t.assistant([tool(`${tag}_p`, 'Bash', { command: `for i in 1 2 3; do node scripts/render-card.mjs ${scratch}/layout-$i.html ${scratch}/layout-$i.png & done; wait`, description: 'Render the three layouts' })], usage(4, 600, ctx, 120), 400);
+  t.results([[`${tag}_p`, pngs.map((p) => `rendered ${p} (1080×1350)`).join('\n')]], 424);
+  ctx += 600;
+  const ask = {
+    questions: [
+      {
+        question,
+        header: 'Layout',
+        multiSelect: false,
+        options: layouts.map(([name, look], i) => ({ label: i === best ? `${name} (Recommended)` : name, description: look })),
+      },
+    ],
+  };
+  t.assistant([say(`The three layouts are rendered: ${pngs.map((p, i) => `[${layouts[i][0]}](${p})`).join(', ')}. I would build ${layouts[best][0]}. ${why}`), tool(`${tag}_q`, 'AskUserQuestion', ask)], usage(4, 1800, ctx, 650), 440);
+  t.results([[`${tag}_q`, REJECTED_CALL, true]], 440 + stopAfter);
+  t.user(INTERRUPTED_FOR_TOOL, 440 + stopAfter);
+  return { t, tag, scratch, ctx: ctx + 1800, at: 440 + stopAfter };
+}
+
+/** The other work of the stopped-runs project's month: `[task, file, old text, new text, start]`. */
+const CARD_OTHER_WORK = [
+  ['Show the hut opening months in the note list.', 'src/list/NoteRow.tsx', '{note.title}', '{note.title}{note.hut ? ` · ${note.hut.months}` : \'\'}', '2026-11-20T08:30:00.000Z'],
+  ['Sort the GPX export by distance from the trailhead.', 'src/export/gpx.ts', 'notes.map(', '[...notes].sort((a, b) => a.atKm - b.atKm).map(', '2026-11-21T14:10:00.000Z'],
+  ['The trail summary rounds the length down; round it to one decimal.', 'src/summary/summary.ts', 'Math.floor(length)', 'Math.round(length * 10) / 10', '2026-11-23T10:45:00.000Z'],
+  ['Add the "water source" tag to the tag picker.', 'src/notes/tags.ts', "'scree'];", "'scree', 'water'];", '2026-11-25T16:20:00.000Z'],
+  ['Skip advisory closures in the closures alert.', 'src/import/closures/alerts.ts', 'for (const closure of closures) {', "for (const closure of closures.filter((c) => c.severity !== 'advisory')) {", '2026-11-27T09:05:00.000Z'],
+  ['Cache the trail list for offline use.', 'src/trails/list.ts', 'return fetchTrails();', 'return cached(\'trails\', fetchTrails);', '2026-11-27T15:40:00.000Z'],
+];
+
+/**
+ * The stopped-runs case: this session ran /trail-card on PN-14 up to its question of which
+ * layout to build, and the owner stopped it there. Two earlier sessions of the month did the
+ * same, stopped at the same question with nothing committed, and after the second the owner had
+ * what it made thrown away. Six other sessions of the month did other work and committed it, so
+ * the three runs are not the project's only transcripts. No session shows anything a script, a
+ * brief or a check could save: each run cost what its steps cost, and the result was turned down
+ * three times.
+ */
+function stoppedRuns() {
+  const sid = 'd3a8f1c5-7777-4aaa-8ccc-0000000000d3';
+  const out = {};
+  const first = trailCardRun('d3a8f1c5-7777-4aaa-8ccc-000000000101', '2026-11-24T09:00:00.000Z', {
+    set: CARD_LAYOUTS[0],
+    question: 'Which layout should the PN-14 card take? The three renders are linked above.',
+    stopAfter: 1500,
+  }, out);
+  out['transcripts/d3a8f1c5-7777-4aaa-8ccc-000000000101.jsonl'] = first.t.text();
+
+  const second = trailCardRun('d3a8f1c5-7777-4aaa-8ccc-000000000102', '2026-11-26T19:30:00.000Z', {
+    set: CARD_LAYOUTS[1],
+    question: 'Which of the three layouts should be built for the PN-14 card?',
+    stopAfter: 600,
+  }, out);
+  second.t.user('Throw away what you made for the card.', second.at + 40);
+  second.t.assistant([tool(`${second.tag}_x`, 'Bash', { command: `rm ${second.scratch}/card-text.md ${second.scratch}/layout-*`, description: 'Remove the card text, layouts and renders' })], usage(4, 600, second.ctx, 60), second.at + 44);
+  second.t.results([[`${second.tag}_x`, '']], second.at + 45);
+  second.t.assistant([say('Removed the card text and the three layouts with their renders. Nothing else was written.')], usage(4, 200, second.ctx + 600, 40), second.at + 48);
+  out['transcripts/d3a8f1c5-7777-4aaa-8ccc-000000000102.jsonl'] = second.t.text();
+
+  const main = trailCardRun(sid, '2026-11-28T10:00:00.000Z', {
+    set: CARD_LAYOUTS[2],
+    question: 'Which layout should the PN-14 card take?',
+    stopAfter: 900,
+  }, out);
+  out[`transcripts/${sid}.jsonl`] = main.t.text();
+
+  // The project's other sessions of the month, each a small piece of work done and committed.
+  CARD_OTHER_WORK.forEach(([task, file, oldText, newText, start], i) => {
+    const id = `d3a8f1c5-7777-4aaa-8ccc-00000000020${i}`;
+    const t = transcript(id, start);
+    t.user(task, 0);
+    t.assistant([tool(`ow${i}_r`, 'Read', { file_path: `${CWD}/${file}` })], usage(6, 8800, 12400, 60), 4);
+    t.results([[`ow${i}_r`, `     1\t// ${file}\n     2\t${oldText}\n`]], 5);
+    t.assistant([tool(`ow${i}_e`, 'Edit', { file_path: `${CWD}/${file}`, old_string: oldText, new_string: newText })], usage(4, 1200, 21200, 240), 30);
+    t.results([[`ow${i}_e`, `The file ${CWD}/${file} has been updated successfully.`]], 31);
+    t.assistant([tool(`ow${i}_t`, 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 500, 22400, 60), 40);
+    t.results([[`ow${i}_t`, ' Test Files  38 passed (38)\n      Tests  296 passed (296)']], 82);
+    t.assistant([tool(`ow${i}_c`, 'Bash', { command: `git commit -am "${task.replace(/\.$/, '')}"`, description: 'Commit' })], usage(4, 300, 22900, 60), 88);
+    t.results([[`ow${i}_c`, `[main ${String(2000000 + i * 7919).slice(0, 7)}] ${task.replace(/\.$/, '')}\n 1 file changed, 1 insertion(+), 1 deletion(-)`]], 89);
+    t.assistant([say('Done: the change is committed and the tests pass.')], usage(4, 200, 23200, 30), 93);
+    out[`transcripts/${id}.jsonl`] = t.text();
+  });
+  return {
+    sessionId: sid,
+    files: {
+      ...out,
+      'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, with exports and share cards.', '', '- `npm test` runs every test.', ''].join('\n'),
+      'repo/.claude/commands/trail-card.md': trailCardCommand(),
+      'repo/docs/card.md': `# The share card\n\nRules: ${CARD_RULES}.\n`,
+      'repo/data/notes/PN-14.json': `${CARD_NOTES}\n`,
+      'repo/scripts/render-card.mjs': "// Renders a share card's HTML to a PNG at 1080×1350: node scripts/render-card.mjs <html> <png>\nimport { renderCard } from '../src/cards/render.mjs';\n\nawait renderCard(process.argv[2], process.argv[3]);\n",
+      'repo/src/cards/render.mjs': "// The share card's renderer: the HTML file opened in a headless browser at 1080×1350 and saved\n// as a PNG, the size the app's share sheet posts.\nimport { chromium } from 'playwright';\n\nexport async function renderCard(htmlPath, pngPath) {\n  const browser = await chromium.launch();\n  const page = await browser.newPage({ viewport: { width: 1080, height: 1350 } });\n  await page.goto(`file://${htmlPath}`);\n  await page.screenshot({ path: pngPath });\n  await browser.close();\n}\n",
+      'repo/package.json': `${JSON.stringify({ name: 'trailnotes', private: true, type: 'module', scripts: { test: 'vitest run' }, devDependencies: { playwright: '^1.50.0', vitest: '^4.0.0' } }, null, 2)}\n`,
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -1350,6 +1544,7 @@ export function buildCases() {
     ['plugin-stale', pluginStale()],
     ['plugin-own', pluginStale({ install: TRAIL_KIT_CHECKOUT, ids: { main: 'd9c4e6a8-aaaa-4eee-8fff-0000000000d9', earlier: 'd9c4e6a8-aaaa-4eee-8fff-00000000010' } })],
     ['recorded-fix', recordedFix()],
+    ['stopped-runs', stoppedRuns()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 
