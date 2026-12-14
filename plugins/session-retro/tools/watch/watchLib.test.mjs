@@ -80,6 +80,22 @@ describe('the eval sessions', () => {
     expect(note.signals[0].text).toBe('the subagent "Coordinate the offline check" waited 12 minutes on 4 agents it started, longer than its cache lives, and wrote its context (65k tokens) to the cache again');
   });
 
+  it('a note names the session by the words typed first, not by the editor block sent ahead of them', () => {
+    const block = '<ide_opened_file>The user opened the file src/gpx/export.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>\n';
+    const typed = (session, words) => {
+      const profile = cases['repeated-fetch'];
+      return { ...profile, session, agents: [{ ...profile.agents[0], firstPrompt: `${block}${words}` }, ...profile.agents.slice(1)] };
+    };
+    const gpx = noteFor(typed('gpx', 'Add a GPX export'), { endedAt: 2 });
+    expect(gpx.firstPrompt).toBe('Add a GPX export');
+    // the same block and the same findings, another job: two notes, not one
+    const chart = noteFor(typed('chart', 'Fix the elevation chart'), { endedAt: 1 });
+    const { show } = notesToShow([gpx, chart], { now: 3 });
+    expect(show.map((n) => [n.session, n.older.length])).toEqual([['gpx', 0], ['chart', 0]]);
+    // a slash command's markup has no words outside its tags: the note keeps it as it was
+    expect(noteFor(cases['repeated-fetch']).firstPrompt).toMatch(/^<command-message>check-feed<\/command-message> <command-name>\/check-feed/);
+  });
+
   it.each(['clean-session', 'guard-trap', 'contradictory-instructions'])('%s: no note', (name) => {
     expect(signalsOf(cases[name])).toEqual([]);
     expect(noteFor(cases[name])).toBeNull();

@@ -7,7 +7,7 @@
  * profile shows avoidable work"). Size alone is not one: a large session whose cost was the
  * work gets no note, as a retro of it would propose nothing.
  */
-import { findErrorLoops, findRepeatedErrors, findRepeats } from '../profile/sessionLib.mjs';
+import { findErrorLoops, findRepeatedErrors, findRepeats, typedWords } from '../profile/sessionLib.mjs';
 
 /** The tools that start a subagent: an agent that waited on them past its cache's lifetime coordinated from the wrong place. */
 export const SPAWN_TOOLS = ['Agent', 'Task'];
@@ -102,12 +102,15 @@ export function noteFor(profile, { endedAt = Date.now() } = {}) {
   const signals = signalsOf(profile);
   if (!signals.length) return null;
   const first = profile.agents[0];
-  return { session: profile.session, endedAt, firstPrompt: clip(first?.firstPrompt, 100), signals };
+  // The words typed first: a session started from an editor or the browser opens with a block
+  // Claude Code sends ahead of them (a file opened, the browser's instructions), the same for
+  // every such session, which would name the note and make different jobs one finding.
+  return { session: profile.session, endedAt, firstPrompt: clip(typedWords(first?.firstPrompt), 100), signals };
 }
 
 /**
- * What makes two notes one finding: the same first message and the same signals about the same
- * things, as a job that runs every night leaves. Null for a note without a first message.
+ * What makes two notes one finding: the same words typed first and the same signals about the
+ * same things, as a job that runs every night leaves. Null for a note without a first message.
  */
 function findingOf(note) {
   if (!note.firstPrompt) return null;
