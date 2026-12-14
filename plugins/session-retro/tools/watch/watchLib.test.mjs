@@ -10,12 +10,24 @@ import { describe, expect, it } from 'vitest';
 
 import { buildCases } from '../../evals/fixtures.mjs';
 import { profileTranscript } from '../profile/sessionLib.mjs';
-import { NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage, watchIsOff } from './watchLib.mjs';
+import { isUnattended, NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage, watchIsOff } from './watchLib.mjs';
 
 describe('the plugin option watch', () => {
   it('is on unless set to a false value', () => {
     for (const v of [undefined, '', 'true', '1', 'on']) expect(watchIsOff({ CLAUDE_PLUGIN_OPTION_WATCH: v }), String(v)).toBe(false);
     for (const v of ['false', 'FALSE', '0', 'off', ' no ']) expect(watchIsOff({ CLAUDE_PLUGIN_OPTION_WATCH: v }), v).toBe(true);
+  });
+});
+
+describe('a session with no person in it', () => {
+  it('is the one Claude Code marks unattended, whatever entrypoint it inherited', () => {
+    expect(isUnattended({ CLAUDE_CODE_SESSION_ATTENDED: '0', CLAUDE_CODE_ENTRYPOINT: 'cli' })).toBe(true);
+    expect(isUnattended({ CLAUDE_CODE_SESSION_ATTENDED: '1', CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' })).toBe(false);
+  });
+
+  it('without the mark, is the one an sdk entrypoint started', () => {
+    for (const e of ['sdk-cli', 'sdk-ts', 'sdk-py']) expect(isUnattended({ CLAUDE_CODE_ENTRYPOINT: e }), e).toBe(true);
+    for (const e of ['cli', 'claude-vscode', undefined]) expect(isUnattended({ CLAUDE_CODE_ENTRYPOINT: e }), String(e)).toBe(false);
   });
 });
 

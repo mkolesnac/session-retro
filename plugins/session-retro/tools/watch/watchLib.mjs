@@ -144,6 +144,19 @@ export function startMessage(shown) {
 }
 
 /**
+ * Whether the session runs with no person to read a note: `claude -p`, a scheduled job, an
+ * Agent SDK program. Claude Code says so in CLAUDE_CODE_SESSION_ATTENDED (`0`; `1` with a
+ * person there), which its documentation does not mention. Where it is not set, an entrypoint
+ * named `sdk-...` decides. The entrypoint alone would not do: a `claude -p` started from
+ * inside another session inherits that session's.
+ */
+export function isUnattended(env) {
+  const attended = String(env.CLAUDE_CODE_SESSION_ATTENDED ?? '').trim();
+  if (attended) return attended === '0';
+  return /^sdk-/.test(env.CLAUDE_CODE_ENTRYPOINT ?? '');
+}
+
+/**
  * Whether the plugin option `watch` is off. Claude Code gives a plugin's hooks each option of
  * the plugin's `userConfig` as `CLAUDE_PLUGIN_OPTION_<KEY>`; unset means the default, on.
  */

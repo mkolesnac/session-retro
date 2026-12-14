@@ -26,7 +26,7 @@ function project(caseName) {
   git(['init', '-q', '-b', 'main'], work);
   const home = tempDir('sr-watch-home-');
   const env = { ...process.env, HOME: home, TMPDIR: tempDir('sr-watch-tmp-'), SESSION_RETRO_PROJECTS_DIR: join(work, '.transcripts'), CLAUDE_CODE_SESSION_ID: 'the-test-s-own' };
-  for (const k of ['SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PLUGIN_OPTION_WATCH']) delete env[k];
+  for (const k of ['SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_PROJECTS_DIR', 'CLAUDE_CONFIG_DIR', 'CLAUDE_PLUGIN_OPTION_WATCH', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_CODE_ENTRYPOINT']) delete env[k];
   const watchDir = join(home, '.cache', 'session-retro', projectSlug(work), 'watch');
   const watch = (args, input = null, extra = {}) => spawnSync(BIN, ['watch', ...args], { cwd: work, env: { ...env, ...extra }, encoding: 'utf8', input: input === null ? '' : JSON.stringify(input) });
   return { work, watchDir, watch };
@@ -110,6 +110,18 @@ describe('session-retro watch', () => {
     expect(out.hookSpecificOutput.additionalContext).toContain('3 agents fetched the same source');
     expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
     expect(watch(['session-start'], { session_id: 'another', cwd: work, source: 'startup' }).stdout).toBe('');
+  });
+
+  test('a session with no person in it shows no note and leaves it for the next one with a person', () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    expect(watch(['check', '--session', FETCH]).status).toBe(0);
+    const start = (session_id, env) => watch(['session-start'], { session_id, cwd: work, source: 'startup' }, env);
+    const nightly = start('a-nightly-job', { CLAUDE_CODE_SESSION_ATTENDED: '0' });
+    expect(nightly.status).toBe(0);
+    expect(nightly.stdout).toBe('');
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([`${FETCH}.json`]);
+    expect(JSON.parse(start('a-person-s', { CLAUDE_CODE_SESSION_ATTENDED: '1' }).stdout).systemMessage).toContain(FETCH);
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
   });
 
   test('session-start drops a note whose session has no transcript here, without showing it', () => {

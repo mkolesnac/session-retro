@@ -40,6 +40,8 @@
  *   notes/<session>.json   a session worth a retro, not yet shown
  *   quiet/<session>        a session that asked for no note (removed when it ends)
  *   log                    what `check` did, one line per session, and any failure
+ * A session that starts with no person to read it (`claude -p`, a scheduled job) shows no
+ * note and leaves them all in place: shown there, a note would be used up unseen.
  * A note is shown once, at most three at a time, never to the session it is about, and
  * dropped unshown after 14 days, or when the session's transcript is not in the transcripts
  * the starting session reads (another configuration folder's, or deleted).
@@ -61,7 +63,7 @@ import { hasTranscript } from '../../lib/transcripts.mjs';
 import { ledgerFile } from '../ledger/ledgerFile.mjs';
 import { entryFor, ledgerLine, quietEntry } from '../ledger/ledgerLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
-import { noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
+import { isUnattended, noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILE = join(HERE, '..', 'profile', 'profile.mjs');
@@ -143,7 +145,7 @@ function check(args) {
 }
 
 function sessionStart() {
-  if (watchIsOff(process.env)) return;
+  if (watchIsOff(process.env) || isUnattended(process.env)) return;
   const input = readStdin();
   const ctx = projectContext(existingDir(input.cwd ?? process.cwd()), process.env);
   const dir = join(watchDir(ctx), 'notes');
