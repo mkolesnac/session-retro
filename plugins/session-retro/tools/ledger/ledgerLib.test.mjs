@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, openingCommand, parseLedger, quietEntry, reportable, since, splitAt, trend } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, quietEntry, reportable, since, splitAt, trend } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -94,20 +94,6 @@ describe('entryFor', () => {
     const e = entryFor(profile({ subs: [fetch('a1'), fetch('a2')] }), { noted: true });
     expect(e.signals[0].kind).toBe('repeated-fetch');
     expect(e.noted).toBe(true);
-  });
-});
-
-describe('openingCommand', () => {
-  it('is the command the first typed prompt ran', () => {
-    expect(openingCommand(profile().agents[0])).toBe('/check-feed');
-  });
-  it('skips a built-in command that came first', () => {
-    const main = { prompts: [{ ts: 1, text: '<command-name>/model</command-name>' }, { ts: 2, text: cmd('check-feed') }], commands: [{ ts: 2, name: '/check-feed' }] };
-    expect(openingCommand(main)).toBe('/check-feed');
-  });
-  it('is null when the session opened with a plain message', () => {
-    const main = { prompts: [{ ts: 1, text: 'fix the map' }, { ts: 2, text: cmd('commit') }], commands: [{ ts: 2, name: '/commit' }] };
-    expect(openingCommand(main)).toBeNull();
   });
 });
 

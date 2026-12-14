@@ -107,6 +107,25 @@ export function weightedCost(b) {
   return Object.entries(COST_WEIGHTS).reduce((sum, [k, w]) => sum + (b[k] ?? 0) * w, 0);
 }
 
+/**
+ * What a transcript's model calls cost, in input-token equivalents: `profileTranscript`'s
+ * `cost` without the rest of its work, for reading many transcripts. Lines that carry no usage
+ * are not parsed.
+ */
+export function transcriptCost(lines) {
+  const seen = new Set();
+  let cost = 0;
+  for (const line of lines) {
+    if (typeof line === 'string' && !line.includes('"usage"')) continue;
+    const o = typeof line === 'string' ? parseLine(line) : line;
+    const m = o?.type === 'assistant' ? o.message : null;
+    if (!m?.id || !m.usage || seen.has(m.id)) continue;
+    seen.add(m.id);
+    cost += weightedCost(usageBuckets(m.usage));
+  }
+  return cost;
+}
+
 function addBuckets(into, b) {
   for (const k of Object.keys(COST_WEIGHTS)) into[k] = (into[k] ?? 0) + (b[k] ?? 0);
   return into;
@@ -223,10 +242,12 @@ export function profileTranscript(lines) {
         const text = promptText(content);
         if (text) {
           if (firstPrompt === null) firstPrompt = text;
-          prompts.push({ ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000) });
           // A background task's notice or another agent's message arrives as a prompt too: the
           // time before it was spent waiting on that, not on the user.
           const human = o.origin?.kind ? o.origin.kind === 'human' : !/^\s*<task-notification>/.test(text);
+          // The words alone, when an editor or Claude Code wrapped blocks around them: from the whole text, which the clip may cut inside a block.
+          const words = typedWords(text);
+          prompts.push({ ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000), ...(words !== text ? { words: words.slice(0, 2000) } : {}), ...(human ? {} : { notice: true }) });
           if (turnLog.length) pendingAfter = human || pendingAfter === 'human' ? 'human' : 'notice';
           if (human && lastAssistantTs !== null && Number.isFinite(ts)) promptWaitMs += Math.max(ts - lastAssistantTs, 0);
           lastAssistantTs = null;
@@ -338,6 +359,92 @@ export function findCacheRewrites(turns, { minShare = 0.5, minTokens = 10_000 } 
 export function commandName(text) {
   const m = String(text ?? '').match(/<command-name>\s*\/?([^<\s]+)\s*<\/command-name>/);
   return m ? `/${m[1]}` : null;
+}
+
+/**
+ * The command that opened the session: the one its first typed prompt ran, after any
+ * built-in command (`/model`, `/clear`), which answers at once and starts no work. Null when
+ * the session opened with a plain message. `main` is a main thread's profile.
+ */
+export function openingCommand(main) {
+  const real = new Set((main?.commands ?? []).map((c) => `${c.ts}\u0000${c.name}`));
+  for (const p of main?.prompts ?? []) {
+    const name = commandName(p.text);
+    if (!name) return null;
+    if (real.has(`${p.ts}\u0000${name}`)) return name;
+  }
+  return null;
+}
+
+/** The prompt Claude Code writes when the person stops a call or a reply ("…for tool use]" for a call). */
+export const INTERRUPTED = /^\[Request interrupted by user\b/;
+
+/** The start of the result of a call the person stopped or turned down. */
+export const REJECTED = /^The user doesn't want to proceed with this tool use\b/;
+
+/** Whether a shell command makes a git commit. */
+export const isCommit = (command) => /(?:^|[\s;&|(])git\s+(?:-[Cc]\s+\S+\s+)*commit\b(?![^;&|\n]*--dry-run)/.test(String(command ?? ''));
+
+/** The git commits among calls (Bash calls that ran `git commit` and did not fail), those started in [`from`, `until`) when given. */
+export const commitsOf = (calls, from = -Infinity, until = Infinity) =>
+  (calls ?? []).filter((c) => c.name === 'Bash' && !c.isError && isCommit(c.input?.command) && (c.startedAt ?? from) >= from && (c.startedAt ?? from) < until).length;
+
+/**
+ * What the person typed, without the blocks Claude Code or an editor wraps around a message
+ * (`<ide_opened_file>…</ide_opened_file>`, `<browser_instruction>…</browser_instruction>`); the
+ * text as it is when nothing else is left.
+ */
+export function typedWords(text) {
+  const words = String(text ?? '').replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1>/g, ' ').trim();
+  return words || String(text ?? '');
+}
+
+const clip200 = (s) => {
+  const t = collapse(s);
+  return t.length > 200 ? `${t.slice(0, 199)}…` : t;
+};
+
+/**
+ * How the run of the command that opened the session ended, from its main thread's profile
+ * (`profileTranscript`), or null when no slash command opened it. The run lasts from the
+ * command's prompt to the next slash command typed, or to the session's end.
+ *   command  the opening command (`openingCommand`)
+ *   at       when it was typed (ms)
+ *   until    when the next slash command was typed (ms), or null when none was
+ *   stop     the last call or reply the person stopped during the run, or null when they stopped
+ *            none: `{ ts, tool, question }`. `ts` is when the stopped call started, or when the
+ *            stop came for a reply stopped as it was written (`tool` null); `question` is the
+ *            first question's text when the call asked the person one (AskUserQuestion)
+ *   next     what the person typed first after the stop: `{ ts, command, text }`, `command` the
+ *            slash command it ran, `text` the words when it ran none; null when nothing followed
+ * Texts are clipped to 200 characters.
+ */
+export function runEnd(main) {
+  const command = openingCommand(main);
+  if (!command) return null;
+  const opened = (main.commands ?? []).find((c) => c.name === command);
+  const at = opened?.ts ?? null;
+  const from = at ?? -Infinity;
+  const until = (main.commands ?? []).find((c) => c !== opened && (c.ts ?? -Infinity) > from)?.ts ?? Infinity;
+  const typed = (main.prompts ?? []).filter((p) => !p.notice && Number.isFinite(p.ts));
+  const stopped = typed.filter((p) => INTERRUPTED.test(p.text) && p.ts >= from && p.ts < until).at(-1);
+  const end = Number.isFinite(until) ? until : null;
+  if (!stopped) return { command, at, until: end, stop: null, next: null };
+  // The call stopped: its result, the refusal, came with the interrupt or just before it.
+  const call =
+    (main.calls ?? [])
+      .filter((c) => c.isError && REJECTED.test(c.errorText ?? '') && Number.isFinite(c.startedAt) && c.startedAt <= stopped.ts && c.startedAt + (c.durationMs ?? 0) >= stopped.ts - 5000)
+      .at(-1) ?? null;
+  const question = call?.name === 'AskUserQuestion' && call.input?.questions?.[0]?.question ? clip200(call.input.questions[0].question) : null;
+  const after = typed.find((p) => p.ts > stopped.ts && !INTERRUPTED.test(p.text));
+  const ran = after ? commandName(after.text) : null;
+  return {
+    command,
+    at,
+    until: end,
+    stop: { ts: call?.startedAt ?? stopped.ts, tool: call?.name ?? null, question },
+    next: after ? { ts: after.ts, command: ran, text: ran ? null : clip200(after.words ?? typedWords(after.text)) } : null,
+  };
 }
 
 /** Whether a user line is the output of a built-in command. */

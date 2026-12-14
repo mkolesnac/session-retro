@@ -821,10 +821,31 @@ export function failedNameHistory(failures, currentSessions = new Set()) {
   return [...by.values()].map((r) => ({ ...r, sessions: r.sessions.size })).sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
 }
 
+// ── Earlier sessions of the same command ─────────────────────────────────────
+
+/**
+ * The sessions opened by the slash command that opened this one, this one among them, oldest
+ * first, or null when no command opened this one. `current` and each of `earlier` are
+ * `{ session, cost, commits, run }`: `run` as sessionLib's `runEnd` (null for a session no
+ * command opened), `commits` the git commits it made. `earlier` holds the other sessions, of any
+ * command. Returns `{ command, sessions, cost, stopped }`: the rows, this one marked `current`,
+ * what they cost together and how many the person stopped.
+ */
+export function commandRuns(current, earlier) {
+  const command = current?.run?.command;
+  if (!command) return null;
+  const rows = [...earlier.filter((s) => s.session !== current.session && s.run?.command === command), { ...current, current: true }].sort((a, b) => (a.run.at ?? 0) - (b.run.at ?? 0));
+  return { command, sessions: rows, cost: rows.reduce((n, r) => n + (r.cost ?? 0), 0), stopped: rows.filter((r) => r.run.stop).length };
+}
+
 // ── The cache of what each transcript wrote ──────────────────────────────────
 
-/** Bump when the cached entries change shape. 4: each entry holds its failed names (`failedNames`). */
-export const CACHE_FORMAT = 4;
+/**
+ * Bump when the cached entries change shape. 4: each entry holds its failed names
+ * (`failedNames`). 5: its cost, when each of its commits was made (`commits`), and a main
+ * thread's `run` (sessionLib's `runEnd`).
+ */
+export const CACHE_FORMAT = 5;
 
 /**
  * The key a cache of per-transcript results is valid for: the fingerprint code

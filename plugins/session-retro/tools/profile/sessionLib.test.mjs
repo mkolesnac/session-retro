@@ -5,16 +5,21 @@ import {
   callKey,
   classifyCommand,
   commandName,
+  commitsOf,
   errorKeyText,
   findCacheRewrites,
   findErrorLoops,
   findRepeatedErrors,
   findRepeats,
+  isCommit,
   normalizeCommand,
+  typedWords,
   normalizeUrl,
+  openingCommand,
   profileTranscript,
   promptText,
   refusingHook,
+  runEnd,
   selectRun,
   isSessionId,
   sessionToProfile,
@@ -441,5 +446,120 @@ describe('the session to profile', () => {
   it('takes an id of letters, digits and dashes, never a path', () => {
     expect(isSessionId('11111111-aaaa-4aaa-8aaa-000000000001')).toBe(true);
     for (const bad of ['', '../x', 'a/b', '-a', 'a b', null]) expect(isSessionId(bad), String(bad)).toBe(false);
+  });
+});
+
+// ── How the run of the opening command ended ─────────────────────────────────
+
+const at = (min) => new Date(Date.parse('2025-03-04T10:00:00Z') + min * 60e3).toISOString();
+const typed = (text, min, extra = {}) => JSON.stringify({ type: 'user', timestamp: at(min), ...extra, message: { role: 'user', content: text } });
+const cmd = (name, args = '') => `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>${args ? `\n<command-args>${args}</command-args>` : ''}`;
+const REFUSED = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed.";
+const STOP = [{ type: 'text', text: '[Request interrupted by user for tool use]' }];
+const ask = (id, question, min) => assistant(`m-${id}`, [{ type: 'tool_use', id, name: 'AskUserQuestion', input: { questions: [{ question, header: 'Layout', options: [] }] } }], at(min));
+
+describe('openingCommand', () => {
+  const main = (prompts, commands) => ({ prompts, commands });
+  it('is the command the first typed prompt ran', () => {
+    expect(openingCommand(main([{ ts: 1, text: cmd('check-feed') }], [{ ts: 1, name: '/check-feed' }]))).toBe('/check-feed');
+  });
+  it('skips a built-in command that came first', () => {
+    expect(openingCommand(main([{ ts: 1, text: '<command-name>/model</command-name>' }, { ts: 2, text: cmd('check-feed') }], [{ ts: 2, name: '/check-feed' }]))).toBe('/check-feed');
+  });
+  it('is null when the session opened with a plain message', () => {
+    expect(openingCommand(main([{ ts: 1, text: 'fix the map' }, { ts: 2, text: cmd('commit') }], [{ ts: 2, name: '/commit' }]))).toBeNull();
+  });
+});
+
+describe('isCommit / commitsOf', () => {
+  it('finds a git commit in a shell command, and nothing else', () => {
+    for (const c of ['git commit -m "x"', 'git add a && git commit -F msg.txt', 'git -C /hike/notes commit --amend', 'cd x; git commit']) expect(isCommit(c), c).toBe(true);
+    for (const c of ['git log --oneline', 'git commit --dry-run', 'echo git committed', 'gitcommit', null]) expect(isCommit(c), String(c)).toBe(false);
+  });
+  it('counts the Bash calls that made a commit and did not fail', () => {
+    const calls = [
+      { name: 'Bash', input: { command: 'git commit -m a' }, isError: false },
+      { name: 'Bash', input: { command: 'git commit -m b' }, isError: true },
+      { name: 'Bash', input: { command: 'npm test' }, isError: false },
+      { name: 'Write', input: { file_path: 'git commit' }, isError: false },
+    ];
+    expect(commitsOf(calls)).toBe(1);
+  });
+  it('counts only the commits started within the run, when it is given', () => {
+    const calls = [5, 15, 25].map((startedAt) => ({ name: 'Bash', input: { command: 'git commit -m x' }, isError: false, startedAt }));
+    expect(commitsOf(calls, 10, 20)).toBe(1);
+    expect(commitsOf(calls, 10)).toBe(2);
+  });
+});
+
+describe('typedWords', () => {
+  it('drops the blocks an editor or Claude Code wraps around a message', () => {
+    expect(typedWords('<ide_opened_file>The user opened card.png.</ide_opened_file>\nThrow it away.')).toBe('Throw it away.');
+    expect(typedWords('<browser_instruction># Browser\nrules</browser_instruction> start over')).toBe('start over');
+    expect(typedWords('Use a <b>bold</b> name')).toBe('Use a   name');
+    expect(typedWords('<ide_opened_file>only this</ide_opened_file>')).toBe('<ide_opened_file>only this</ide_opened_file>');
+  });
+});
+
+describe('runEnd', () => {
+  it('is the question the person stopped, and that the session ended there', () => {
+    const p = profileTranscript([
+      typed(cmd('trail-card', 'PN-14'), 0),
+      ask('q1', 'Which layout should the PN-14 card take?', 7),
+      toolResult('q1', REFUSED, at(22), true),
+      typed(STOP, 22),
+    ]);
+    expect(runEnd(p)).toEqual({
+      command: '/trail-card',
+      at: Date.parse(at(0)),
+      until: null,
+      stop: { ts: Date.parse(at(7)), tool: 'AskUserQuestion', question: 'Which layout should the PN-14 card take?' },
+      next: null,
+    });
+  });
+
+  it('gives what the person typed next: a message, or the command it ran', () => {
+    const lines = [typed(cmd('trail-card'), 0), ask('q1', 'Which layout?', 7), toolResult('q1', REFUSED, at(9), true), typed(STOP, 9)];
+    expect(runEnd(profileTranscript([...lines, typed('Throw away what you made for the card.', 10)])).next).toEqual({ ts: Date.parse(at(10)), command: null, text: 'Throw away what you made for the card.' });
+    // A retro typed after the stop ends the run: the stop is still the run's.
+    const retro = runEnd(profileTranscript([...lines, typed(cmd('session-retro:retro'), 10)]));
+    expect(retro.next).toEqual({ ts: Date.parse(at(10)), command: '/session-retro:retro', text: null });
+    expect(retro.until).toBe(Date.parse(at(10)));
+    // Words an editor wrapped around the message are not what the person typed, even where the block is longer than a prompt's clip.
+    expect(runEnd(profileTranscript([...lines, typed('<ide_opened_file>The user opened sheet.png.</ide_opened_file> Start over.', 10)])).next.text).toBe('Start over.');
+    const long = profileTranscript([...lines, typed([{ type: 'text', text: `<browser_instruction>${'rule. '.repeat(600)}</browser_instruction>` }, { type: 'text', text: 'Discard this worktree.' }], 10)]);
+    expect(long.prompts.at(-1).text).toHaveLength(2000);
+    expect(runEnd(long).next.text).toBe('Discard this worktree.');
+  });
+
+  it('skips a notice that arrived after the stop', () => {
+    const p = profileTranscript([
+      typed(cmd('trail-card'), 0),
+      ask('q1', 'Which layout?', 7),
+      toolResult('q1', REFUSED, at(9), true),
+      typed(STOP, 9),
+      typed('<task-notification><status>completed</status></task-notification>', 10),
+      typed('Start over.', 11),
+    ]);
+    expect(runEnd(p).next.text).toBe('Start over.');
+  });
+
+  it('is a reply the person stopped as it was written, with no call', () => {
+    const p = profileTranscript([typed(cmd('trail-card'), 0), assistant('m1', [{ type: 'text', text: 'Drafting…' }], at(2)), typed([{ type: 'text', text: '[Request interrupted by user]' }], 3)]);
+    expect(runEnd(p).stop).toEqual({ ts: Date.parse(at(3)), tool: null, question: null });
+  });
+
+  it('is the last stop of the run, not one after the next command, and none when nothing was stopped', () => {
+    const first = [typed(cmd('trail-card'), 0), ask('q1', 'Which text?', 2), toolResult('q1', REFUSED, at(3), true), typed(STOP, 3), typed('Keep the first text.', 4)];
+    const later = [typed(cmd('commit'), 30), ask('q2', 'Commit all files?', 31), toolResult('q2', REFUSED, at(32), true), typed(STOP, 32)];
+    const end = runEnd(profileTranscript([...first, ...later]));
+    expect(end.stop.question).toBe('Which text?');
+    expect(end.next.text).toBe('Keep the first text.');
+    const ran = runEnd(profileTranscript([typed(cmd('trail-card'), 0), assistant('m1', [{ type: 'text', text: 'Built and committed.' }], at(9))]));
+    expect(ran).toEqual({ command: '/trail-card', at: Date.parse(at(0)), until: null, stop: null, next: null });
+  });
+
+  it('is null when no slash command opened the session', () => {
+    expect(runEnd(profileTranscript([typed('Fix the map.', 0), ask('q1', 'Which map?', 1), toolResult('q1', REFUSED, at(2), true), typed(STOP, 2)]))).toBeNull();
   });
 });

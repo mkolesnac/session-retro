@@ -3,6 +3,7 @@ import { describe, expect, it, test } from 'vitest';
 import {
   addSkillUse,
   calledName,
+  commandRuns,
   failedNameHistory,
   idleSkills,
   isMissingName,
@@ -473,5 +474,31 @@ describe('a call that failed on a name that does not exist', () => {
     ]);
     expect(new Date(rows[0].firstTs).toISOString().slice(0, 10)).toBe('2026-11-04');
     expect(new Date(rows[0].lastTs).toISOString().slice(0, 10)).toBe('2026-11-24');
+  });
+});
+
+describe('commandRuns', () => {
+  const run = (command, at, stop = null) => ({ command, at, until: null, stop, next: null });
+  const stopAt = (ts) => ({ ts, tool: 'AskUserQuestion', question: 'Which layout should the PN-14 card take?' });
+  const current = { session: 's-now', cost: 100, commits: 0, run: run('/trail-card', 30, stopAt(37)) };
+
+  it('lists the sessions the same command opened, oldest first, this one marked, with their cost together and how many were stopped', () => {
+    const earlier = [
+      { session: 's-2', cost: 110, commits: 0, run: run('/trail-card', 20, stopAt(27)) },
+      { session: 's-x', cost: 500, commits: 1, run: run('/check-feed', 15) },
+      { session: 's-1', cost: 90, commits: 2, run: run('/trail-card', 10) },
+      { session: 's-p', cost: 70, commits: 1, run: null },
+    ];
+    const r = commandRuns(current, earlier);
+    expect(r.command).toBe('/trail-card');
+    expect(r.sessions.map((x) => x.session)).toEqual(['s-1', 's-2', 's-now']);
+    expect(r.sessions.map((x) => Boolean(x.current))).toEqual([false, false, true]);
+    expect(r.cost).toBe(300);
+    expect(r.stopped).toBe(2);
+  });
+
+  it('is this session alone when no other session ran its command, and null when no command opened it', () => {
+    expect(commandRuns(current, [{ ...current }]).sessions).toHaveLength(1);
+    expect(commandRuns({ session: 's-now', cost: 100, commits: 0, run: null }, [])).toBeNull();
   });
 });

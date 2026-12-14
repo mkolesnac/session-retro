@@ -58,7 +58,11 @@
  * the repetition one session cannot see on its own (`scriptHistoryLib.mjs`). It lists the
  * calls that failed on a name that does not exist (an unknown command, a missing script)
  * while a text the session was given names it, with the earlier sessions where the same
- * name failed: a stale text costs each session two turns, and only the count shows it. That pass
+ * name failed: a stale text costs each session two turns, and only the count shows it. It lists
+ * the sessions of the last `--history-days` that the slash command which opened this one also
+ * opened, each with its cost, its commits and how its run ended (the call the person stopped,
+ * and what they typed next): runs stopped at the same step, with nothing kept, show only across
+ * sessions. That pass
  * caches what each transcript wrote in
  * `script-history-cache.json` in the project's user state folder (lib/projectRoot.mjs,
  * userStateDir), so only the first run
@@ -86,20 +90,25 @@ import { allTranscripts, readLines, sessionFiles as listSessionFiles, subagentFi
 import {
   briefOverlap,
   callKey,
+  commitsOf,
   findErrorLoops,
   findRepeatedErrors,
   findRepeats,
+  isCommit,
   isSessionId,
   profileTranscript,
   parseLine,
   resultText,
+  runEnd,
   selectRun,
   sessionToProfile,
   toolTotals,
+  transcriptCost,
 } from './sessionLib.mjs';
 import {
   addSkillUse,
   calledName,
+  commandRuns,
   committedRunsOf,
   committedScriptOf,
   externalTargetsOf,
@@ -236,9 +245,10 @@ function projectKnowledge() {
  */
 function scriptHistory(days, known) {
   const cachePath = join(project.userStateDir, 'script-history-cache.json');
-  // Keyed on the fingerprint code and on what decides a committed tool, so a change to either rebuilds the cache.
+  // Keyed on the code that makes an entry (the fingerprints, and the runs' ends sessionLib reads)
+  // and on what decides a committed tool, so a change to either rebuilds the cache.
   const CACHE_KEY = historyCacheKey({
-    source: readFileSync(new URL('./scriptHistoryLib.mjs', import.meta.url)),
+    source: Buffer.concat([readFileSync(new URL('./scriptHistoryLib.mjs', import.meta.url)), readFileSync(new URL('./sessionLib.mjs', import.meta.url))]),
     scriptDirs: known.scriptDirs,
     dispatchers: known.dispatchers,
     mainTree: project.mainTree,
@@ -256,6 +266,8 @@ function scriptHistory(days, known) {
   const scriptCalls = [];
   const skillUse = [];
   const failedNames = [];
+  const sessions = new Map(); // session → { session, cost, commits, run }: what it cost and how its command's run ended
+  const commitTimes = new Map(); // session → when each of its commits was made
   const pathOpts = { trackedDirs: project.trackedDirs, roots: known.roots };
   for (const t of allTranscripts(project.transcriptDirs)) {
     // Other live sessions add and remove transcripts while this runs.
@@ -276,6 +288,8 @@ function scriptHistory(days, known) {
       const timed = [];
       const bashNames = new Map(); // tool_use id → the name the Bash call ran
       const failed = [];
+      const commitIds = new Set(); // Bash calls that run `git commit`
+      const commits = []; // when each made its commit
       const skills = { listed: {}, invoked: [], typed: [] };
       for (const line of lines) {
         if (line.includes('"skill_listing"') || line.includes('"Skill"') || line.includes('command-name')) addSkillUse(skills, parseLine(line));
@@ -293,9 +307,11 @@ function scriptHistory(days, known) {
             if (script && Number.isFinite(ts)) started.set(block.id, { script, ts, targets: externalTargetsOf(block.input?.command) });
             const name = block.name === 'Bash' ? calledName(block.input?.command) : null;
             if (name) bashNames.set(block.id, name);
+            if (block.name === 'Bash' && isCommit(block.input?.command) && Number.isFinite(ts)) commitIds.add(block.id);
           } else if (block?.type === 'tool_result' && block.is_error && bashNames.has(block.tool_use_id) && isMissingName(resultText(block.content))) {
             failed.push({ name: bashNames.get(block.tool_use_id), ts: Number.isFinite(ts) ? ts : null });
           }
+          if (block?.type === 'tool_result' && commitIds.has(block.tool_use_id) && !block.is_error && Number.isFinite(ts)) commits.push(ts);
           if (block?.type === 'tool_result' && started.has(block.tool_use_id) && Number.isFinite(ts)) {
             const s = started.get(block.tool_use_id);
             timed.push({ script: s.script, ts: s.ts, ms: Math.max(ts - s.ts, 0), targets: s.targets });
@@ -303,7 +319,19 @@ function scriptHistory(days, known) {
           }
         }
       }
-      entry = { size: st.size, mtimeMs: st.mtimeMs, scripts: found, scriptCalls: timed, skills, failedNames: failed };
+      // A main thread's run of the command that opened it, and its cost, from its profile; a subagent's cost alone.
+      const main = t.agent === 'main' ? profileTranscript(lines) : null;
+      entry = {
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        scripts: found,
+        scriptCalls: timed,
+        skills,
+        failedNames: failed,
+        cost: main ? main.cost : transcriptCost(lines),
+        commits,
+        ...(main ? { run: runEnd(main) } : {}),
+      };
     }
     files[t.path] = entry;
     // The path tokens depend on the project's tracked folders as they are now, so they are resolved on every run.
@@ -311,10 +339,21 @@ function scriptHistory(days, known) {
     for (const c of entry.scriptCalls ?? []) if (c.ts >= since) scriptCalls.push({ ...c, session: t.session });
     if (entry.skills) skillUse.push({ session: t.session, ...entry.skills });
     for (const f of entry.failedNames ?? []) failedNames.push({ ...f, session: t.session });
+    const row = sessions.get(t.session) ?? { session: t.session, cost: 0, commits: 0, run: null };
+    row.cost += entry.cost ?? 0;
+    if (t.agent === 'main') row.run = entry.run ?? null;
+    sessions.set(t.session, row);
+    commitTimes.set(t.session, [...(commitTimes.get(t.session) ?? []), ...(entry.commits ?? [])]);
+  }
+  // The commits made during the run of the command that opened the session.
+  for (const row of sessions.values()) {
+    const from = row.run?.at ?? -Infinity;
+    const until = row.run?.until ?? Infinity;
+    row.commits = (commitTimes.get(row.session) ?? []).filter((ts) => ts >= from && ts < until).length;
   }
   mkdirSync(project.userStateDir, { recursive: true });
   writeFileSync(cachePath, JSON.stringify({ version: CACHE_KEY, files }));
-  return { scripts, scriptCalls, skillUse, failedNames };
+  return { scripts, scriptCalls, skillUse, failedNames, sessions: [...sessions.values()] };
 }
 
 /** The project's committed scripts (tracked, under `scriptDirs`), the shared tools a throwaway one may duplicate. */
@@ -332,13 +371,17 @@ function committedScripts(known) {
     .filter(Boolean);
 }
 
-function scriptHistoryReport(sessionIds, days) {
+/**
+ * `current` is this session's row for the sessions of its command (`commandRuns`), made from its
+ * profile: `{ session, cost, commits, run }`.
+ */
+function scriptHistoryReport(sessionIds, days, current) {
   const known = projectKnowledge();
-  const { scripts: all, scriptCalls, skillUse, failedNames } = scriptHistory(days, known);
-  const current = all.filter((s) => sessionIds.has(s.session));
+  const { scripts: all, scriptCalls, skillUse, failedNames, sessions } = scriptHistory(days, known);
+  const mine = all.filter((s) => sessionIds.has(s.session));
   const history = all.filter((s) => !sessionIds.has(s.session));
   const committed = committedScripts(known);
-  const groups = matchScriptHistory(current, history, committed);
+  const groups = matchScriptHistory(mine, history, committed);
   const timeTable = scriptTimeTable(scriptCalls, sessionIds);
   const externalRepeats = repeatedExternalInputs(scriptCalls, sessionIds);
   // Where each idle skill lives: only the project's own can be changed from the project.
@@ -349,7 +392,18 @@ function scriptHistoryReport(sessionIds, days) {
   };
   const skills = idleSkills(skillUse);
   for (const s of skills.idle) s.home = skillHome(s.name, has);
-  return { days, historySessions: new Set(history.map((h) => h.session)).size, historyScripts: history.length, currentScripts: current.length, groups, timeTable, externalRepeats, skills, failedNames: failedNameHistory(failedNames, sessionIds) };
+  return {
+    days,
+    historySessions: new Set(history.map((h) => h.session)).size,
+    historyScripts: history.length,
+    currentScripts: mine.length,
+    groups,
+    timeTable,
+    externalRepeats,
+    skills,
+    failedNames: failedNameHistory(failedNames, sessionIds),
+    commandRuns: commandRuns(current, sessions.filter((s) => !sessionIds.has(s.session))),
+  };
 }
 
 function report({ session, agents }, top, scripts, run = null, known = null) {
@@ -607,6 +661,27 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
     if (g.committed.length) say(`        committed: ${g.committed.slice(0, 3).map((c) => `${c.path} (${c.score.toFixed(2)})`).join(', ')}`);
   }
 
+  // The sessions this session's command opened, each with how its run ended: a run the person
+  // stopped before its result, with nothing committed, spent its whole cost on a result nobody
+  // kept, and one session cannot show that earlier runs stopped at the same step.
+  const cr = scripts.commandRuns;
+  say(`\n## Sessions opened by the same command, last ${scripts.days} days${cr ? ` (${cr.command}: ${cr.sessions.length}, ${fmtK(cr.cost)} together, ${cr.stopped} stopped by the user)` : ''}`);
+  if (!cr) say('this session was not opened by a slash command');
+  else {
+    say("how it ended = the last call or reply the user stopped during the command's run, how far into the run, and what they typed next; commits = git commits made during the run");
+    say('started           cost  commits  how it ended');
+    const shown = cr.sessions.length > top ? [...cr.sessions.filter((r) => !r.current).slice(-(top - 1)), cr.sessions.find((r) => r.current)].sort((a, b) => (a.run.at ?? 0) - (b.run.at ?? 0)) : cr.sessions;
+    if (shown.length < cr.sessions.length) say(`… ${cr.sessions.length - shown.length} earlier in the JSON profile (scripts.commandRuns)`);
+    const when = (ts) => (ts ? new Date(ts).toISOString().slice(0, 16).replace('T', ' ') : '?'.padEnd(16));
+    for (const r of shown) {
+      const { stop, next } = r.run;
+      const how = !stop
+        ? 'not stopped by the user'
+        : `stopped at +${fmtDur(Math.max((stop.ts ?? 0) - (r.run.at ?? stop.ts), 0))}: ${stop.tool ? `${stop.tool}${stop.question ? ` "${clip(stop.question, 90)}"` : ''}` : 'a reply, as it was written'} · then ${next ? (next.command ?? `"${clip(next.text, 70)}"`) : 'the session ended'}`;
+      say(`${when(r.run.at)}  ${fmtK(r.cost).padStart(5)}  ${String(r.commits).padStart(7)}  ${how}  — ${r.current ? 'this session' : r.session}`);
+    }
+  }
+
   // The person's messages, for the prevention pass: a correction, a revert or
   // a „that's wrong" is the evidence that a mistake reached the user. The first
   // is the task itself. Clipped here; whole (to 2000 chars) in the JSON profile.
@@ -637,7 +712,11 @@ const days = Math.max(Number(args['history-days'] ?? 30) || 30, 1);
 const data = loadSession(sessionId);
 const run = runSpanning(sessionId);
 if (run) run.loaded = run.sessions.filter((id) => id !== sessionId && addRunSession(data, id));
-const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])]), days);
+// This session's row among its command's sessions, from its own agents (a run's earlier sessions are rows of their own).
+const own = data.agents.filter((a) => !a.session);
+const ended = runEnd(data.agents[0]);
+const current = { session: sessionId, cost: own.reduce((n, a) => n + a.cost, 0), commits: commitsOf(own.flatMap((a) => a.calls), ended?.at ?? -Infinity, ended?.until ?? Infinity), run: ended };
+const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])]), days, current);
 const known = projectKnowledge();
 // The committed tools each Bash call ran, for the session ledger and whoever queries the JSON.
 for (const c of data.agents.flatMap((a) => a.calls)) {

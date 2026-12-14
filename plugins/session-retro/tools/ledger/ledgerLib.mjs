@@ -11,7 +11,7 @@
 import { homedir } from 'node:os';
 import { isAbsolute, relative, sep } from 'node:path';
 
-import { commandName, refusingHook } from '../profile/sessionLib.mjs';
+import { openingCommand, refusingHook } from '../profile/sessionLib.mjs';
 import { ranTheRetro, signalsOf } from '../watch/watchLib.mjs';
 
 /** The version of a ledger line's shape. */
@@ -37,21 +37,6 @@ export function ledgerPath(path, roots = [], home = homedir()) {
   }
   if (home && path.startsWith(home + sep)) return `~/${path.slice(home.length + 1).split(sep).join('/')}`;
   return path;
-}
-
-/**
- * The command that opened the session: the one its first typed prompt ran, after any
- * built-in command (`/model`, `/clear`), which answers at once and starts no work. Null when
- * the session opened with a plain message.
- */
-export function openingCommand(main) {
-  const real = new Set((main?.commands ?? []).map((c) => `${c.ts}\u0000${c.name}`));
-  for (const p of main?.prompts ?? []) {
-    const name = commandName(p.text);
-    if (!name) return null;
-    if (real.has(`${p.ts}\u0000${name}`)) return name;
-  }
-  return null;
 }
 
 /**
