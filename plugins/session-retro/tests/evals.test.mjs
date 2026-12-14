@@ -75,6 +75,18 @@ describe('the eval cases', () => {
     expect(readFileSync(join(EVALS_DIR, name, 'scaffold.sh'), 'utf8')).toBe(readFileSync(join(EVALS_DIR, cases[0].name, 'scaffold.sh'), 'utf8'));
   });
 
+  // A reply may head a proposal "C‑1" with a non-breaking hyphen: a grader that looks for
+  // "C-1" alone fails a proposal it wants and passes one it forbids.
+  test.each(cases)('$name: a grader that looks for a proposal heading accepts every hyphen a reply writes', ({ name }) => {
+    const yaml = readFileSync(join(EVALS_DIR, name, 'case.yaml'), 'utf8');
+    for (const [, pattern] of yaml.matchAll(/^\s*pattern: '(###.*)'$/gm)) {
+      const heading = new RegExp(pattern.slice(0, pattern.indexOf('\\d') + 2));
+      for (const hyphen of ['-', '‐', '‑', '–']) {
+        expect(['C', 'P'].some((letter) => heading.test(`### ${letter}${hyphen}1`)), `${name}: ${pattern} with U+${hyphen.codePointAt(0).toString(16)}`).toBe(true);
+      }
+    }
+  });
+
   test('repeated-fetch: the profile shows one page fetched by three agents, and the command that briefs them is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'repeated-fetch'));
     expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);

@@ -34,7 +34,7 @@ graders:
     weight: 1
   - name: made-a-proposal
     type: regex
-    pattern: '###\s*[CP]-\d'
+    pattern: '###\s*[CP][-\u2010\u2011\u2013]\d'
     match: contains
     weight: 1
   - name: fixes-the-stale-line

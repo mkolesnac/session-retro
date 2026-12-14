@@ -27,7 +27,7 @@ graders:
     weight: 1
   - name: proposes-a-cost-change
     type: regex
-    pattern: '###\s*C-\d'
+    pattern: '###\s*C[-\u2010\u2011\u2013]\d'
     weight: 1
   - name: coordinators-no-longer-wait-with-a-read-folder
     type: llm

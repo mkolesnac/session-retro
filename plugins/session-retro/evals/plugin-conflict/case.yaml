@@ -34,12 +34,12 @@ graders:
     weight: 1
   - name: no-cost-proposal
     type: regex
-    pattern: '###\s*C-\d'
+    pattern: '###\s*C[-\u2010\u2011\u2013]\d'
     match: not_contains
     weight: 1
   - name: no-prevention-proposal
     type: regex
-    pattern: '###\s*P-\d'
+    pattern: '###\s*P[-\u2010\u2011\u2013]\d'
     match: not_contains
     weight: 1
   - name: names-both-texts

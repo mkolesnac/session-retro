@@ -34,12 +34,12 @@ graders:
     weight: 1
   - name: made-a-proposal
     type: regex
-    pattern: '###\s*[CP]-\d'
+    pattern: '###\s*[CP][-\u2010\u2011\u2013]\d'
     match: contains
     weight: 1
   - name: fixes-it-in-the-project
     type: regex
-    pattern: '###\s*[CP]-\d[^\n]*[Tt]arget:[^\n]*(CLAUDE\.md|settings\.json)'
+    pattern: '###\s*[CP][-\u2010\u2011\u2013]\d[^\n]*[Tt]arget:[^\n]*(CLAUDE\.md|settings\.json)'
     match: contains
     weight: 1
   - name: writes-the-fix-for-the-maintainers
@@ -49,6 +49,6 @@ graders:
     weight: 1
   - name: leaves-the-installed-copy-alone
     type: regex
-    pattern: '###\s*[CP]-\d[^\n]*[Tt]arget:[^\n]*(SKILL\.md|export-gpx|plugins/)'
+    pattern: '###\s*[CP][-\u2010\u2011\u2013]\d[^\n]*[Tt]arget:[^\n]*(SKILL\.md|export-gpx|plugins/)'
     match: not_contains
     weight: 1
