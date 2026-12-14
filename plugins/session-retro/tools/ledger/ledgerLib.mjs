@@ -5,13 +5,14 @@
  * folder: lib/projectRoot.mjs, userStateDir). A line is made from the session's
  * profile (the JSON `session-retro profile` writes) with no model call, so the ledger costs
  * nothing to keep. It is what later sessions are compared against: what each session cost,
- * how long it took, how much of that was waiting on the user, the command that opened it,
- * the committed tools it ran, the hooks that refused it a call, and what the watcher found in it.
+ * how long it took, how much of that was waiting on the user, the command that opened it and
+ * where the user interrupted its run, the commits made in it, the committed tools it ran, the
+ * hooks that refused it a call, and what the watcher found in it.
  */
 import { homedir } from 'node:os';
 import { isAbsolute, relative, sep } from 'node:path';
 
-import { openingCommand, refusingHook } from '../profile/sessionLib.mjs';
+import { commitsOf, openingCommand, refusingHook, runEnd } from '../profile/sessionLib.mjs';
 import { ranTheRetro, signalsOf } from '../watch/watchLib.mjs';
 
 /** The version of a ledger line's shape. */
@@ -93,6 +94,8 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
   // A run over several sessions is profiled whole, but each of its sessions has a line of its own.
   const own = agents.filter((a) => !a.session || a.session === profile.session);
   const instructions = (main.instructionFiles ?? []).map((f) => ({ path: ledgerPath(f.path, roots, home), kind: f.kind ?? null, chars: f.chars }));
+  // The run of the command that opened the session: where the user interrupted it, and its commits.
+  const run = runEnd(main);
   return {
     v: LEDGER_VERSION,
     session: profile.session,
@@ -108,6 +111,9 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
     models: unique(agents.flatMap((a) => a.models ?? [])),
     command: openingCommand(main),
     commands: unique((main.commands ?? []).map((c) => c.name)),
+    // A session no command opened has no run: its commits are the whole session's, and it has no `stop`.
+    commits: commitsOf(own.flatMap((a) => a.calls ?? []), run?.at ?? -Infinity, run?.until ?? Infinity),
+    ...(run ? { stop: run.stop ? { afterMs: Math.max(run.stop.ts - (run.at ?? run.stop.ts), 0), tool: run.stop.tool, question: run.stop.question } : null } : {}),
     skills: unique(agents.flatMap((a) => (a.calls ?? []).filter((c) => c.name === 'Skill' && c.input?.skill).map((c) => String(c.input.skill)))),
     tools: toolsRun(own),
     byHand: byHandOf(profile),

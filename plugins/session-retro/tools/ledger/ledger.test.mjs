@@ -55,6 +55,13 @@ const ENTRIES = [
   entry(null, 2, 500e3),
 ];
 
+const CARD_RUNS = [
+  entry('/trail-card', 6, 101e3, { commits: 0, stop: { afterMs: 7 * min, tool: 'AskUserQuestion', question: 'Which layout should the PN-14 card take?' } }),
+  entry('/trail-card', 4, 110e3, { commits: 0, stop: { afterMs: 7 * min, tool: null, question: null } }),
+  entry('/trail-card', 2, 95e3, { commits: 1, stop: null }),
+  entry('/trail-card', 9, 90e3),
+];
+
 describe('session-retro ledger', () => {
   test('prints each command with its sessions, medians and change', () => {
     const r = project(ENTRIES)([]);
@@ -71,8 +78,18 @@ describe('session-retro ledger', () => {
     const r = project(ENTRIES)(['--command', 'trail-summary']);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('# /trail-summary: 1 session(s), oldest first');
-    expect(r.stdout).toMatch(/40k\s+20m\s+10m\s+9k\s+repeated-fetch\s+s-\/trail-summary-3/);
+    expect(r.stdout).toMatch(/40k\s+20m\s+10m\s+9k\s+repeated-fetch\s+-\s+s-\/trail-summary-3\s+-$/m);
     expect(project(ENTRIES)(['--command', 'none']).stdout).toContain('(opened by a plain message): 1 session(s)');
+  });
+
+  test('--command shows the commits of each run and the call the person stopped, and - for a line from before the ledger kept them', () => {
+    const r = project(CARD_RUNS)(['--command', 'trail-card']);
+    expect(r.status, r.stderr).toBe(0);
+    const lines = r.stdout.split('\n');
+    expect(lines.find((l) => l.includes('s-/trail-card-6'))).toMatch(/\s0\s+s-\/trail-card-6\s+at \+7m: AskUserQuestion "Which layout should the PN-14 card take\?"$/);
+    expect(lines.find((l) => l.includes('s-/trail-card-4'))).toMatch(/s-\/trail-card-4\s+at \+7m: a reply$/);
+    expect(lines.find((l) => l.includes('s-/trail-card-2'))).toMatch(/\s1\s+s-\/trail-card-2\s+not stopped$/);
+    expect(lines.find((l) => l.includes('s-/trail-card-9'))).toMatch(/\s-\s+s-\/trail-card-9\s+-$/);
   });
 
   test('--json, --days and --min-sessions', () => {

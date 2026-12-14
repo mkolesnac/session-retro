@@ -156,11 +156,13 @@ if (opts.command !== undefined) {
   } else {
     console.log(`# ${opts.command ?? PLAIN}: ${sessions.length} session(s), oldest first`);
     if (sessions.length) {
-      console.log('ended       cost    active  wait    instructions  signals  session');
+      console.log('commits = git commits made during the run of the command; stopped = the call you stopped, how far into the run (- for a line written before the ledger kept them)');
+      console.log('ended       cost    active  wait    instructions  signals  commits  session  stopped');
       for (const e of sessions) {
         const signals = [...new Set(e.signals.map((s) => s.kind))].join(',') || '-';
+        const stopped = !('stop' in e) ? '-' : e.stop ? `at +${fmtDur(e.stop.afterMs ?? 0)}: ${e.stop.tool ?? 'a reply'}${e.stop.question ? ` "${e.stop.question.length > 70 ? `${e.stop.question.slice(0, 69)}…` : e.stop.question}"` : ''}` : 'not stopped';
         console.log(
-          `${day(e.endedAt)}  ${fmtK(e.cost).padStart(6)}  ${fmtDur(e.activeMs).padStart(6)}  ${fmtDur(e.userWaitMs).padStart(6)}  ${fmtK(e.instructionChars).padStart(12)}  ${signals.padEnd(7)}  ${e.session}`,
+          `${day(e.endedAt)}  ${fmtK(e.cost).padStart(6)}  ${fmtDur(e.activeMs).padStart(6)}  ${fmtDur(e.userWaitMs).padStart(6)}  ${fmtK(e.instructionChars).padStart(12)}  ${signals.padEnd(7)}  ${String(e.commits ?? '-').padStart(7)}  ${e.session}  ${stopped}`,
         );
       }
     }

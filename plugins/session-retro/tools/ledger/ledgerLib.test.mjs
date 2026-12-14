@@ -97,6 +97,38 @@ describe('entryFor', () => {
   });
 });
 
+describe('entryFor: the run of the opening command', () => {
+  const REFUSED = "The user doesn't want to proceed with this tool use. The tool use was rejected.";
+  const STOP = '[Request interrupted by user for tool use]';
+  const commit = (startedAt, isError = false) => ({ name: 'Bash', input: { command: 'git commit -m x' }, startedAt, durationMs: 1000, isError });
+
+  it('records where the user interrupted the run and the commits made in it, not those after the next command', () => {
+    const e = entryFor(
+      profile({
+        main: {
+          prompts: [{ ts: T0, text: cmd('check-feed') }, { ts: T0 + 22 * min, text: STOP }, { ts: T0 + 23 * min, text: cmd('commit') }],
+          commands: [{ ts: T0, name: '/check-feed' }, { ts: T0 + 23 * min, name: '/commit' }],
+          calls: [
+            commit(T0 + 3 * min),
+            { name: 'AskUserQuestion', input: { questions: [{ question: 'Apply the importer changes?' }] }, startedAt: T0 + 7 * min, durationMs: 15 * min, isError: true, errorText: REFUSED },
+            commit(T0 + 24 * min),
+          ],
+        },
+      }),
+      { endedAt: T0 + 31 * min },
+    );
+    expect(e.stop).toEqual({ afterMs: 7 * min, tool: 'AskUserQuestion', question: 'Apply the importer changes?' });
+    expect(e.commits).toBe(1);
+  });
+
+  it('has a null stop for a run nobody interrupted, and no stop, with every commit, for a session no command opened', () => {
+    expect(entryFor(profile(), { endedAt: T0 + 31 * min }).stop).toBeNull();
+    const plain = entryFor(profile({ main: { prompts: [{ ts: T0, text: 'fix the map' }], commands: [], calls: [commit(T0 + min), commit(T0 + 2 * min, true), commit(T0 + 9 * min)] } }), { endedAt: T0 + 31 * min });
+    expect(plain).not.toHaveProperty('stop');
+    expect(plain.commits).toBe(2);
+  });
+});
+
 describe('ledgerPath', () => {
   it('is relative to the deepest project root that holds it, else under ~, else as given', () => {
     const roots = ['/hike/notes', '/hike/notes/.claude/worktrees/map'];
