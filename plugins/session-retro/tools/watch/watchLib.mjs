@@ -7,7 +7,7 @@
  * profile shows avoidable work"). Size alone is not one: a large session whose cost was the
  * work gets no note, as a retro of it would propose nothing.
  */
-import { findErrorLoops, findRepeatedErrors, findRepeats, typedWords } from '../profile/sessionLib.mjs';
+import { commandLine, findErrorLoops, findRepeatedErrors, findRepeats, typedWords } from '../profile/sessionLib.mjs';
 
 /** The tools that start a subagent: an agent that waited on them past its cache's lifetime coordinated from the wrong place. */
 export const SPAWN_TOOLS = ['Agent', 'Task'];
@@ -104,8 +104,9 @@ export function noteFor(profile, { endedAt = Date.now() } = {}) {
   const first = profile.agents[0];
   // The words typed first: a session started from an editor or the browser opens with a block
   // Claude Code sends ahead of them (a file opened, the browser's instructions), the same for
-  // every such session, which would name the note and make different jobs one finding.
-  return { session: profile.session, endedAt, firstPrompt: clip(typedWords(first?.firstPrompt), 100), signals };
+  // every such session, which would name the note and make different jobs one finding. A slash
+  // command as it was typed, its name and arguments: its markup is cut before the arguments.
+  return { session: profile.session, endedAt, firstPrompt: clip(commandLine(first?.firstPrompt) ?? typedWords(first?.firstPrompt), 100), signals };
 }
 
 /**

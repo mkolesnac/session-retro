@@ -361,6 +361,14 @@ export function commandName(text) {
   return m ? `/${m[1]}` : null;
 }
 
+/** A slash command's prompt as it was typed (`/check-feed v3`), or null when the prompt ran none. */
+export function commandLine(text) {
+  const name = commandName(text);
+  if (!name) return null;
+  const args = String(text).match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1].replace(/\s+/g, ' ').trim();
+  return args ? `${name} ${args}` : name;
+}
+
 /**
  * The command that opened the session: the one its first typed prompt ran, after any
  * built-in command (`/model`, `/clear`), which answers at once and starts no work. Null when

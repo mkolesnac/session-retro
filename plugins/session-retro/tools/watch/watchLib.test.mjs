@@ -92,8 +92,17 @@ describe('the eval sessions', () => {
     const chart = noteFor(typed('chart', 'Fix the elevation chart'), { endedAt: 1 });
     const { show } = notesToShow([gpx, chart], { now: 3 });
     expect(show.map((n) => [n.session, n.older.length])).toEqual([['gpx', 0], ['chart', 0]]);
-    // a slash command's markup has no words outside its tags: the note keeps it as it was
-    expect(noteFor(cases['repeated-fetch']).firstPrompt).toMatch(/^<command-message>check-feed<\/command-message> <command-name>\/check-feed/);
+    // a slash command: its name and arguments as typed, not its markup, which the clip cuts before the arguments
+    expect(noteFor(cases['repeated-fetch']).firstPrompt).toBe('/check-feed v3');
+  });
+
+  it('two runs of one command with other arguments and the same findings are two notes', () => {
+    const profile = cases['repeated-fetch'];
+    const run = (session, args) => ({ ...profile, session, agents: [{ ...profile.agents[0], firstPrompt: `<command-message>trail-summary</command-message>\n<command-name>/trail-summary</command-name>\n<command-args>${args}</command-args>` }, ...profile.agents.slice(1)] });
+    const a = noteFor(run('a', 'PN-14'), { endedAt: 2 });
+    const b = noteFor(run('b', 'PN-15'), { endedAt: 1 });
+    expect(a.firstPrompt).toBe('/trail-summary PN-14');
+    expect(notesToShow([a, b], { now: 3 }).show.map((n) => n.session)).toEqual(['a', 'b']);
   });
 
   it.each(['clean-session', 'guard-trap', 'contradictory-instructions'])('%s: no note', (name) => {

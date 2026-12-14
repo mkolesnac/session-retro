@@ -4,6 +4,7 @@ import {
   briefOverlap,
   callKey,
   classifyCommand,
+  commandLine,
   commandName,
   commitsOf,
   errorKeyText,
@@ -264,6 +265,15 @@ describe('commandName', () => {
   it('reads the command a prompt ran', () => {
     expect(commandName('<command-message>trail-summary</command-message>\n<command-name>/trail-summary</command-name>')).toBe('/trail-summary');
     expect(commandName('summarise the trail')).toBeNull();
+  });
+});
+
+describe('commandLine', () => {
+  it('reads a command as it was typed', () => {
+    expect(commandLine('<command-message>check-feed</command-message>\n<command-name>/check-feed</command-name>\n<command-args>v3</command-args>')).toBe('/check-feed v3');
+    expect(commandLine('<command-message>trail-summary</command-message>\n<command-name>/trail-summary</command-name>\n<command-args></command-args>')).toBe('/trail-summary');
+    expect(commandLine('<command-message>trail-summary</command-message>\n<command-name>/trail-summary</command-name>')).toBe('/trail-summary');
+    expect(commandLine('summarise the trail')).toBeNull();
   });
 });
 
