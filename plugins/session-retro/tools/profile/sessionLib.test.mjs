@@ -14,6 +14,7 @@ import {
   normalizeUrl,
   profileTranscript,
   promptText,
+  refusingHook,
   selectRun,
   isSessionId,
   sessionToProfile,
@@ -58,6 +59,21 @@ describe('profileTranscript', () => {
     expect(p.calls).toHaveLength(1);
     expect(p.calls[0].resultChars).toBe(50);
     expect(p.calls[0].durationMs).toBe(5000);
+  });
+
+  it('gives each call its share of the model call that made it: cost, and time from the input to the reply', () => {
+    const p = profileTranscript([
+      JSON.stringify({ type: 'user', timestamp: '2025-03-04T09:59:50Z', message: { role: 'user', content: 'draw the trail' } }),
+      assistant('m1', [{ type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/a' } }]),
+      assistant('m1', [{ type: 'tool_use', id: 't2', name: 'Read', input: { file_path: '/b' } }]),
+      toolResult('t1', 'a'),
+      toolResult('t2', 'b'),
+      assistant('m2', [{ type: 'tool_use', id: 't3', name: 'Bash', input: { command: 'ls' } }], '2025-03-04T10:00:09Z'),
+    ]);
+    const turn = weightedCost(usageBuckets(usage));
+    expect(p.calls.map((c) => c.cost)).toEqual([turn / 2, turn / 2, turn]);
+    expect(p.calls.map((c) => c.modelMs)).toEqual([5000, 5000, 4000]);
+    expect(p.calls.reduce((s, c) => s + c.cost, 0)).toBe(p.cost);
   });
 
   it('records error text, hook blocks and compactions; skips broken lines', () => {
@@ -361,6 +377,22 @@ describe('errors', () => {
     expect(errorKeyText('runs npx with a value computed at runtime (the variable CACHE_DIR) inside')).toBe(
       'runs npx with a value computed at runtime (the variable …) inside',
     );
+  });
+});
+
+describe('refusingHook', () => {
+  it('names the script the refusing hook runs, whatever the path in front of .claude/', () => {
+    const hook = (command) => refusingHook(`PreToolUse:Bash hook error: [${command}]: BLOCKED: ask first`);
+    expect(hook('bash .claude/hooks/deploy-guard.sh')).toBe('.claude/hooks/deploy-guard.sh');
+    expect(hook('cd "$(git rev-parse --show-toplevel || echo "$CLAUDE_PROJECT_DIR")" && node .claude/hooks/check.mjs')).toBe('.claude/hooks/check.mjs');
+    expect(hook('"$CLAUDE_PROJECT_DIR"/.claude/hooks/deploy-guard.sh --strict')).toBe('.claude/hooks/deploy-guard.sh');
+    expect(hook('python3 ./tools/guard.py')).toBe('tools/guard.py');
+    expect(hook('trail-kit guard')).toBe('trail-kit guard');
+  });
+  it('takes the first word where no command is given, and null for any other error', () => {
+    expect(refusingHook('PreToolUse:Bash hook error: deploy-guard: not from a branch')).toBe('deploy-guard');
+    expect(refusingHook('Exit code 1')).toBeNull();
+    expect(refusingHook(null)).toBeNull();
   });
 });
 

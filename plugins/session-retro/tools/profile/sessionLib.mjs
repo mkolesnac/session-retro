@@ -116,8 +116,8 @@ const emptyBuckets = () => ({ input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheR
 
 /**
  * One transcript (the main session or one subagent) → its profile:
- * usage, turns, context size, tool calls with their result sizes and
- * durations, hook blocks, compactions, first prompt.
+ * usage, turns, context size, tool calls with their result sizes, durations
+ * and share of their turn's cost and time, hook blocks, compactions, first prompt.
  */
 export function profileTranscript(lines) {
   const seenMessages = new Set();
@@ -182,7 +182,7 @@ export function profileTranscript(lines) {
         const ctx = b.input + b.cacheWrite5m + b.cacheWrite1h + b.cacheRead;
         contextSum += ctx;
         if (ctx > maxContext) maxContext = ctx;
-        const turn = { at: Number.isFinite(ts) ? ts : null, requestAt: lastInputTs ?? (Number.isFinite(ts) ? ts : null), cacheWrite5m: b.cacheWrite5m, cacheWrite1h: b.cacheWrite1h, context: ctx, tools: [], after: pendingAfter };
+        const turn = { at: Number.isFinite(ts) ? ts : null, requestAt: lastInputTs ?? (Number.isFinite(ts) ? ts : null), cacheWrite5m: b.cacheWrite5m, cacheWrite1h: b.cacheWrite1h, context: ctx, cost: weightedCost(b), tools: [], calls: [], after: pendingAfter };
         turnLog.push(turn);
         turnById.set(m.id, turn);
         lastInputTs = null;
@@ -203,7 +203,10 @@ export function profileTranscript(lines) {
             isError: false,
             errorText: null,
             durationMs: null,
+            cost: 0,
+            modelMs: 0,
           });
+          if (turn) turn.calls.push(calls.get(block.id));
         }
       }
     }
@@ -245,6 +248,16 @@ export function profileTranscript(lines) {
         if (call.isError) call.errorText = collapse(resultText(block.content)).slice(0, 400);
         if (call.startedAt !== null && Number.isFinite(ts)) call.durationMs = Math.max(ts - call.startedAt, 0);
       }
+    }
+  }
+
+  // What each call cost: the model call that made it, shared equally among the calls it made.
+  // That is what one call fewer saves when its turn goes with it; what its result adds to later
+  // turns is not in it.
+  for (const turn of turnLog) {
+    for (const call of turn.calls) {
+      call.cost = turn.cost / turn.calls.length;
+      call.modelMs = turn.at !== null && turn.requestAt !== null ? Math.max(turn.at - turn.requestAt, 0) / turn.calls.length : 0;
     }
   }
 
@@ -511,6 +524,24 @@ export function errorKeyText(text) {
   return text
     .replace(/\/(?:[^\s/,;:'"()]+\/)+[^\s,;:'"()]*/g, '<path>')
     .replace(/\(the variable [^)]*\)/g, '(the variable …)');
+}
+
+/**
+ * The hook that refused a call, from the error the call came back with, or null when no hook
+ * did. Claude Code names the hook's command in brackets (`PreToolUse:Bash hook error: [bash
+ * .claude/hooks/guard.sh]: ...`): the hook is the script file the command runs, from its
+ * `.claude/` folder on where it has one, so a checkout's or a variable's path does not split
+ * one hook in two; a command that names no script file is the hook itself. Without brackets it is the first
+ * word of the message.
+ */
+export function refusingHook(errorText) {
+  const m = /\bPreToolUse:\S+ hook error: (?:\[(.+?)\]: |([\w./-]+))/.exec(String(errorText ?? ''));
+  if (!m) return null;
+  if (!m[1]) return m[2];
+  const files = m[1].match(/[^\s"'=]+\.(?:mjs|cjs|js|ts|py|sh)(?=$|[\s"'])/g);
+  if (!files) return collapse(m[1]).slice(0, 80);
+  const file = files.at(-1);
+  return file.includes('.claude/') ? file.slice(file.indexOf('.claude/')) : file.replace(/^\.\//, '');
 }
 
 /**

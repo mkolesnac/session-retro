@@ -98,6 +98,7 @@ import {
 import {
   addSkillUse,
   calledName,
+  committedRunsOf,
   committedScriptOf,
   externalTargetsOf,
   extractScripts,
@@ -211,14 +212,14 @@ function runSpanning(sessionId) {
   return selectRun(manifests, sessionId);
 }
 
-/** Appends another session of the run: its main thread becomes `main@<id>`, its subagents hang under it. */
+/** Appends another session of the run: its main thread becomes `main@<id>`, its subagents hang under it, each marked with its `session`. */
 function addRunSession(data, otherId) {
   if (!sessionFiles().some((f) => f.id === otherId)) return false;
   const other = loadSession(otherId);
   const mainId = `main@${otherId.slice(0, 8)}`;
   for (const a of other.agents) {
-    if (a.id === 'main') data.agents.push({ ...a, id: mainId, label: `main thread of earlier session ${otherId.slice(0, 8)}` });
-    else data.agents.push({ ...a, parent: a.parent === 'main' ? mainId : a.parent });
+    if (a.id === 'main') data.agents.push({ ...a, session: otherId, id: mainId, label: `main thread of earlier session ${otherId.slice(0, 8)}` });
+    else data.agents.push({ ...a, session: otherId, parent: a.parent === 'main' ? mainId : a.parent });
   }
   return true;
 }
@@ -596,7 +597,7 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
   if (seen.length) say("earlier = other sessions that wrote a script doing the same; committed = a tracked script under the project's script folders (settings → scriptDirs) or a plugin's tool that already does it");
   for (const g of seen.slice(0, top)) {
     const e = g.earlierSessions;
-    say(`${clip(g.names.join(', '), 70)}${g.count > 1 ? ` (${g.count} scripts)` : ''} · does: ${g.does.join(' ')}`);
+    say(`kind ${g.kind}: ${clip(g.names.join(', '), 70)}${g.count > 1 ? ` (${g.count} scripts)` : ''} · does: ${g.does.join(' ')}`);
     say(`        earlier: ${e.length ? `${e.length} session(s), ${day(e[0].ts)} … ${day(e[e.length - 1].ts)} — e.g. ${e.slice(-4).map((x) => `${x.name} (${day(x.ts)}, ${x.session.slice(0, 8)})`).join(', ')}` : 'none'}`);
     if (g.committed.length) say(`        committed: ${g.committed.slice(0, 3).map((c) => `${c.path} (${c.score.toFixed(2)})`).join(', ')}`);
   }
@@ -632,7 +633,13 @@ const data = loadSession(sessionId);
 const run = runSpanning(sessionId);
 if (run) run.loaded = run.sessions.filter((id) => id !== sessionId && addRunSession(data, id));
 const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])]), days);
-console.log(report(data, top, scripts, run?.loaded.length ? run : null, projectKnowledge()));
+const known = projectKnowledge();
+// The committed tools each Bash call ran, for the session ledger and whoever queries the JSON.
+for (const c of data.agents.flatMap((a) => a.calls)) {
+  const ran = c.name === 'Bash' ? committedRunsOf(c.input?.command, known) : [];
+  if (ran.length) c.ran = ran;
+}
+console.log(report(data, top, scripts, run?.loaded.length ? run : null, known));
 const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);

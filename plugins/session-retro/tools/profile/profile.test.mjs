@@ -97,6 +97,11 @@ describe('session-retro profile', () => {
     expect(last).toBe(`full profile: ${join(tmp, 'session-retro', `${MAIN}.json`)}`);
     const full = JSON.parse(readFileSync(last.replace('full profile: ', ''), 'utf8'));
     expect(full.session).toBe(MAIN);
+    // the run's other session is marked on its agents, and each script kind has the number the report prints
+    expect(full.agents.find((a) => a.id === 'main@22222222').session).toMatch(/^22222222/);
+    expect(full.agents.find((a) => a.id === 'main').session).toBeUndefined();
+    expect(full.scripts.groups.map((g) => g.kind)).toEqual([1]);
+    expect(r.out).toMatch(/\nkind 1: /);
     expect(full.agents.map((a) => a.id)).toEqual(expect.arrayContaining(['main', 'a1b2c3d4e5f6a7b8', 'c9d8e7f6a5b4c3d2', 'main@22222222']));
   });
 

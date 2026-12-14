@@ -322,11 +322,12 @@ export function topTokens(members, idf, n = 6) {
  * (similarity ≥ `threshold`) and the committed scripts that already do most
  * of what it does (containment ≥ `committedThreshold`).
  *
- *   current:   [{ name, kind, agent, ts, tokens: Set }]
+ *   current:   [{ session, name, kind, agent, ts, tokens: Set }]
  *   history:   [{ session, name, kind, agent, ts, path, tokens: Set }]
  *   committed: [{ path, tokens: Set }]
  *
- * Returns groups ordered by how many earlier sessions repeat them.
+ * Returns groups ordered by how many earlier sessions repeat them, each numbered in that
+ * order (`kind`, from 1), with its own scripts (`scripts`) and the earlier sessions'.
  */
 export function matchScriptHistory(current, history, committed, { threshold = DEFAULT_THRESHOLD, committedThreshold = DEFAULT_COMMITTED_THRESHOLD } = {}) {
   const units = [];
@@ -369,13 +370,14 @@ export function matchScriptHistory(current, history, committed, { threshold = DE
       .sort((a, b) => b.score - a.score);
     out.push({
       names: [...new Set(members.map((m) => m.name))],
+      scripts: members.map((m) => ({ session: m.session, agent: m.agent, name: m.name, ts: m.ts })),
       count: members.length,
       does: topTokens(members.map((m) => m.tokens), idf),
       earlierSessions: [...earlier.values()].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0)),
       committed: lookalikes,
     });
   }
-  return out.sort((a, b) => b.earlierSessions.length - a.earlierSessions.length || b.count - a.count);
+  return out.sort((a, b) => b.earlierSessions.length - a.earlierSessions.length || b.count - a.count).map((g, i) => ({ kind: i + 1, ...g }));
 }
 
 // ── Committed scripts by wall time ───────────────────────────────────────────
@@ -522,6 +524,22 @@ export function scriptRunsIn(command, { cwd = null, roots = [] } = {}) {
     if (rel) out.add(rel);
   }
   return [...out];
+}
+
+/**
+ * The committed tools a Bash command runs, each once: the scripts under `scriptDirs` it runs
+ * (`scriptRunsIn`, in a loop or a condition too) and the first installed plugin's tool it calls
+ * (`<dispatcher> <tool>`). Stricter than `committedScriptOf`, which takes a script the command
+ * only names: reading or searching a tool's file is not using the tool.
+ */
+export function committedRunsOf(command, { scriptDirs = [], dispatchers = [], roots = [] } = {}) {
+  if (typeof command !== 'string') return [];
+  const dirs = scriptDirs.map((d) => `${d.replace(/\/+$/, '')}/`);
+  const flat = command.replace(/(^|[;&|\n])\s*(?:(?:do|then|else|if|elif|while|until|!)\s+)+/g, '$1 ').replace(/\$\(/g, ';');
+  const out = scriptRunsIn(flat, { roots }).filter((p) => dirs.some((d) => p.startsWith(d)));
+  const tool = dispatcherRe(dispatchers)?.exec(flat);
+  if (tool) out.push(`${tool[1]} ${tool[2]}`);
+  return out;
 }
 
 /**

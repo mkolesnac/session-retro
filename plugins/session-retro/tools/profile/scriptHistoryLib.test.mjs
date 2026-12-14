@@ -9,6 +9,7 @@ import {
   skillHome,
   buildIdf,
   CACHE_FORMAT,
+  committedRunsOf,
   committedScriptOf,
   containment,
   externalTargetsOf,
@@ -174,13 +175,15 @@ describe('matchScriptHistory', () => {
 
   it('groups versions of one script, finds the earlier sessions that wrote it and the committed tool that covers it', () => {
     const current = [
-      { name: 'shots.js', tokens: shot },
-      { name: 'shots2.js', tokens: shot2 },
+      { session: 'now', agent: 'main', name: 'shots.js', ts: 5, tokens: shot },
+      { session: 'now', agent: 'a1', name: 'shots2.js', ts: 6, tokens: shot2 },
     ];
     const committed = [{ path: 'scripts/shots/framesLib.mjs', tokens: new Set([...shot2, 'call:planFrames', 'cli:playwright-cli']) }];
     const [g, ...rest] = matchScriptHistory(current, history, committed);
     expect(rest).toEqual([]);
     expect(g.names).toEqual(['shots.js', 'shots2.js']);
+    expect(g.kind).toBe(1);
+    expect(g.scripts).toEqual([{ session: 'now', agent: 'main', name: 'shots.js', ts: 5 }, { session: 'now', agent: 'a1', name: 'shots2.js', ts: 6 }]);
     expect(g.earlierSessions.map((e) => e.session)).toEqual(['old1', 'old2']);
     expect(g.committed.map((c) => c.path)).toEqual(['scripts/shots/framesLib.mjs']);
   });
@@ -239,6 +242,16 @@ describe('committed scripts by wall time', () => {
   test('escapes a dispatcher name that holds regular-expression characters', () => {
     expect(committedScriptOf('a.b run x', { dispatchers: ['a.b'] })).toBe('a.b run');
     expect(committedScriptOf('axb run x', { dispatchers: ['a.b'] })).toBeNull();
+  });
+
+  test('committedRunsOf: the tools a command runs, not the ones it only names', () => {
+    const k = { ...known, dispatchers: ['trail-kit'] };
+    expect(committedRunsOf('node scripts/shots/capture.mjs && bash scripts/export/pack.sh', k)).toEqual(['scripts/shots/capture.mjs', 'scripts/export/pack.sh']);
+    expect(committedRunsOf('for t in a b; do node scripts/shots/capture.mjs $t; done', k)).toEqual(['scripts/shots/capture.mjs']);
+    expect(committedRunsOf('if node scripts/a.mjs; then node scripts/b.mjs; else node scripts/c.mjs; fi', k)).toEqual(['scripts/a.mjs', 'scripts/b.mjs', 'scripts/c.mjs']);
+    expect(committedRunsOf('OUT=$(node scripts/a.mjs --json)', k)).toEqual(['scripts/a.mjs']);
+    expect(committedRunsOf('trail-kit validate route.gpx', k)).toEqual(['trail-kit validate']);
+    for (const named of ['cat scripts/a.mjs', 'grep -n fetch scripts/a.mjs', 'node /tmp/a.mjs', 'npx vitest run scripts/a.test.mjs', undefined]) expect(committedRunsOf(named, k), named).toEqual([]);
   });
 
   test('adds the time up per script across sessions, ranks by total, and splits out the current sessions', () => {

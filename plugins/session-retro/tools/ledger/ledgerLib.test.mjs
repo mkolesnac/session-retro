@@ -76,6 +76,19 @@ describe('entryFor', () => {
     expect(e.ranRetro).toBe(true);
   });
 
+  it('records the committed tools the session ran, the ones it did by hand and the hooks that refused a call, its own only', () => {
+    const run = (ran, extra = {}) => ({ name: 'Bash', input: {}, ran, cost: 90, durationMs: 2000, modelMs: 1000, ...extra });
+    const refused = { name: 'Bash', input: {}, isError: true, errorText: 'PreToolUse:Bash hook error: [bash .claude/hooks/deploy-guard.sh]: BLOCKED' };
+    const sub = { id: 'a1', depth: 1, label: 'x', cost: 1, turns: 1, usage: usage(1), firstTs: T0, lastTs: T0, calls: [run(['scripts/a.mjs']), refused] };
+    const p = profile({ main: { calls: [run(['scripts/a.mjs', 'scripts/b.mjs']), refused, { name: 'Bash', input: {}, isError: true, errorText: 'Exit code 1' }] }, subs: [sub, { ...sub, id: 'main@s-0', session: 's-0' }] });
+    const group = (session, path) => ({ scripts: [{ session, name: 'x.mjs' }], earlierSessions: [], names: ['x.mjs'], committed: [{ path, score: 0.8 }] });
+    p.scripts = { groups: [group('s-1', 'scripts/c.mjs'), group('s-0', 'scripts/d.mjs')] };
+    const e = entryFor(p);
+    expect(e.tools).toEqual([{ tool: 'scripts/a.mjs', calls: 2, ms: 4500, cost: 135 }, { tool: 'scripts/b.mjs', calls: 1, ms: 1500, cost: 45 }]);
+    expect(e.byHand).toEqual(['scripts/c.mjs']);
+    expect(e.refusals).toEqual([{ hook: '.claude/hooks/deploy-guard.sh', calls: 2 }]);
+  });
+
   it('keeps the watcher\'s signals', () => {
     const fetch = (id) => ({ id, depth: 1, label: id, cost: 1, turns: 1, usage: usage(1), firstTs: T0, lastTs: T0, calls: [{ name: 'WebFetch', input: { url: 'https://trails.example/feed' } }] });
     const e = entryFor(profile({ subs: [fetch('a1'), fetch('a2')] }), { noted: true });

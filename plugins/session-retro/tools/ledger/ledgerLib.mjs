@@ -6,12 +6,12 @@
  * profile (the JSON `session-retro profile` writes) with no model call, so the ledger costs
  * nothing to keep. It is what later sessions are compared against: what each session cost,
  * how long it took, how much of that was waiting on the user, the command that opened it,
- * and what the watcher found in it.
+ * the committed tools it ran, the hooks that refused it a call, and what the watcher found in it.
  */
 import { homedir } from 'node:os';
 import { isAbsolute, relative, sep } from 'node:path';
 
-import { commandName } from '../profile/sessionLib.mjs';
+import { commandName, refusingHook } from '../profile/sessionLib.mjs';
 import { ranTheRetro, signalsOf } from '../watch/watchLib.mjs';
 
 /** The version of a ledger line's shape. */
@@ -55,6 +55,39 @@ export function openingCommand(main) {
 }
 
 /**
+ * The committed tools the session ran, most calls first: `{ tool, calls, ms, cost }`. `ms` is
+ * the time of the calls and of the model calls that made them, added up over agents that ran
+ * side by side; a call that ran several tools counts for each, its time and cost shared.
+ */
+export function toolsRun(agents) {
+  const by = new Map();
+  for (const c of agents.flatMap((a) => a.calls ?? [])) {
+    for (const tool of c.ran ?? []) {
+      const row = by.get(tool) ?? { tool, calls: 0, ms: 0, cost: 0 };
+      row.calls += 1;
+      row.ms += ((c.durationMs ?? 0) + (c.modelMs ?? 0)) / c.ran.length;
+      row.cost += (c.cost ?? 0) / c.ran.length;
+      by.set(tool, row);
+    }
+  }
+  return [...by.values()].map((r) => ({ ...r, ms: Math.round(r.ms), cost: Math.round(r.cost) })).sort((a, b) => b.calls - a.calls);
+}
+
+/** The hooks that refused a call of the session, most refusals first: `{ hook, calls }`. */
+export function refusalsOf(agents) {
+  const by = new Map();
+  for (const c of agents.flatMap((a) => a.calls ?? [])) {
+    const hook = c.isError ? refusingHook(c.errorText) : null;
+    if (hook) by.set(hook, (by.get(hook) ?? 0) + 1);
+  }
+  return [...by.entries()].map(([hook, calls]) => ({ hook, calls })).sort((a, b) => b.calls - a.calls);
+}
+
+/** The committed scripts whose job a throwaway script of this session did by hand (the profile's lookalikes). */
+const byHandOf = (profile) =>
+  unique((profile.scripts?.groups ?? []).filter((g) => (g.scripts ?? []).some((s) => s.session === profile.session)).flatMap((g) => (g.committed ?? []).map((c) => c.path)));
+
+/**
  * A profile (`{ session, agents, scripts }`) → its ledger line.
  *   endedAt  when the session ended (ms); the last transcript line's time when not given
  *   noted    whether the watcher kept a note about it
@@ -72,6 +105,8 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
   const userWaitMs = Math.min((main.promptWaitMs ?? 0) + askMs, wallMs);
   const usage = { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 };
   for (const a of agents) for (const k of Object.keys(usage)) usage[k] += a.usage?.[k] ?? 0;
+  // A run over several sessions is profiled whole, but each of its sessions has a line of its own.
+  const own = agents.filter((a) => !a.session || a.session === profile.session);
   const instructions = (main.instructionFiles ?? []).map((f) => ({ path: ledgerPath(f.path, roots, home), kind: f.kind ?? null, chars: f.chars }));
   return {
     v: LEDGER_VERSION,
@@ -89,6 +124,9 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
     command: openingCommand(main),
     commands: unique((main.commands ?? []).map((c) => c.name)),
     skills: unique(agents.flatMap((a) => (a.calls ?? []).filter((c) => c.name === 'Skill' && c.input?.skill).map((c) => String(c.input.skill)))),
+    tools: toolsRun(own),
+    byHand: byHandOf(profile),
+    refusals: refusalsOf(own),
     instructions,
     instructionChars: sumBy(instructions, (f) => f.chars),
     signals: signalsOf(profile).map(({ kind, text }) => ({ kind, text })),
