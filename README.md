@@ -108,7 +108,7 @@ The retro works from a more detailed version of this table, in [its skill file](
 
 You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`. A session started with `claude -p`, the command that gives Claude Code one prompt and exits when it is done, ends when it exits. A subagent finishing is not the end of a session. When a session ends, the plugin profiles it in the background. This costs no tokens, because the profiler is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session.
 
-The next time you start a session in the same project, Claude Code shows you the note (the exceptions are listed below). The same project means its main checkout (the folder that holds `.git`) or any of its git worktrees (extra checkouts of the same repository, each in a folder of its own, which `git worktree add` creates). A note looks like this:
+The next time you start a session in the same project, Claude Code shows you the note (the exceptions are listed below). Running `/clear` starts a new session too, but resuming an old one does not. The same project means its main checkout (the folder that holds `.git`) or any of its git worktrees (extra checkouts of the same repository, each in a folder of its own, which `git worktree add` creates). A note looks like this:
 
 ```
 session-retro: an earlier session looks worth a retro.
@@ -123,18 +123,19 @@ To look, ask Claude something like "run the retro on that session". The retro th
 Each note is shown once. These rules decide when:
 
 - **At most three at a time.** When a session starts, the three newest notes are shown, and the rest wait for a later start.
-- **Only where a person can read them.** A session with nobody there, such as one that a scheduled job starts with `claude -p`, shows no note and uses none up. The notes wait for the next session you start yourself. A session with nobody there is still profiled when it ends, and it can get a note of its own.
+- **One note for a repeated job.** A job that runs every night can leave the same finding each time. Such notes are shown as one, which counts as one of the three. It names the newest of the sessions and says how many there are. Two conditions must hold. The sessions began with the same first message, and the same signs of avoidable work were found in them (the list below), each about the same thing: the same web page, the same failing call, the same script. How often it happened may differ. Once the note is shown, none of those sessions is shown again. If the job runs again and leaves the same finding, that is a new note.
+- **Only where a person can read them.** A session with nobody there, such as one that a scheduled job starts with `claude -p`, shows no note and uses none up. Every `claude -p` counts as such a session, also one you type yourself. The notes wait for the next session you start yourself. A session with nobody there is still profiled when it ends, and it can get a note of its own.
 - **For 14 days.** A note that has not been shown by then is dropped.
 - **Only if a retro could find the session.** When a session starts, a note is dropped without being shown if the new session cannot read the transcript of the session it names. Either Claude Code has deleted that transcript, or that session kept it in another configuration folder (the folder where Claude Code keeps its settings and transcripts, `~/.claude` unless the environment variable `CLAUDE_CONFIG_DIR` names another; see "What a project keeps").
 
 A note is kept only for a signal of avoidable work, the same kind of evidence a retro needs before it proposes anything:
 
-- the same web page, web search or outside service, such as a URL fetched with `curl` or an MCP server (a program that gives Claude Code extra tools, often for a service outside your machine), fetched by two or more agents;
+- the same web page, web search or outside service, such as a URL fetched with `curl` or an MCP server (a program that gives Claude Code extra tools, often for a service outside your machine), fetched by two or more agents, where the main session counts as one. One agent that fetches a page twice does not count;
 - a subagent started twice or more with the same description (the short task name Claude gives it). Agents that a workflow started (a script that starts agents through Claude Code's Workflow tool) do not count for this signal, because such a script often gives several agents the same name on purpose. They count for all the others;
 - an agent that started subagents of its own and waited on them longer than its prompt cache lasts, so that its next model call wrote its whole context to the cache again, at least 10,000 tokens and at least half of that context. A long wait on you or on a slow tool does not count here, because a change to how the session starts its agents cannot remove it;
 - the same failing call made three times or more, or the same error or hook refusal three times or more;
 - a throwaway script of a kind that three or more earlier sessions also wrote;
-- one of your committed scripts run against an outside page or service that it had already been run against in two or more earlier sessions of the last 30 days, so the session made again what an earlier one had made.
+- one of your committed scripts run against an outside page or service that it had already been run against in two or more earlier sessions of the last 30 days, so the session fetched again what an earlier one had already fetched.
 
 A session that is large but has none of these gets no note, because size alone does not show that anything was avoidable. A retro looks for more than these signals, so you can still run one on such a session. A session in which you ran the retro gets no note either. The watcher works before the first retro too: without a `session-retro.json` it uses the default settings.
 

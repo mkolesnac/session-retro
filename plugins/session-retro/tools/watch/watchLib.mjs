@@ -52,13 +52,15 @@ export function ranTheRetro(agents) {
 
 /**
  * The signals of avoidable work in a profile (`{ agents, scripts }`, as `session-retro profile`
- * writes its JSON): [{ kind, text }], strongest first, empty when there is none.
+ * writes its JSON): [{ kind, key, text }], strongest first, empty when there is none. `key` is
+ * what the signal is about (the page, the subagent, the failing call) without the counts in
+ * `text`, which differ from one run of a job to the next.
  */
 export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
   const out = [];
   for (const r of findRepeats(agents)) {
     if (OUTSIDE_KINDS.includes(r.kind) && r.agentCount >= t.fetchAgents) {
-      out.push({ kind: 'repeated-fetch', text: `${r.agentCount} agents fetched the same ${r.kind === 'web-search' ? 'search' : 'source'} (${clip(r.key, 80)})` });
+      out.push({ kind: 'repeated-fetch', key: r.key, text: `${r.agentCount} agents fetched the same ${r.kind === 'web-search' ? 'search' : 'source'} (${clip(r.key, 80)})` });
     }
   }
   // A workflow's agents are left out: their label comes from its script, where a loop or a
@@ -68,7 +70,7 @@ export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
     const k = String(a.label ?? '').toLowerCase().trim();
     if (k) spawned.set(k, { label: spawned.get(k)?.label ?? a.label, n: (spawned.get(k)?.n ?? 0) + 1 });
   }
-  for (const s of spawned.values()) if (s.n >= t.spawns) out.push({ kind: 'respawn', text: `the subagent "${clip(s.label, 60)}" was started ${s.n} times` });
+  for (const [key, s] of spawned) if (s.n >= t.spawns) out.push({ kind: 'respawn', key, text: `the subagent "${clip(s.label, 60)}" was started ${s.n} times` });
   // An agent that waited on agents it started longer than its cache lives, and wrote its whole
   // context again: the profile's own minimums (findCacheRewrites) decide, with no share of the
   // session, since the rewrite is a small share wherever many agents do the work. A wait on
@@ -78,18 +80,18 @@ export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
       const spawned = (r.tools ?? []).filter((name) => SPAWN_TOOLS.includes(name)).length;
       if (r.waitedOn !== 'calls' || !spawned) continue;
       const who = a.id === 'main' ? 'the main thread' : `the subagent "${clip(a.label, 60)}"`;
-      out.push({ kind: 'cache-rewrite', text: `${who} waited ${Math.round(r.waitMs / 60_000)} minutes on ${spawned === 1 ? 'an agent' : `${spawned} agents`} it started, longer than its cache lives, and wrote its context (${Math.round(r.written / 1000)}k tokens) to the cache again` });
+      out.push({ kind: 'cache-rewrite', key: who, text: `${who} waited ${Math.round(r.waitMs / 60_000)} minutes on ${spawned === 1 ? 'an agent' : `${spawned} agents`} it started, longer than its cache lives, and wrote its context (${Math.round(r.written / 1000)}k tokens) to the cache again` });
     }
   }
   for (const a of agents) {
-    for (const l of findErrorLoops(a, { minRun: t.errorLoop })) out.push({ kind: 'error-loop', text: `the same failing call ran ${l.n} times (${clip(l.key, 80)})` });
+    for (const l of findErrorLoops(a, { minRun: t.errorLoop })) out.push({ kind: 'error-loop', key: l.key, text: `the same failing call ran ${l.n} times (${clip(l.key, 80)})` });
   }
-  for (const e of findRepeatedErrors(agents, { minCount: t.repeatedError })) out.push({ kind: 'repeated-error', text: `the same error came back ${e.n} times (${clip(e.key, 80)})` });
+  for (const e of findRepeatedErrors(agents, { minCount: t.repeatedError })) out.push({ kind: 'repeated-error', key: e.key, text: `the same error came back ${e.n} times (${clip(e.key, 80)})` });
   for (const g of scripts?.groups ?? []) {
-    if ((g.earlierSessions?.length ?? 0) >= t.scriptSessions) out.push({ kind: 'script-again', text: `a throwaway script (${clip(g.names?.join(', '), 50)}) that ${g.earlierSessions.length} earlier sessions also wrote` });
+    if ((g.earlierSessions?.length ?? 0) >= t.scriptSessions) out.push({ kind: 'script-again', key: g.names?.join(', '), text: `a throwaway script (${clip(g.names?.join(', '), 50)}) that ${g.earlierSessions.length} earlier sessions also wrote` });
   }
   for (const r of scripts?.externalRepeats ?? []) {
-    if (r.currentCalls) out.push({ kind: 'input-again', text: `${r.script} fetched ${clip(r.target, 60)} again, as ${r.sessions} sessions did` });
+    if (r.currentCalls) out.push({ kind: 'input-again', key: `${r.script} ${r.target}`, text: `${r.script} fetched ${clip(r.target, 60)} again, as ${r.sessions} sessions did` });
   }
   return out;
 }
@@ -104,17 +106,34 @@ export function noteFor(profile, { endedAt = Date.now() } = {}) {
 }
 
 /**
+ * What makes two notes one finding: the same first message and the same signals about the same
+ * things, as a job that runs every night leaves. Null for a note without a first message.
+ */
+function findingOf(note) {
+  if (!note.firstPrompt) return null;
+  return JSON.stringify([note.firstPrompt, [...new Set(note.signals.map((s) => `${s.kind} ${s.key ?? s.text}`))].sort()]);
+}
+
+/**
  * Which of the kept notes to show now, and which to drop: a note is shown once, never to the
  * session it is about, and dropped unshown after `NOTE_MAX_AGE_DAYS`, or when `visible(id)`
  * says its session's transcript is not in the transcripts this session can read (another
  * configuration folder's session, or one Claude Code has deleted): the retro it suggests
- * could not find the session. Newest first.
+ * could not find the session. Newest first. Notes of one finding (`findingOf`) are shown as
+ * one, the newest, with the others in its `older`: a nightly job would otherwise fill every
+ * start with its own notes, and push another session's past its age unshown.
  */
 export function notesToShow(notes, { now = Date.now(), current = null, visible = () => true } = {}) {
   const maxAge = NOTE_MAX_AGE_DAYS * 864e5;
   const drop = notes.filter((n) => now - n.endedAt > maxAge || !visible(n.session));
   const live = notes.filter((n) => !drop.includes(n) && n.session !== current).sort((a, b) => b.endedAt - a.endedAt);
-  return { show: live.slice(0, NOTES_SHOWN), drop };
+  const findings = new Map();
+  for (const n of live) {
+    const key = findingOf(n) ?? n;
+    if (findings.has(key)) findings.get(key).older.push(n);
+    else findings.set(key, { ...n, older: [] });
+  }
+  return { show: [...findings.values()].slice(0, NOTES_SHOWN), drop };
 }
 
 const day = (ts) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
@@ -126,7 +145,7 @@ const day = (ts) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
 export function startMessage(shown) {
   if (!shown.length) return null;
   const lines = shown.map(
-    (n) => `- ${n.session} (ended ${day(n.endedAt)} UTC${n.firstPrompt ? `, first message "${n.firstPrompt}"` : ''}): ${n.signals.slice(0, 3).map((s) => s.text).join('; ')}`,
+    (n) => `- ${n.session} (ended ${day(n.endedAt)} UTC${n.firstPrompt ? `, first message "${n.firstPrompt}"` : ''}${n.older?.length ? `; the newest of ${n.older.length + 1} sessions with this first message and the same findings` : ''}): ${n.signals.slice(0, 3).map((s) => s.text).join('; ')}`,
   );
   const head = shown.length === 1 ? 'session-retro: an earlier session looks worth a retro.' : `session-retro: ${shown.length} earlier sessions look worth a retro.`;
   const how = 'To look, ask Claude for a retro of that session (by its id). Or ignore this: the note is not shown again.';

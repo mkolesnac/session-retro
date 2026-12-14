@@ -5,7 +5,7 @@
  * leaves the profiling to a detached process.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
@@ -121,6 +121,21 @@ describe('session-retro watch', () => {
     expect(nightly.stdout).toBe('');
     expect(readdirSync(join(watchDir, 'notes'))).toEqual([`${FETCH}.json`]);
     expect(JSON.parse(start('a-person-s', { CLAUDE_CODE_SESSION_ATTENDED: '1' }).stdout).systemMessage).toContain(FETCH);
+    expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
+  });
+
+  test('two runs of one job are shown as one note, and both are used up', () => {
+    const { work, watchDir, watch } = project('repeated-fetch');
+    const again = 'a1e0b2c3-1111-4aaa-8aaa-0000000000a2';
+    const [dir] = readdirSync(join(work, '.transcripts'), { recursive: true }).filter((f) => f.endsWith(`${FETCH}.jsonl`)).map((f) => join(work, '.transcripts', f, '..'));
+    cpSync(join(dir, `${FETCH}.jsonl`), join(dir, `${again}.jsonl`));
+    cpSync(join(dir, FETCH), join(dir, again), { recursive: true });
+    for (const id of [FETCH, again]) expect(watch(['check', '--session', id]).status).toBe(0);
+    expect(readdirSync(join(watchDir, 'notes'))).toHaveLength(2);
+    const { systemMessage } = JSON.parse(watch(['session-start'], { session_id: 'x', cwd: work, source: 'startup' }).stdout);
+    expect(systemMessage).toContain(again);
+    expect(systemMessage).not.toContain(FETCH);
+    expect(systemMessage).toContain('the newest of 2 sessions');
     expect(readdirSync(join(watchDir, 'notes'))).toEqual([]);
   });
 

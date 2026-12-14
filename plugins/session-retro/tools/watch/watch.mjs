@@ -44,7 +44,8 @@
  * note and leaves them all in place: shown there, a note would be used up unseen.
  * A note is shown once, at most three at a time, never to the session it is about, and
  * dropped unshown after 14 days, or when the session's transcript is not in the transcripts
- * the starting session reads (another configuration folder's, or deleted).
+ * the starting session reads (another configuration folder's, or deleted). Sessions with the
+ * same first message and the same findings, such as a nightly job's, are shown as one note.
  *
  * The project is the one the hook's `cwd` is in. A worktree removed before the session
  * ended leaves a `cwd` that no longer exists: the nearest folder above it that does is used.
@@ -160,7 +161,7 @@ function sessionStart() {
     }
   }
   const { show, drop } = notesToShow(notes, { current: input.session_id ?? null, visible: (id) => hasTranscript(ctx.transcriptDirs, id) });
-  for (const n of [...show, ...drop]) rmSync(n.file, { force: true });
+  for (const n of [...show.flatMap((s) => [s, ...s.older]), ...drop]) rmSync(n.file, { force: true });
   const message = startMessage(show);
   if (message) process.stdout.write(`${JSON.stringify(message)}\n`);
 }

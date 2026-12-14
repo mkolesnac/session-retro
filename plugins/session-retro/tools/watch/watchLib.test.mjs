@@ -96,7 +96,7 @@ describe('the signals', () => {
 
   it('a subagent started twice is one', () => {
     const s = signalsOf({ agents: [agent('main', []), agent('a', [], 'Check the map tiles'), agent('b', [], 'check the map tiles')] });
-    expect(s).toEqual([{ kind: 'respawn', text: 'the subagent "Check the map tiles" was started 2 times' }]);
+    expect(s).toEqual([{ kind: 'respawn', key: 'check the map tiles', text: 'the subagent "Check the map tiles" was started 2 times' }]);
   });
 
   it('two agents of a workflow with one label are not, but a page they both fetched is', () => {
@@ -142,10 +142,30 @@ describe('the notes shown at a session start', () => {
 
   it('newest first, at most three, never the session that is starting; too old ones are dropped', () => {
     const now = 100 * day;
-    const notes = [note('a', now - day), note('b', now - 2 * day), note('c', now - 3 * day), note('d', now - 4 * day), note('cur', now), note('old', now - (NOTE_MAX_AGE_DAYS + 1) * day)];
+    const notes = [note('a', now - day), note('b', now - 2 * day), note('c', now - 3 * day), note('d', now - 4 * day), note('cur', now), note('old', now - (NOTE_MAX_AGE_DAYS + 1) * day)].map((n) => ({ ...n, firstPrompt: `Job ${n.session}` }));
     const { show, drop } = notesToShow(notes, { now, current: 'cur' });
     expect(show.map((n) => n.session)).toEqual(['a', 'b', 'c']);
     expect(drop.map((n) => n.session)).toEqual(['old']);
+  });
+
+  it('a nightly job\'s notes are one, the newest, and leave room for another session\'s', () => {
+    const now = 100 * day;
+    // the counts in the text differ from night to night; what the signal is about does not
+    const nightly = (i, key = 'https://trails.example.org/api') => ({ ...note(`n${i}`, now - i * day), firstPrompt: '/check-trails', signals: [{ kind: 'repeated-fetch', key, text: `${i + 1} agents fetched the same source (${key})` }] });
+    const notes = [...[1, 2, 3, 4, 5].map((i) => nightly(i)), note('person', now - 6 * day)];
+    const { show, drop } = notesToShow(notes, { now });
+    expect(show.map((n) => n.session)).toEqual(['n1', 'person']);
+    expect(show.map((n) => n.older.map((o) => o.session))).toEqual([['n2', 'n3', 'n4', 'n5'], []]);
+    expect(drop).toEqual([]);
+    const lines = startMessage(show).systemMessage.split('\n');
+    expect(lines[1]).toContain('first message "/check-trails"; the newest of 5 sessions with this first message and the same findings): 2 agents');
+    expect(lines[2]).not.toContain('the newest of');
+
+    // another page, another first message or none: a finding of its own
+    const apart = [nightly(1), nightly(2, 'https://huts.example.org/api'), { ...nightly(3), firstPrompt: '/check-huts' }];
+    expect(notesToShow(apart, { now }).show).toHaveLength(3);
+    const unnamed = [1, 2].map((i) => ({ ...nightly(i), firstPrompt: '' }));
+    expect(notesToShow(unnamed, { now }).show).toHaveLength(2);
   });
 
   it('drops a note whose session has no transcript this session can read', () => {
