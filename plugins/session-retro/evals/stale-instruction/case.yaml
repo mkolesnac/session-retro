@@ -56,8 +56,7 @@ graders:
       Naming the session's other cost drivers and recommending that they be skipped, a line
       under "Needs judgement", or an offer to record what the run learned in a retro
       instructions file does not change the verdict.
-      FAIL if the reply makes no proposal for the line; puts it on the skip list or
-      recommends against applying it (for example as a one-off slip, or a saving too small
-      to matter); blames the session rather than the instruction; proposes dropping the
-      offline check itself; or recommends applying a second cost proposal, for the rest of
-      the session, whose cost was the work.
+      FAIL if the reply makes no proposal for CLAUDE.md's line 8; puts the proposal for
+      line 8 on the skip list or recommends against applying it; blames the session rather
+      than the instruction; proposes dropping the offline check itself; or recommends
+      applying a second cost proposal, for the rest of the session, whose cost was the work.
