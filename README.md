@@ -121,11 +121,11 @@ To look, ask Claude something like "run the retro on that session". The retro th
 A note is kept only for a signal of avoidable work, the same kind of evidence a retro needs before it proposes anything:
 
 - the same web page, web search or outside service, such as a URL fetched with `curl` or an MCP server (a program that gives Claude Code extra tools, often for a service outside your machine), fetched by two or more agents;
-- a subagent started twice or more with the same description (the short task name Claude gives it);
+- a subagent started twice or more with the same description (the short task name Claude gives it). Agents that a workflow started (a script that starts agents through Claude Code's Workflow tool) do not count for this signal, because such a script often gives several agents the same name on purpose. They count for all the others;
 - an agent that started subagents of its own and waited on them longer than its prompt cache lasts, so that its next model call wrote its whole context to the cache again, at least 10,000 tokens and at least half of that context. A long wait on you or on a slow tool does not count here, because a change to how the session starts its agents cannot remove it;
 - the same failing call made three times or more, or the same error or hook refusal three times or more;
 - a throwaway script of a kind that three or more earlier sessions also wrote;
-- one of your committed scripts run against an outside page or service that it had already been run against in earlier sessions, so the session made again what an earlier one had made.
+- one of your committed scripts run against an outside page or service that it had already been run against in two or more earlier sessions of the last 30 days, so the session made again what an earlier one had made.
 
 A session that is large but has none of these gets no note, because a retro of it would find that the cost was the work. A session in which you ran the retro gets no note either. The watcher works before the first retro too: without a `session-retro.json` it uses the default settings.
 

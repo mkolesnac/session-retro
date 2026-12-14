@@ -7,7 +7,7 @@
  * project's slug.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -117,6 +117,37 @@ describe('session-retro profile', () => {
     expect(r.out).toContain('## Agents by cost');
     expect(r.out).not.toMatch(/ spans \d+ sessions/);
     expect(r.out).toContain('1 script(s) written');
+  });
+
+  test('counts the agents a workflow started, as a run of their own', () => {
+    const root = tempDir('sr-workflow-');
+    cpSync(join(projects, slug), join(root, slug), { recursive: true });
+    const before = profile([], { env: { SESSION_RETRO_PROJECTS_DIR: root } });
+    expect(before.out).toContain('· subagents 2 (');
+    expect(before.out).not.toContain('workflow run');
+
+    const sub = join(root, slug, MAIN, 'subagents');
+    const wf = join(sub, 'workflows', 'wf_one');
+    mkdirSync(wf, { recursive: true });
+    for (const id of ['w1', 'w2']) {
+      cpSync(join(sub, 'agent-c9d8e7f6a5b4c3d2.jsonl'), join(wf, `agent-${id}.jsonl`));
+      writeFileSync(join(wf, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'workflow-subagent', description: 'judge the page', spawnDepth: 1 }));
+    }
+    writeFileSync(join(wf, 'journal.jsonl'), '{"type":"started"}\n');
+
+    const r = profile([], { env: { SESSION_RETRO_PROJECTS_DIR: root } });
+    expect(r.err).toBe('');
+    expect(r.out).toContain('· subagents 4 (');
+    expect(r.out).toContain('subagents by depth: d1=4 · 2 of them started by 1 workflow run · ');
+    expect(r.out).toMatch(/\[workflow-subagent\] judge the page/);
+    // one label for several agents is the script's design, not a rerun
+    expect(r.out).not.toContain('## Subagent descriptions spawned more than once');
+    // the two share their whole brief; neither is paired with an agent the main thread started
+    const briefs = r.out.slice(r.out.indexOf('## Sibling briefs sharing')).split('\n\n')[0];
+    expect(briefs).toMatch(/100%  w1 .*↔  w2 /);
+    expect(briefs.split('\n').filter((l) => /\bw[12] /.test(l))).toHaveLength(1);
+    const full = JSON.parse(readFileSync(join(tmp, 'session-retro', `${MAIN}.json`), 'utf8'));
+    expect(full.agents.filter((a) => a.workflow === 'wf_one').map((a) => a.id)).toEqual(['w1', 'w2']);
   });
 
   test('--top limits the rows of a section', () => {

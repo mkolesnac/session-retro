@@ -87,6 +87,13 @@ describe('the signals', () => {
     expect(s).toEqual([{ kind: 'respawn', text: 'the subagent "Check the map tiles" was started 2 times' }]);
   });
 
+  it('two agents of a workflow with one label are not, but a page they both fetched is', () => {
+    const judge = (id, calls = []) => ({ ...agent(id, calls, 'judge'), workflow: 'wf_one' });
+    expect(signalsOf({ agents: [agent('main', []), judge('a'), judge('b')] })).toEqual([]);
+    const fetch = () => [call('WebFetch', { url: 'https://trails.example.org/api' })];
+    expect(signalsOf({ agents: [agent('main', []), judge('a', fetch()), judge('b', fetch())] }).map((s) => s.kind)).toEqual(['repeated-fetch']);
+  });
+
   it('an error three times is one, twice is not', () => {
     const failing = (n) => Array.from({ length: n }, (_, i) => call('Bash', { command: `npm run sync-${i}` }, { isError: true, errorText: 'PreToolUse:Bash hook error: offline-guard refuses network calls' }));
     expect(signalsOf({ agents: [agent('main', failing(2))] })).toEqual([]);

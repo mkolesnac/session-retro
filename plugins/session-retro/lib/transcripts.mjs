@@ -5,6 +5,10 @@
  *
  *   <session>.jsonl                          the main thread of a session
  *   <session>/subagents/agent-<id>.jsonl     each subagent, at any depth
+ *   <session>/subagents/workflows/<run>/agent-<id>.jsonl
+ *                                            each agent a workflow run started (Claude
+ *                                            Code's Workflow tool); the run's journal.jsonl
+ *                                            beside them is not a transcript
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -25,6 +29,22 @@ export function sessionFiles(dirs) {
 /** Whether the session `id` has its main-thread transcript in one of `dirs`. */
 export function hasTranscript(dirs, id) {
   return dirs.some((dir) => existsSync(join(dir, `${id}.jsonl`)));
+}
+
+/**
+ * The subagent transcripts of one session (an entry of `sessionFiles`), its workflows'
+ * agents included: [{ path, id, workflow }], `workflow` the id of the run that started the
+ * agent, or null for a subagent the session or another subagent started.
+ */
+export function subagentFiles({ dir, id }) {
+  const root = join(dir, id, 'subagents');
+  const list = (folder, options) => (existsSync(folder) ? readdirSync(folder, options) : []);
+  const agentsIn = (folder, workflow) =>
+    list(folder)
+      .filter((f) => f.startsWith('agent-') && f.endsWith('.jsonl'))
+      .map((f) => ({ path: join(folder, f), id: basename(f, '.jsonl').slice('agent-'.length), workflow }));
+  const runs = list(join(root, 'workflows'), { withFileTypes: true }).filter((e) => e.isDirectory());
+  return [...agentsIn(root, null), ...runs.flatMap((e) => agentsIn(join(root, 'workflows', e.name), e.name))];
 }
 
 /** Every transcript, main threads and subagents: [{ path, session, agent }]. */

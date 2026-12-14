@@ -34,6 +34,8 @@
  *   <session>/subagents/agent-<id>.jsonl     each subagent, at any depth
  *   <session>/subagents/agent-<id>.meta.json agentType, description,
  *                                            parentAgentId, spawnDepth, model
+ *   <session>/subagents/workflows/<run>/     the same two files for each agent a workflow run
+ *                                            started (Claude Code's Workflow tool)
  *
  * Cost is reported in input-token equivalents (`COST_WEIGHTS` in sessionLib.mjs),
  * not dollars: it ranks agents and waste against each other, which is all a retro
@@ -71,16 +73,16 @@
  * an invalid settings file), 2 used wrongly (an unknown flag, a `--session` that is not an id).
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
 
 import { loadConfig } from '../../lib/config.mjs';
 import { RetroError } from '../../lib/errors.mjs';
 import { expandGlob } from '../../lib/glob.mjs';
 import { installedDispatchers } from '../../lib/plugins.mjs';
 import { projectRoots } from '../../lib/projectRoot.mjs';
-import { allTranscripts, readLines, sessionFiles as listSessionFiles } from '../../lib/transcripts.mjs';
+import { allTranscripts, readLines, sessionFiles as listSessionFiles, subagentFiles } from '../../lib/transcripts.mjs';
 import {
   briefOverlap,
   callKey,
@@ -158,24 +160,19 @@ function loadSession(sessionId) {
   const main = profileTranscript(readLines(session.path));
   agents.push({ id: 'main', label: 'main thread', depth: 0, parent: null, agentType: 'main', ...main });
 
-  const subDir = join(session.dir, session.id, 'subagents');
-  if (existsSync(subDir)) {
-    for (const f of readdirSync(subDir)) {
-      if (!f.endsWith('.jsonl')) continue;
-      const id = basename(f, '.jsonl').replace(/^agent-/, '');
-      const metaPath = join(subDir, f.replace(/\.jsonl$/, '.meta.json'));
-      const meta = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {};
-      const p = profileTranscript(readLines(join(subDir, f)));
-      agents.push({
-        id,
-        label: meta.description ?? id,
-        depth: meta.spawnDepth ?? 1,
-        parent: meta.parentAgentId ?? 'main',
-        agentType: meta.agentType ?? '?',
-        spawnToolUseId: meta.toolUseId ?? null,
-        ...p,
-      });
-    }
+  for (const { path, id, workflow } of subagentFiles(session)) {
+    const metaPath = path.replace(/\.jsonl$/, '.meta.json');
+    const meta = existsSync(metaPath) ? JSON.parse(readFileSync(metaPath, 'utf8')) : {};
+    agents.push({
+      id,
+      label: meta.description ?? id,
+      depth: meta.spawnDepth ?? 1,
+      parent: meta.parentAgentId ?? 'main',
+      agentType: meta.agentType ?? '?',
+      spawnToolUseId: meta.toolUseId ?? null,
+      ...(workflow ? { workflow } : {}),
+      ...profileTranscript(readLines(path)),
+    });
   }
 
   // What each subagent's final report cost its parent: the Agent call's result size.
@@ -372,7 +369,10 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
   say(`wall ${fmtDur(last - first)} · cost ${fmtK(total)} input-eq tokens · main ${pct(main.cost)} · subagents ${subs.length} (${pct(total - main.cost)})`);
   const byDepth = new Map();
   for (const a of subs) byDepth.set(a.depth, (byDepth.get(a.depth) ?? 0) + 1);
-  say(`subagents by depth: ${[...byDepth.entries()].sort().map(([d, n]) => `d${d}=${n}`).join(' ') || 'none'} · compactions ${agents.reduce((s, a) => s + a.compactions, 0)} · models ${[...new Set(agents.flatMap((a) => a.models))].join(', ')}`);
+  const inWorkflow = subs.filter((a) => a.workflow);
+  const runs = new Set(inWorkflow.map((a) => a.workflow)).size;
+  const fromWorkflows = inWorkflow.length ? ` · ${inWorkflow.length} of them started by ${runs} workflow run${runs === 1 ? '' : 's'}` : '';
+  say(`subagents by depth: ${[...byDepth.entries()].sort().map(([d, n]) => `d${d}=${n}`).join(' ') || 'none'}${fromWorkflows} · compactions ${agents.reduce((s, a) => s + a.compactions, 0)} · models ${[...new Set(agents.flatMap((a) => a.models))].join(', ')}`);
   const u = agents.reduce(
     (s, a) => {
       for (const k of Object.keys(s)) s[k] += a.usage[k];
@@ -397,8 +397,10 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
   // Same description spawned more than once — a rerun, or a stage fanned out with no partition.
   // Grouped on the exact description: numbered workers of one stage (T01...T19) are distinct
   // agents, and collapsing their digits would report a 19-worker fan-out as 19 reruns.
+  // A workflow's agents are left out: their label comes from its script, where a loop or a
+  // panel of judges gives several agents one label on purpose.
   const byDesc = new Map();
-  for (const a of subs) {
+  for (const a of subs.filter((s) => !s.workflow)) {
     const k = a.label.toLowerCase().trim();
     const g = byDesc.get(k) ?? { label: a.label, n: 0, cost: 0 };
     g.n++;
@@ -411,12 +413,15 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
     for (const g of reruns) say(`${String(g.n).padStart(3)}×  ${fmtK(g.cost).padStart(6)}  ${clip(g.label, 90)}`);
   }
 
-  // Siblings briefed near-identically: the usual start of overlapping verification.
+  // Siblings briefed near-identically: the usual start of overlapping verification. A workflow
+  // run's agents are siblings of each other only, so a large run does not push the agents the
+  // main thread started past the limit on a group's size.
   const siblings = new Map();
   for (const a of subs) {
-    const list = siblings.get(a.parent) ?? [];
+    const group = a.workflow ?? a.parent;
+    const list = siblings.get(group) ?? [];
     list.push(a);
-    siblings.set(a.parent, list);
+    siblings.set(group, list);
   }
   const pairs = [];
   for (const list of siblings.values()) {

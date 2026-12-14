@@ -61,8 +61,10 @@ export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
       out.push({ kind: 'repeated-fetch', text: `${r.agentCount} agents fetched the same ${r.kind === 'web-search' ? 'search' : 'source'} (${clip(r.key, 80)})` });
     }
   }
+  // A workflow's agents are left out: their label comes from its script, where a loop or a
+  // panel of judges gives several agents one label on purpose.
   const spawned = new Map();
-  for (const a of agents.slice(1)) {
+  for (const a of agents.slice(1).filter((s) => !s.workflow)) {
     const k = String(a.label ?? '').toLowerCase().trim();
     if (k) spawned.set(k, { label: spawned.get(k)?.label ?? a.label, n: (spawned.get(k)?.n ?? 0) + 1 });
   }

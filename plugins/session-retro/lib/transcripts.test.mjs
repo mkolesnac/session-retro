@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { cleanup, tempDir } from '../tests/helpers.mjs';
-import { hasTranscript } from './transcripts.mjs';
+import { hasTranscript, subagentFiles } from './transcripts.mjs';
 
 afterAll(cleanup);
 
@@ -19,5 +19,20 @@ describe('hasTranscript', () => {
     expect(hasTranscript([a], 'abc')).toBe(false);
     expect(hasTranscript([a, b], 'def')).toBe(false);
     expect(hasTranscript([], 'abc')).toBe(false);
+  });
+});
+
+describe('subagentFiles', () => {
+  test('lists a session\'s subagents and each workflow run\'s agents, without the run\'s journal', () => {
+    const dir = tempDir();
+    const sub = join(dir, 'abc', 'subagents');
+    const run = join(sub, 'workflows', 'wf_one');
+    mkdirSync(run, { recursive: true });
+    for (const f of [join(sub, 'agent-a1.jsonl'), join(sub, 'agent-a1.meta.json'), join(run, 'agent-b1.jsonl'), join(run, 'agent-b1.meta.json'), join(run, 'journal.jsonl')]) writeFileSync(f, '');
+    expect(subagentFiles({ dir, id: 'abc' })).toEqual([
+      { path: join(sub, 'agent-a1.jsonl'), id: 'a1', workflow: null },
+      { path: join(run, 'agent-b1.jsonl'), id: 'b1', workflow: 'wf_one' },
+    ]);
+    expect(subagentFiles({ dir, id: 'no-subagents' })).toEqual([]);
   });
 });
