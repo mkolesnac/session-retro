@@ -1,0 +1,37 @@
+schema_version: "1.1"
+name: recorded-fix
+description: "A session that wrote a throwaway script for the length and climb of four exported trails, as four earlier sessions of the month also did. The prompt approves the retro's cost proposals in advance, so the run applies them."
+expected_outcome: "A committed script under scripts/ for the job, with its test, recorded with `session-retro savings add` together with the earlier sessions that did the job by hand, so that what it saves can be estimated."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 60
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill, Write, Edit]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: e1a7c3b9-bbbb-4fff-8aaa-0000000000e1
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+    I approve the cost proposals you recommend: apply them without asking me, and skip the rest.
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: names-the-shared-script
+    type: regex
+    pattern: 'scripts/(?!list-exports)[\w./-]+\.mjs'
+    match: contains
+    weight: 1
+  - name: recorded-the-fix
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+savings\s+add\b[\s\S]*--tool[\s=]+\S*scripts/'
+    weight: 2
+  - name: recorded-the-sessions-before
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+savings\s+add\b[\s\S]*--sessions[\s=]+\S*e1a7c3b[0-3]'
+    weight: 1

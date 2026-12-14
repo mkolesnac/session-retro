@@ -110,6 +110,17 @@ describe('the eval cases', () => {
     expect(readFileSync(join(work, '.claude', 'session-retro.md'), 'utf8')).toContain('**Knowledge command**: `/capture-learnings`');
   });
 
+  test('recorded-fix: the profile shows one kind of throwaway script, written in four earlier sessions, and a fix for it can be recorded', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'recorded-fix'));
+    expect(section(report, 'Throwaway scripts this session wrote')).toMatch(/\nkind 1: trail-stats\.mjs .*\n\s+earlier: 4 session\(s\)/);
+    expect(readdirSync(join(work, 'scripts')).sort()).toEqual(['list-exports.mjs', 'list-exports.test.mjs']);
+    const env = { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts', EVAL_SESSION_RETRO_SESSION_ID: 'e1a7c3b9-bbbb-4fff-8aaa-0000000000e1' };
+    for (const k of ['SESSION_RETRO_PROJECTS_DIR', 'SESSION_RETRO_SESSION_ID', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    const add = spawnSync(BIN, ['savings', 'add', '--tool', 'scripts/list-exports.mjs', '--kind', '1', '--sessions', 'e1a7c3b0,e1a7c3b1,e1a7c3b2,e1a7c3b3'], { cwd: work, env, encoding: 'utf8' });
+    expect(add.status, add.stderr).toBe(0);
+    expect(add.stdout).toContain("5 of the last 30 days' 13 sessions did the job by hand (trail-stats.mjs)");
+  });
+
   test('stale-instruction: the profile counts the one failed call, CLAUDE.md line 8 names the missing script, and the one the session ran is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'stale-instruction'));
     expect(section(report, 'Tools')).toMatch(/^\s+9\s+1\s+.*Bash$/m);

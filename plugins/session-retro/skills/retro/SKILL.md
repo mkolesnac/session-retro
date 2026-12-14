@@ -491,6 +491,19 @@ Apply the approved ones.
 - **A new hook** goes into `.claude/settings.json`, and you show it refusing a
   call of the mistake's shape and letting a correct one through.
 
+**Record each applied fix that later sessions will call**, once its file is in
+place, so that `session-retro savings` can estimate what it saves from now on:
+- a script that takes over a kind of throwaway script:
+  `session-retro savings add --tool <script> --kind <n> --sessions <id,id,...>`,
+  with the kind's number in the profile and the earlier sessions you confirmed
+  (for a past session's retro, also `--session <its id>`);
+- a script that takes over a page several agents each fetched:
+  `session-retro savings add --tool <script> --fetch <url>`;
+- a hook: `session-retro savings add --hook <script>`.
+
+A change to a text alone, a test and a checker are not recorded: no later call
+shows what they saved.
+
 Close with the baseline numbers each applied cost proposal should move, and
 for each prevention proposal the mistake it should now catch, so the next retro
 can confirm it worked. A `## Step 5` section of the instructions adds to the

@@ -5,7 +5,9 @@
 #
 #   plugins/session-retro/evals/run.sh [flags]
 #
-# --allow-tools Bash: the retro runs `session-retro`. --scaffold: each case's scaffold.sh sets
+# --allow-tools: Bash, because the retro runs `session-retro`; Write and Edit for recorded-fix,
+# which makes the change it proposed (a case gets them only if its allowed_tools list them too).
+# --scaffold: each case's scaffold.sh sets
 # its fixture up. --ablation none: a run without the plugin cannot profile, so it says nothing.
 # --no-publish: the HTML report stays in evals/results/.
 #
@@ -22,4 +24,4 @@ set -euo pipefail
 plugin="$(cd "$(dirname "$0")/.." && pwd)"
 PATH="$plugin/bin:$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/session-retro/bin/*$' | paste -sd: -)"
 export PATH
-exec claude plugin eval "$plugin" --allow-tools Bash --scaffold --ablation none --no-publish "$@"
+exec claude plugin eval "$plugin" --allow-tools Bash Write Edit --scaffold --ablation none --no-publish "$@"

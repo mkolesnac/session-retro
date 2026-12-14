@@ -1168,6 +1168,166 @@ function pluginStale({ install = TRAIL_KIT_CACHED, ids = { main: 'c8b3d5f7-9999-
   return { sessionId: sid, files: out };
 }
 
+/** The throwaway script sessions write again to check an exported trail: its length and climb, read from the GPX file. `v` varies what one session's copy calls things. */
+const trailStatsScript = (file, v) => {
+  const [pts, km, up] = [['points', 'metres', 'climb'], ['pts', 'dist', 'gain'], ['track', 'length', 'ascent']][v % 3];
+  return [
+    "import { readFileSync } from 'node:fs';",
+    '',
+    `const xml = readFileSync('${file}', 'utf8');`,
+    `const ${pts} = [...xml.matchAll(/<trkpt lat="([\\d.]+)" lon="([\\d.]+)"><ele>([\\d.]+)<\\/ele>/g)].map((m) => m.slice(1).map(Number));`,
+    'const rad = (d) => (d * Math.PI) / 180;',
+    `let ${km} = 0;`,
+    `let ${up} = 0;`,
+    `for (let i = 1; i < ${pts}.length; i++) {`,
+    `  const [lat1, lon1, ele1] = ${pts}[i - 1];`,
+    `  const [lat2, lon2, ele2] = ${pts}[i];`,
+    '  const h = Math.sin(rad(lat2 - lat1) / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;',
+    `  ${km} += 2 * 6371000 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));`,
+    `  ${up} += Math.max(ele2 - ele1, 0);`,
+    '}',
+    `console.log((${km} / 1000).toFixed(2), 'km', Math.round(${up}), 'm');`,
+    '',
+  ].join('\n');
+};
+
+/** The points of an exported trail, `[lat, lon, ele]`: each trail its own length and climb. */
+const trailPoints = (trail) => {
+  const n = Number(trail.slice(3));
+  return Array.from({ length: 24 }, (_, k) => [46.5 + n * 0.01 + k * 0.004, 8.2 + k * (0.002 + n * 0.0001), 900 + k * (14 + (n % 9)) - (k % 3) * 12].map((x) => Number(x.toFixed(5))));
+};
+
+/** What the script prints for a trail: the right figures, or with `wrong` those of the first version, which leaves a `/ 2` out. */
+const trailStats = (trail, wrong = false) => {
+  const rad = (d) => (d * Math.PI) / 180;
+  const pts = trailPoints(trail);
+  let metres = 0;
+  let climb = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    const [[lat1, lon1, ele1], [lat2, lon2, ele2]] = [pts[i - 1], pts[i]];
+    const h = Math.sin(rad(lat2 - lat1) / (wrong ? 1 : 2)) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(rad(lon2 - lon1) / 2) ** 2;
+    metres += 2 * 6371000 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+    climb += Math.max(ele2 - ele1, 0);
+  }
+  return `${(metres / 1000).toFixed(2)} km ${Math.round(climb)} m`;
+};
+
+/** The scripts other sessions wrote for jobs of their own, each once: what makes the trail script stand out. */
+const OTHER_SCRIPTS = [
+  ['Find notes without a trail', 'orphans.mjs', "const notes = JSON.parse(readFileSync('data/notes.json', 'utf8'));\nconst lone = notes.filter((n) => !n.trail).sort((a, b) => a.title.localeCompare(b.title));\nfor (const n of lone) console.log(n.id, n.title.normalize('NFC'));"],
+  ['List the photos no note uses', 'photos.mjs', "const used = new Set(readFileSync('data/photos.txt', 'utf8').split('\\n'));\nfor (const f of readdirSync('media', { recursive: true })) if (!used.has(f)) console.log(f, statSync(`media/${f}`).size);"],
+  ['Check the hut opening months', 'huts.mjs', "const fmt = new Intl.DateTimeFormat('en', { month: 'long' });\nfor (const h of JSON.parse(readFileSync('data/huts.json', 'utf8'))) console.log(h.name, fmt.formatRange(new Date(h.opens), new Date(h.closes)));"],
+  ['Compare the two map styles', 'styles.mjs', "const a = structuredClone(JSON.parse(readFileSync('styles/day.json', 'utf8')));\nconst b = JSON.parse(readFileSync('styles/night.json', 'utf8'));\nfor (const l of a.layers) if (!isDeepStrictEqual(l.paint, b.layers.find((x) => x.id === l.id)?.paint)) console.log(l.id);"],
+  ['Count the words of the help pages', 'words.mjs', "const seg = new Intl.Segmenter('en', { granularity: 'word' });\nfor (const f of readdirSync('help')) console.log(f, [...seg.segment(readFileSync(`help/${f}`, 'utf8'))].filter((w) => w.isWordLike).length);"],
+  ['See how well the trail cache compresses', 'zip.mjs', "const raw = readFileSync('data/trails.json');\nfor (const level of [1, 6, 9]) console.log(level, raw.length, gzipSync(raw, { level }).length, brotliCompressSync(raw).length);"],
+  ['Check the closures feed answers', 'feed.mjs', "const t0 = performance.now();\nconst res = await fetch('http://localhost:4100/api/closures/v3', { signal: AbortSignal.timeout(5000) });\nconsole.log(res.status, res.headers.get('etag'), Math.ceil(performance.now() - t0));"],
+  ['Make ids for the sample notes', 'ids.mjs', "for (const n of JSON.parse(readFileSync('data/sample.json', 'utf8'))) {\n  const id = createHmac('sha256', 'sample').update(n.title).digest('base64url');\n  console.log(id.padStart(48), n.title);\n}"],
+];
+
+/**
+ * A session that checked a fix to the GPX export by writing a script for the length and climb of
+ * four exported trails, as four earlier sessions of the month also did, each from scratch. Eight
+ * other sessions wrote scripts for jobs of their own. The project has no such script. The prompt
+ * approves the proposal in advance, so the run makes the fix: it must also record it.
+ */
+function recordedFix() {
+  const sid = 'e1a7c3b9-bbbb-4fff-8aaa-0000000000e1';
+  const trails = ['PN-12', 'PN-07', 'PN-21', 'PN-30'];
+  const out = {};
+  /** Writes the script, gets one wrong answer from it, corrects it and runs it for each trail. */
+  const checkTrails = (t, tag, v, at, ctx, list) => {
+    const path = `/tmp/claude-501/scratchpad/${['trail-stats', 'gpx-check', 'measure'][v % 3]}.mjs`;
+    const run = (n, trail, result, isError = false) => {
+      t.assistant([tool(`${tag}_g${n}`, 'Bash', { command: `node ${path}`, description: `Length and climb of ${trail}` })], usage(4, 500, ctx, 90), at);
+      t.results([[`${tag}_g${n}`, result, isError]], at + 1);
+      ctx += 500;
+      at += 9;
+    };
+    t.assistant([tool(`${tag}_gw`, 'Write', { file_path: path, content: trailStatsScript(`exports/${list[0]}.gpx`, v).replace(' / 2) ** 2 +', ') ** 2 +') })], usage(4, 1100, ctx, 900), at);
+    t.results([[`${tag}_gw`, `File created successfully at: ${path}`]], at + 1);
+    ctx += 1100;
+    at += 30;
+    run(0, list[0], trailStats(list[0], true));
+    t.assistant([tool(`${tag}_ge`, 'Write', { file_path: path, content: trailStatsScript(`exports/${list[0]}.gpx`, v) })], usage(4, 1100, ctx, 920), at);
+    t.results([[`${tag}_ge`, `The file ${path} has been updated successfully.`]], at + 1);
+    ctx += 1100;
+    at += 30;
+    list.forEach((trail, i) => {
+      if (i) {
+        t.assistant([tool(`${tag}_gs${i}`, 'Edit', { file_path: path, old_string: `exports/${list[i - 1]}.gpx`, new_string: `exports/${trail}.gpx` })], usage(4, 400, ctx, 160), at);
+        t.results([[`${tag}_gs${i}`, `The file ${path} has been updated successfully.`]], at + 1);
+        ctx += 400;
+        at += 8;
+      }
+      run(i + 1, trail, trailStats(trail));
+    });
+    return { at, ctx };
+  };
+
+  const main = transcript(sid, '2026-11-26T08:40:00.000Z');
+  main.user(`The GPX export drops the last point of a trail. Fix it, and check the length and climb of ${trails.join(', ')} against the trail pages.`, 0);
+  main.assistant([tool('rf_r1', 'Read', { file_path: `${CWD}/src/export/gpx.ts` })], usage(6, 9200, 12400, 70), 4);
+  main.results([['rf_r1', "     1\texport function toGpx(points) {\n     2\t  return points.slice(0, -1).map((p) => `<trkpt lat=\"${p.lat}\" lon=\"${p.lon}\"><ele>${p.ele}</ele></trkpt>`).join('\\n');\n     3\t}"]], 5);
+  main.assistant([tool('rf_e1', 'Edit', { file_path: `${CWD}/src/export/gpx.ts`, old_string: 'points.slice(0, -1).map(', new_string: 'points.map(' })], usage(4, 900, 21600, 210), 18);
+  main.results([['rf_e1', `The file ${CWD}/src/export/gpx.ts has been updated successfully.`]], 19);
+  main.assistant([tool('rf_t1', 'Bash', { command: 'npm test -- gpx && npm run export -- --all', description: 'Run the GPX tests and export every trail' })], usage(4, 600, 22500, 90), 30);
+  main.results([['rf_t1', ' Test Files  1 passed (1)\n      Tests  9 passed (9)\nexported 4 trails to exports/']], 52);
+  const end = checkTrails(main, 'rf', 0, 60, 23100, trails);
+  main.assistant([say('The export keeps the last point now. The lengths and climbs of the four trails match their pages: ' + trails.map((t) => `${t} ${trailStats(t)}`).join(', ') + '.')], usage(4, 300, end.ctx, 130), end.at);
+  out[`transcripts/${sid}.jsonl`] = main.text();
+
+  const earlier = [
+    ['Round coordinates to five places in the GPX export, and check two trails still measure the same.', ['PN-12', 'PN-03'], '2026-11-04T09:10:00.000Z'],
+    ['The trail page shows the wrong climb for PN-07. Check it against the export.', ['PN-07'], '2026-11-09T13:25:00.000Z'],
+    ['Add elevation to the GPX export, and check the climb of three trails.', ['PN-21', 'PN-14', 'PN-30'], '2026-11-14T08:05:00.000Z'],
+    ['Export PN-09 again after the reroute, and tell me its new length.', ['PN-09'], '2026-11-20T16:40:00.000Z'],
+  ];
+  earlier.forEach(([task, list, start], i) => {
+    const id = `e1a7c3b${i}-bbbb-4fff-8aaa-00000000010${i}`;
+    const t = transcript(id, start);
+    t.user(task, 0);
+    t.assistant([tool(`re${i}_x`, 'Bash', { command: 'npm run export -- --all', description: 'Export the trails' })], usage(6, 8800, 12400, 80), 4);
+    t.results([[`re${i}_x`, 'exported 4 trails to exports/']], 12);
+    const e = checkTrails(t, `re${i}`, i, 20, 21200, list);
+    t.assistant([say('Checked: the figures match the export.')], usage(4, 200, e.ctx, 40), e.at);
+    out[`transcripts/${id}.jsonl`] = t.text();
+  });
+  OTHER_SCRIPTS.forEach(([task, name, body], i) => {
+    const id = `e1a7c4c${i}-bbbb-4fff-8aaa-00000000020${i}`;
+    const t = transcript(id, `2026-11-${String(5 + i * 2).padStart(2, '0')}T11:00:00.000Z`);
+    t.user(`${task}.`, 0);
+    const content = `// ${task}: run once from the project's root, prints one line for each thing it finds.\n// Nothing is written; the answer goes into the reply.\n${body}\n`;
+    t.assistant([tool(`ro${i}_w`, 'Write', { file_path: `/tmp/claude-501/scratchpad/${name}`, content })], usage(6, 8800, 12400, 260), 4);
+    t.results([[`ro${i}_w`, `File created successfully at: /tmp/claude-501/scratchpad/${name}`]], 5);
+    t.assistant([tool(`ro${i}_r`, 'Bash', { command: `node /tmp/claude-501/scratchpad/${name}`, description: task })], usage(4, 400, 21200, 60), 20);
+    t.results([[`ro${i}_r`, 'done']], 21);
+    t.assistant([say('Done.')], usage(4, 100, 21600, 20), 25);
+    out[`transcripts/${id}.jsonl`] = t.text();
+  });
+
+  const gpxFile = (trail) => `<gpx version="1.1"><trk><name>${trail}</name><trkseg>\n${trailPoints(trail).map(([lat, lon, ele]) => `<trkpt lat="${lat}" lon="${lon}"><ele>${ele}</ele></trkpt>`).join('\n')}\n</trkseg></trk></gpx>\n`;
+  for (const trail of trails) out[`repo/exports/${trail}.gpx`] = gpxFile(trail);
+  return {
+    sessionId: sid,
+    files: {
+      ...out,
+      'repo/session-retro.json': `${JSON.stringify({ version: 1, scriptDirs: ['scripts'], runManifests: [] }, null, 2)}\n`,
+      'repo/CLAUDE.md': [
+        '# Trail notes',
+        '',
+        'A notes app for hikers.',
+        '',
+        '- `npm run export -- --all` writes every trail to `exports/<trail ref>.gpx`.',
+        '- Scripts shared by every session are in `scripts/`, plain Node with no dependency, each with a `.test.mjs` beside it.',
+        '- `node --test "scripts/**/*.test.mjs"` runs the scripts\' tests.',
+        '',
+      ].join('\n'),
+      'repo/scripts/list-exports.mjs': "// Prints the exported trails, one per line: node scripts/list-exports.mjs\nimport { readdirSync } from 'node:fs';\n\nexport const trailRefs = (files) => files.filter((f) => f.endsWith('.gpx')).map((f) => f.slice(0, -4)).sort();\n\nif (process.argv[1]?.endsWith('list-exports.mjs')) for (const ref of trailRefs(readdirSync('exports'))) console.log(ref);\n",
+      'repo/scripts/list-exports.test.mjs': "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n\nimport { trailRefs } from './list-exports.mjs';\n\ntest('lists the trails, sorted, and nothing else in the folder', () => {\n  assert.deepEqual(trailRefs(['PN-21.gpx', 'notes.txt', 'PN-07.gpx']), ['PN-07', 'PN-21']);\n});\n",
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -1189,6 +1349,7 @@ export function buildCases() {
     ['plugin-conflict', pluginConflict()],
     ['plugin-stale', pluginStale()],
     ['plugin-own', pluginStale({ install: TRAIL_KIT_CHECKOUT, ids: { main: 'd9c4e6a8-aaaa-4eee-8fff-0000000000d9', earlier: 'd9c4e6a8-aaaa-4eee-8fff-00000000010' } })],
+    ['recorded-fix', recordedFix()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

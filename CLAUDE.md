@@ -94,7 +94,10 @@ owns them.
   seven earlier ones failed on it: propose a change the project owns and draft the fix for
   the plugin's repository, never edit the installed copy), `plugin-own` (the `plugin-stale`
   sessions with the plugin run in place from a local checkout of its repository, a
-  directory marketplace, which no update replaces: propose the fix in the checkout's file). A
+  directory marketplace, which no update replaces: propose the fix in the checkout's file),
+  `recorded-fix` (the session and four earlier ones each wrote a script for one job, and the
+  prompt approves the proposals: make the shared script, and record it with
+  `session-retro savings add` and the sessions that did the job by hand). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
