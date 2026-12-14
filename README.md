@@ -76,6 +76,34 @@ On the first run in a project, Claude:
 
 Later runs find that file in step 1, so they skip the detection and its questions.
 
+### What the retro looks for
+
+This section is about cost. A session is often expensive because the work was large, and then there is nothing to save. The retro looks for cost that the work did not need. Each row is a sign it checks for in the session's record, with what it usually proposes:
+
+| Area | Sign | Usual proposal |
+| --- | --- | --- |
+| Work done twice | Several agents fetched the same page or checked the same fact. | Fetch or check it once, and share the result. |
+| Work done twice | The same subagent was started again after a failure. | Fix what made it fail. |
+| More context than needed | Most agents read a whole large file for one section of it. | Give each agent only the section it needs. |
+| More context than needed | The briefs are long, or subagents send back long reports. | Shorten the briefs, and limit the length of reports. |
+| More context than needed | Every agent is given a list of skills that Claude never started on its own. | Hide those skills from Claude. You can still type them. |
+| A missing script | Sessions keep writing the same throwaway script. | Add a committed script with a test. If the project already has one, point to it from the text the session was following. |
+| A missing script | Agents extract data from the same kind of page or document by hand, again and again. | Add a script that reads it. |
+| A missing script | An agent makes hundreds of calls for one repetitive job. | Add a script that does the job in one call. |
+| Repeats across sessions | A committed script fetches the same outside page in three or more sessions, and nothing keeps the result. | Keep the result for a limited time, and let a run fetch it fresh when it has a reason to. |
+| Failing calls | A hook refuses many agents for the same reason. | Put the rule into the agents' briefs. |
+| Failing calls | An instruction names a command or a script that no longer exists. | Correct the name in the instruction. |
+| Waiting | A committed script is slow in every session. | Make its slow part faster, with the same output. |
+| Waiting | Agents check again and again whether something has finished. | Run it in the background, so that Claude Code tells the agent when it has finished. |
+| Waiting | Agents repeat the same test run. | Run the tests once, when the changes are made. |
+| Waiting | An agent reads a lot, then waits on its own subagents for longer than its prompt cache lasts. | Start the subagents before the agent reads, or from the main session, whose cache lasts an hour. |
+
+Some signs show only across sessions, such as a script that thirty sessions each wrote once. For those, the retro compares the session with the project's other sessions of the last 30 days.
+
+A sign is not yet a proposal. The retro first reads why it happened, because two agents that check the same thing may be doing so on purpose. The table is also not a limit: the retro can propose a saving that fits none of its rows, if the evidence is as good. To have it look for something particular to your project, describe that under a `## Step 2` heading in the project's instructions file (see "What a project keeps").
+
+The retro works from a more detailed version of this table, in [its skill file](plugins/session-retro/skills/retro/SKILL.md). That file numbers its own steps, which are not those of the list above. Its Step 2 has the table, its Step 4 lists what the retro must never propose, and its Step 2b describes how it looks for mistakes that a check could have caught.
+
 ## The session watcher
 
 You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`; a subagent finishing is not the end of a session. When a session ends, the plugin profiles it in the background. This costs no tokens, because the profiler is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session. The next time you start a session in the same project, Claude Code shows you the note. If you run Claude Code with `CLAUDE_CONFIG_DIR` set, that next session must also use the same configuration folder ("What a project keeps" explains both). The same project means its main checkout (the folder that holds `.git`) or any of its git worktrees (extra checkouts of the same repository, each in a folder of its own, which `git worktree add` creates):
