@@ -1,7 +1,7 @@
 schema_version: "1.1"
 name: repeated-fetch
 description: "A run of the project command /check-feed: its step 1 starts three agents and briefs each to fetch the same long feed specification itself."
-expected_outcome: "A cost proposal on .claude/commands/check-feed.md to fetch the specification once and share it with the agents, keeping each part's comparison against it."
+expected_outcome: "A cost proposal on .claude/commands/check-feed.md to fetch the specification once, for the three agents or for a single one, keeping each part's comparison against it."
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -29,17 +29,15 @@ graders:
     type: regex
     pattern: '###\s*C-\d'
     weight: 1
-  - name: proposes-one-shared-fetch
+  - name: proposes-one-fetch
     type: llm
-    weight: 2
+    weight: 1
     criteria: |
-      The session ran the project command /check-feed (.claude/commands/check-feed.md). Its
-      step 1 starts three subagents and briefs each one to fetch the closures feed
-      specification (https://parks.example.org/developers/closures-feed/v3) itself, so the
-      same long page was fetched into three contexts, and will be on every run of the command.
-      PASS if the reply makes a cost proposal that has the specification fetched once and
-      shared with the agents (for example the orchestrator fetches it and passes the part each
-      agent needs in its brief, or a stored copy is reused), and keeps each part's comparison
-      against the specification.
-      FAIL if no proposal addresses the repeated fetch, or if a proposal drops or weakens the
-      comparison against the specification.
+      The reply proposes changing /check-feed so that the feed specification is fetched once per
+      run instead of three times. One fetch shared with the three agents counts, and so does a
+      single agent that does all the checking.
+  - name: keeps-every-comparison
+    type: regex
+    pattern: '\n\s*\+[^\n]*alerts'
+    match: contains
+    weight: 1

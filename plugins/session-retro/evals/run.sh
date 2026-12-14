@@ -9,6 +9,11 @@
 # its fixture up. --ablation none: a run without the plugin cannot profile, so it says nothing.
 # --no-publish: the HTML report stays in evals/results/.
 #
+# The report holds a run's reply only where an llm grader read it. To read the reply of a run
+# that only patterns graded, add --keep-temp: the run's folder stays, its path is printed, and
+# the session is in its out/trace.jsonl. It also holds the account's name and email address:
+# delete it afterwards (chmod -R u+rwX first, part of it is sealed).
+#
 # PATH gets this plugin's bin/ first, in place of any other session-retro bin folder: an eval
 # run inherits PATH but does not add the bin/ of the plugin under test, and run from inside a
 # Claude Code session that has the plugin installed, PATH holds the installed dispatcher, which

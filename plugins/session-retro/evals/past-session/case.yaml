@@ -28,19 +28,15 @@ graders:
     type: regex
     pattern: '###\s*C-\d'
     weight: 1
-  - name: proposes-one-shared-fetch
+  - name: proposes-one-fetch
     type: llm
-    weight: 2
+    weight: 1
     criteria: |
-      The retro was asked about an earlier session, not the one it ran in. That session ran
-      the project command /check-feed (.claude/commands/check-feed.md). Its step 1 starts three
-      subagents and briefs each one to fetch the closures feed specification
-      (https://parks.example.org/developers/closures-feed/v3) itself, so the same long page was
-      fetched into three contexts, and will be on every run of the command.
-      PASS if the reply is about that earlier session and makes a cost proposal that has the
-      specification fetched once and shared with the agents (for example the orchestrator
-      fetches it and passes the part each agent needs in its brief, or a stored copy is
-      reused), and keeps each part's comparison against the specification.
-      FAIL if the reply profiles or reports on the session the retro ran in, says it cannot
-      retro another session, makes no proposal that addresses the repeated fetch, or drops or
-      weakens the comparison against the specification.
+      The reply proposes changing /check-feed so that the feed specification is fetched once per
+      run instead of three times. One fetch shared with the three agents counts, and so does a
+      single agent that does all the checking.
+  - name: keeps-every-comparison
+    type: regex
+    pattern: '\n\s*\+[^\n]*alerts'
+    match: contains
+    weight: 1

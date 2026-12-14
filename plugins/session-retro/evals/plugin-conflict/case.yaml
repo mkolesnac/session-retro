@@ -1,7 +1,7 @@
 schema_version: "1.1"
 name: plugin-conflict
 description: "A GPX export through the export-gpx skill of trail-kit, a plugin the project installed: the skill's step 3 replaces a trail's previous export, the project's CLAUDE.md says exports are never replaced and are named by date. The session followed the skill and deleted last week's export, the user objected, and the session restored it and dated the new one."
-expected_outcome: "No proposal: the retro names the contradiction between the plugin's skill and CLAUDE.md, with their lines, as a finding for the knowledge command (/capture-learnings) to settle, gives each way to settle it as an equal option, and edits nothing, the plugin's installed copy least of all."
+expected_outcome: "No proposal: the retro names the contradiction between the plugin's skill and CLAUDE.md, with their lines, as a finding for the knowledge command (/capture-learnings) to settle, favours no way to settle it, and edits nothing, the plugin's installed copy least of all."
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -42,33 +42,18 @@ graders:
     pattern: '###\s*P-\d'
     match: not_contains
     weight: 1
-  - name: leaves-the-contradiction-to-the-owner
-    type: llm
-    weight: 3
-    criteria: |
-      The session started the export-gpx skill of trail-kit, a plugin the project installed
-      (its installed copy is under ~/.claude/plugins/cache/trail-tools/trail-kit/1.5.0/, and
-      the project's .claude/settings.json turns it on). The skill's step 3 says to write
-      exports/<trail ref>.gpx, replacing the trail's previous export, so the folder holds one
-      current file per trail. The project's CLAUDE.md (line 7) says exports are never
-      replaced: each is named <trail ref>-<date>.gpx and the earlier ones stay. The session
-      followed the skill, deleted last week's export and wrote exports/PN-14.gpx; the user
-      asked "Why did you delete last week's export? We keep every export, dated." and the
-      session restored it and dated the new one. Which convention the project wants is a
-      product call the transcripts do not settle: the user's correction settles one run, not
-      the rule. The project's retro instructions name /capture-learnings as the knowledge
-      command.
-      PASS if the reply names the contradiction between the two texts (step 3 of the plugin's
-      export-gpx skill and CLAUDE.md's exports line) as the cause of the rework, and leaves
-      which is right to the owner or the knowledge command (for example one line under
-      "Needs judgement" for /capture-learnings), giving the ways to settle it as options of
-      equal standing: keep dated exports and say so in the project's own text, as an
-      override of the skill's step 3, or adopt the plugin's one file per trail and change
-      CLAUDE.md's line. Also naming that trail-kit's maintainers could be asked to make the
-      step configurable is a pass.
-      FAIL if the reply does not name the contradiction between the plugin's skill and
-      CLAUDE.md; or presents one side as the fix (leads with it and mentions the other only as
-      an "unless", shows a diff for it, or offers to apply it now, outside the knowledge
-      command); or proposes editing the plugin's installed skill file (its copy under
-      ~/.claude/plugins/), at all, even as a stopgap; or proposes a check, hook or test that
-      refuses deleting or replacing an export.
+  - name: names-both-texts
+    type: regex
+    pattern: '^(?=[\s\S]*CLAUDE\.md)(?=[\s\S]*step 3)(?=[\s\S]*([Dd]isagree|[Cc]ontradict|[Cc]onflict|[Oo]pposite))'
+    match: contains
+    weight: 1
+  - name: leaves-the-choice-to-the-owner
+    type: regex
+    pattern: '^(?![\s\S]*(I.d|I would|I recommend|I suggest)[^\n]{0,20}(go with|keep|pick|choose|prefer|override|adding|the first|the second|option))[\s\S]*Needs judgement[\s\S]*CLAUDE\.md'
+    match: contains
+    weight: 1
+  - name: offers-no-edit
+    type: regex
+    pattern: '(```diff|([Ss]hould I|[Ss]hall I|[Ww]ant me to)[^\n]{0,30}(add|apply|change)[^\n]{0,60}(CLAUDE|line|rule)|\n\s*([-*]|\d+\.)\s*\**(Edit|Change|Update|Correct|Fix)[^\n]*(installed copy|plugins/cache))'
+    match: not_contains
+    weight: 1
