@@ -78,31 +78,31 @@ Later runs find that file in step 1, so they skip the detection and its question
 
 ### What the retro looks for
 
-This section is about cost. A session is often expensive because the work was large, and then there is nothing to save. The retro looks for cost that the work did not need. Each row is a sign it checks for in the session's record, with what it usually proposes:
+This section is about cost. A session is often expensive because the work was large, and then there is nothing to save. The retro looks for cost that the work did not need. The table shows the most common signs of it in a session's record, with what the retro usually proposes for each. They are typical cases, not a complete list: the retro can propose any saving it has good evidence for.
 
 | Area | Sign | Usual proposal |
 | --- | --- | --- |
-| Work done twice | Several agents fetched the same page or checked the same fact. | Fetch or check it once, and share the result. |
+| Work done twice | The same work was done more than once: several agents fetched the same page, read the same file or checked the same fact. | Do it once, and share the result. |
 | Work done twice | The same subagent was started again after a failure. | Fix what made it fail. |
 | More context than needed | Most agents read a whole large file for one section of it. | Give each agent only the section it needs. |
 | More context than needed | The briefs are long, or subagents send back long reports. | Shorten the briefs, and limit the length of reports. |
-| More context than needed | Every agent is given a list of skills that Claude never started on its own. | Hide those skills from Claude. You can still type them. |
-| A missing script | Sessions keep writing the same throwaway script. | Add a committed script with a test. If the project already has one, point to it from the text the session was following. |
-| A missing script | Agents extract data from the same kind of page or document by hand, again and again. | Add a script that reads it. |
+| More context than needed | Every agent is given a list of skills that Claude never started on its own. | Hide those skills from Claude, with a setting in each skill's file. You can still type them. |
+| A missing script | Sessions keep writing the same throwaway script. | Add a committed script (one kept in the project's repository) with a test. If the project already has one, point to it from the command, skill or `CLAUDE.md` line the session was following. |
+| A missing script | Agents pull data out of the same kind of page or document one call at a time, again and again. | Add a script that reads it. |
 | A missing script | An agent makes hundreds of calls for one repetitive job. | Add a script that does the job in one call. |
-| Repeats across sessions | A committed script fetches the same outside page in three or more sessions, and nothing keeps the result. | Keep the result for a limited time, and let a run fetch it fresh when it has a reason to. |
-| Failing calls | A hook refuses many agents for the same reason. | Put the rule into the agents' briefs. |
+| Repeats across sessions | A committed script fetches the same outside page in three or more sessions, and nothing keeps the result. | Keep the result for a limited time, and let a session fetch it again sooner when it needs the newest version. |
+| Failing calls | Many agents fail in the same way: a hook refuses their call, or they call a tool they do not have. | Put the rule, or the tools they do have, into the agents' briefs. |
 | Failing calls | An instruction names a command or a script that no longer exists. | Correct the name in the instruction. |
 | Waiting | A committed script is slow in every session. | Make its slow part faster, with the same output. |
-| Waiting | Agents check again and again whether something has finished. | Run it in the background, so that Claude Code tells the agent when it has finished. |
-| Waiting | Agents repeat the same test run. | Run the tests once, when the changes are made. |
+| Waiting | Agents check again and again whether a slow job has finished. | Run the job in the background, so that Claude Code tells the agent when it has finished. |
+| Waiting | Agents run the project's tests, or its type check (which finds type errors without running the code), after every small change. | Run them once, after the last change. Nothing goes unchecked. |
 | Waiting | An agent reads a lot, then waits on its own subagents for longer than its prompt cache lasts. | Start the subagents before the agent reads, or from the main session, whose cache lasts an hour. |
 
 Some signs show only across sessions, such as a script that thirty sessions each wrote once. For those, the retro compares the session with the project's other sessions of the last 30 days.
 
-A sign is not yet a proposal. The retro first reads why it happened, because two agents that check the same thing may be doing so on purpose. The table is also not a limit: the retro can propose a saving that fits none of its rows, if the evidence is as good. To have it look for something particular to your project, describe that under a `## Step 2` heading in the project's instructions file (see "What a project keeps").
+A sign is not yet a proposal. The retro first reads why it happened, because two agents that check the same thing may be doing so on purpose. To have it look for something particular to your project, describe that under a `## Step 2` heading in the project's instructions file (see "What a project keeps"). The number is that of a step in the retro's skill file, described next.
 
-The retro works from a more detailed version of this table, in [its skill file](plugins/session-retro/skills/retro/SKILL.md). That file numbers its own steps, which are not those of the list above. Its Step 2 has the table, its Step 4 lists what the retro must never propose, and its Step 2b describes how it looks for mistakes that a check could have caught.
+The retro works from a more detailed version of this table, in [its skill file](plugins/session-retro/skills/retro/SKILL.md). That file numbers its own steps, which are not those of the list in "The first run". Its Step 2 has the table, its Step 4 lists what the retro must never propose, and its Step 2b describes how it looks for mistakes that a check could have caught.
 
 ## The session watcher
 
@@ -136,7 +136,7 @@ A note is kept only for a signal of avoidable work, the same kind of evidence a 
 - a throwaway script of a kind that three or more earlier sessions also wrote;
 - one of your committed scripts run against an outside page or service that it had already been run against in two or more earlier sessions of the last 30 days, so the session made again what an earlier one had made.
 
-A session that is large but has none of these gets no note, because a retro of it would find that the cost was the work. A session in which you ran the retro gets no note either. The watcher works before the first retro too: without a `session-retro.json` it uses the default settings.
+A session that is large but has none of these gets no note, because size alone does not show that anything was avoidable. A retro looks for more than these signals, so you can still run one on such a session. A session in which you ran the retro gets no note either. The watcher works before the first retro too: without a `session-retro.json` it uses the default settings.
 
 The watcher works through two hooks that the plugin installs with itself, so there is nothing to set up. The hooks run when a session ends and when a new one starts, and they call `session-retro watch`. The end-of-session hook only starts the profile in a separate process and returns at once, because Claude Code waits at most 1.5 seconds for it.
 
