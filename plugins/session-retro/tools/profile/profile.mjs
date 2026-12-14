@@ -684,12 +684,14 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
 
   // The person's messages, for the prevention pass: a correction, a revert or
   // a „that's wrong" is the evidence that a mistake reached the user. The first
-  // is the task itself. Clipped here; whole (to 2000 chars) in the JSON profile.
+  // is the task itself. The words typed, without the blocks an editor or Claude
+  // Code sends ahead of them (a selection, an opened file), which would fill the
+  // clip. Clipped here; whole (to 2000 chars) in the JSON profile.
   const said = main.prompts.slice(1);
   if (said.length) {
     say(`\n## What the user said after the first message (${said.length})`);
     const shown = 40;
-    for (const p of said.slice(0, shown)) say(`+${fmtDur((p.ts ?? first) - first).padStart(5)}  ${clip(p.text, 200)}`);
+    for (const p of said.slice(0, shown)) say(`+${fmtDur((p.ts ?? first) - first).padStart(5)}  ${clip(p.words ?? p.text, 200)}`);
     if (said.length > shown) say(`… ${said.length - shown} more in the JSON profile (agents[0].prompts)`);
   }
 

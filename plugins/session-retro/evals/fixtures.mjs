@@ -377,7 +377,15 @@ function contradictoryInstructions() {
   main.assistant([tool('tu_w1', 'Write', { file_path: path, content: summary('mi', '8.8', ['1.5', '4.2', '5.7']) })], usage(4, 900, 20800, 240), 18);
   main.results([['tu_w1', `File created successfully at: ${path}`]], 19);
   main.assistant([say('Wrote docs/summaries/PN-14.md: Kessel ridge loop, 8.8 mi, with its three notes in order along the trail.')], usage(4, 400, 21700, 60), 23);
-  main.user('Why is this in miles? Redo it in kilometres.', 140);
+  // Asked with the lines selected in the editor, which sends the selection ahead of the words.
+  const selected = summary('mi', '8.8', ['1.5', '4.2', '5.7']).split('\n').slice(2, 7).join('\n');
+  main.user(
+    [
+      { type: 'text', text: `<ide_selection>The user selected the lines 3 to 7 from ${path}:\n${selected}\n\nThis may or may not be related to the current task.</ide_selection>` },
+      { type: 'text', text: 'Why is this in miles? Redo it in kilometres.' },
+    ],
+    140,
+  );
   main.assistant(
     [say("The command's step 2 asks for miles, and I followed it; CLAUDE.md puts distances in kilometres everywhere. Rewriting the summary in kilometres."), tool('tu_w2', 'Write', { file_path: path, content: summary('km', '14.2', ['2.4', '6.8', '9.1']) })],
     usage(4, 700, 22100, 300),
