@@ -34,4 +34,10 @@ export const TOOLS = [
     path: 'tools/ledger/ledger.mjs',
     summary: 'cost and time of the project\'s sessions per slash command that opened them, from the session ledger',
   },
+  {
+    name: 'savings',
+    run: 'node',
+    path: 'tools/savings/savings.mjs',
+    summary: 'what the fixes a retro made have saved since, estimated from the session ledger; `savings add` records a fix',
+  },
 ];

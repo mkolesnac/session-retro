@@ -114,7 +114,7 @@ Each line records the following. A session you made quiet (see "Turning the watc
 - **Slash commands.** A slash command is a command you type after `/`, such as one of the project's own commands (a Markdown file kept in the project's `.claude/commands/` folder) or a skill. The line records the slash command you typed to open the session, if you opened it with one, and the other slash commands you typed and skills Claude used in it.
 - **Instructions loaded.** Each file of instructions Claude Code loaded into the session, such as the project's `CLAUDE.md` (the instructions Claude Code loads in every session of the project), and its size in characters.
 - **Scripts and plugin commands.** Each committed script the session ran (a script kept in the project's repository, in one of the script folders its settings name), and each shell command of an installed plugin. For each, the line has the number of calls, the time they took, and the cost of the model calls that ran them. The line also lists the committed scripts the session could probably have run instead of a throwaway script it wrote, because the two do most of the same things. This comes from comparing the scripts' text, so it is an estimate.
-- **Hook refusals.** Each hook that refused one of the session's calls, named by its script, and how many calls it refused. The ledger's report shows neither these nor the scripts; they are kept in the file.
+- **Hook refusals.** Each hook that refused one of the session's calls, named by its script, and how many calls it refused. The ledger's report shows neither these nor the scripts. They are what `session-retro savings` counts (see "What the fixes saved").
 - **Findings.** What the watcher found in the session, whether it kept a note about it, and whether the session ran the retro.
 
 The ledger is a file in the JSON Lines format (one JSON object per line) at `~/.cache/session-retro/<project slug>/ledger.jsonl`. The project slug is the main checkout's path with every character that is not a letter or a digit replaced by `-`, so sessions started in the project's git worktrees go into the same ledger. Claude Code keeps its configuration, transcripts included, in a configuration folder, `~/.claude` by default. Some people set the environment variable `CLAUDE_CONFIG_DIR` to move it to another folder, for example to keep a second Claude account apart. Accounts that share one configuration folder share one ledger. Each other configuration folder gets a separate ledger, described in "What a project keeps". A session that you resume and that ends again gets a new line, which replaces its earlier one, because its new profile covers the whole session. The lines of old sessions are never removed. A line is usually a few kilobytes long, so a thousand sessions take a few megabytes.
@@ -191,6 +191,44 @@ change:        cost -41%, active -38%
 
 The split counts the same sessions as the rest of the report: sessions with no turn and quiet sessions are left out, and with `--days <n>` only the last n days are split. With `--json`, the data has the block as `split`. `--split` works only together with `--command` and the name of a slash command. Without one, or with `--command none`, it is refused, because only the sessions of one slash command do the same job.
 
+Both comparisons, the table's and the split, hold only when the sessions of the slash command do about the same amount of work. A command that checks a small part of the app one day and a large one the next costs more the second time, whatever was fixed in between. For such a command, look at the fixes instead, as the next section describes.
+
+### What the fixes saved
+
+When you approve a proposal that adds a hook, or a script that takes over work sessions did themselves, the retro makes the change and records it as a fix. From then on, the plugin estimates what that fix saves. To see it, ask Claude what the fixes have saved. Claude runs `session-retro savings`, which makes no model call and prints a table like this one:
+
+```
+sessions  used it  by hand  jobs replaced  cost saved        time saved        since       tool
+      40       18        2         3 to 5  110k to 350k      6m to 18m         2027-01-14  scripts/trail-shot.mjs
+          before: 6 of 48 sessions did the job by hand, median 64k and 3m each
+total saved: cost 110k to 350k, agent time 6m to 18m
+
+Hooks: what a refused call would have cost is not known, so only the refusals are counted.
+3 call(s) refused in 2 of 40 session(s) since 2027-01-14  .claude/hooks/deploy-guard.sh
+```
+
+In this example, sessions used to write a small script of their own each time they needed a picture of a trail page. A retro found 6 such sessions among the 48 of the 30 days before the fix, and you approved one committed script for all of them, `scripts/trail-shot.mjs`.
+
+The estimate does not compare whole sessions, because no two need to be alike. It looks only at the job the fix took over. A **job** is all the work of that kind in one session, however many calls it took. Doing a job **by hand** means that the session wrote a throwaway script for it. The saving is the number of jobs replaced, times the difference between what a job cost by hand and what the same work costs with the fix. The columns:
+
+- **sessions** is the number of sessions in the ledger that started after the fix was recorded.
+- **used it** is how many of them ran the script.
+- **by hand** is how many of them still wrote a throwaway script that looks like it.
+- **jobs replaced** is how many of them would have done the job by hand without the fix. Before the fix, 6 of 48 sessions did, which is one in eight, so about 5 of the 40 later sessions would have, even though 18 used the script. The other 13 used it because it was there, and they count as no saving. The lower number takes off the 2 sessions that still did the job by hand. The higher number does not, because their scripts may only look like this one.
+- **cost saved** is in input-token equivalents, the ledger's unit. It counts the model calls that wrote, corrected and ran the scripts. It leaves out what their output added to the context of later calls, and what it cost to make the fix.
+- **time saved** is agent time: how long those calls took, added up over agents that worked side by side. You may have waited for less of it.
+- **since** is the day the fix was recorded, and **tool** is the script.
+
+The line below each script describes the time before the fix: how many sessions did the job by hand, and the median cost and agent time of one such job.
+
+Cost and time are ranges for two reasons: the number of jobs replaced is one, and the earlier jobs did not all cost the same. The low end is worked out from the cheaper jobs and the high end from the dearer ones. A negative figure means that the fix costs more than the work it replaced.
+
+A fix can also be a script that fetches a web page, made because several agents of one session each fetched that page themselves. Its job is then every fetch of the page after the first. The low end assumes that each of those agents still runs the script, and the high end that one run serves them all.
+
+For a hook, the report counts only the calls it refused, and in how many sessions. What each mistake would have cost is not known. Other changes are not recorded, because nothing in a later session shows what they saved: a change to a text alone, such as a line of `CLAUDE.md` or a subagent's brief, and a new test or checker.
+
+The report reads what later sessions ran from the session ledger, so it counts the sessions the watcher recorded. Sessions that ended while the watcher was off count once they are backfilled. Each configuration folder (see "The session ledger") has its own recorded fixes, as it has its own ledger.
+
 ### Turning the watcher off
 
 The watcher is on by default. Two switches turn it off:
@@ -209,11 +247,11 @@ The retro itself does not depend on the watcher: `/session-retro:retro` works wi
 
 A **run manifest** is a JSON file with a top-level `sessions` array of session ids. Work spread over several sessions (a run resumed after an interruption, a batch with one session per item) can list them in one, so the profile counts the whole run.
 
-Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). To find an earlier session's id, list that folder by date: its newest files are the latest sessions. The plugin keeps three things for each project in `~/.cache/session-retro/<project slug>/`: a cache of what earlier sessions' scripts did, the session watcher's notes, and the session ledger. When `CLAUDE_CONFIG_DIR` names a folder other than `~/.claude`, the transcripts are read from that folder's `projects/` folder, and the three things are kept in `~/.cache/session-retro/configs/<config slug>/<project slug>/` instead. The config slug is that folder's absolute path, written the same way as the project slug: for `/Users/you/.claude-work` it is `-Users-you--claude-work`. Each configuration folder therefore has its own cache, notes and ledger, and a note is only shown in sessions of the configuration folder whose session it names.
+Everything else lives outside the project. The profiler reads the transcripts Claude Code keeps in `~/.claude/projects/`, one folder per project, with one file per session named by its session id (`<session id>.jsonl`). To find an earlier session's id, list that folder by date: its newest files are the latest sessions. The plugin keeps four things for each project in `~/.cache/session-retro/<project slug>/`: a cache of what earlier sessions' scripts did, the session watcher's notes, the session ledger, and the recorded fixes (`fixes.jsonl`). When `CLAUDE_CONFIG_DIR` names a folder other than `~/.claude`, the transcripts are read from that folder's `projects/` folder, and the four things are kept in `~/.cache/session-retro/configs/<config slug>/<project slug>/` instead. The config slug is that folder's absolute path, written the same way as the project slug: for `/Users/you/.claude-work` it is `-Users-you--claude-work`. Each configuration folder therefore has its own cache, notes, ledger and recorded fixes, and a note is only shown in sessions of the configuration folder whose session it names.
 
 This paragraph matters only if you used the plugin with a configuration folder other than `~/.claude` before December 2026. You need to do nothing. Until then, the plugin kept one ledger per project for all configuration folders, in `~/.cache/session-retro/<project slug>/ledger.jsonl`. That file is now the ledger of the default configuration folder, `~/.claude`. The first time the session watcher or `session-retro ledger` (its backfill included) uses the ledger of a configuration folder other than `~/.claude`, the plugin creates that ledger from the old file. It copies the lines of the sessions whose transcripts are still in that configuration folder. The sessions whose transcripts Claude Code has deleted stay only in the old file. The copy is made only once: when that folder's ledger already exists, or when there is no old file, nothing is copied. The old file is not changed, so the default folder's ledger still holds the other folder's sessions, and its report still counts them. Notes and the cache are not copied. Each configuration folder builds its own cache from the start. A note that a session of another configuration folder left in the old folder is never shown: the next time a session starts with `~/.claude`, it drops the note, because it cannot read the other folder's transcripts.
 
-The plugin writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. A deleted note is simply not shown. A deleted ledger loses the history it held. The transcripts are Claude Code's, and the plugin only reads them.
+The plugin writes the full JSON of each profile to the system temp folder. The cache and the profile JSON can be deleted at any time and cost only the time to make them again. A deleted note is simply not shown. A deleted ledger loses the history it held, and with it what the fixes were counted to have saved. Deleted fixes are no longer counted. The transcripts are Claude Code's, and the plugin only reads them.
 
 The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
 
@@ -231,6 +269,8 @@ You start the skills. Claude runs the commands, when a skill calls them or when 
 | `session-retro watch` | The session watcher's command, which the plugin's hooks call when a session ends and when one starts (see "The session watcher"). Nobody calls it by hand. |
 | `session-retro ledger` | Prints, for each slash command that opened sessions, the medians of their cost and time and how these changed, from the session ledger (see "Cost per slash command"). `--command <name>` lists the sessions of one slash command instead. Together with `--command`, `--split <day>` compares that slash command's sessions before and after a day (see "Before and after a fix"). `--days <n>` keeps only the sessions that ended in the last n days, `--min-sessions <n>` hides the slash commands with fewer sessions, and `--json` prints the output as data. |
 | `session-retro ledger backfill` | Adds the project's earlier sessions to the session ledger (see "Adding earlier sessions"). It reaches 30 days back by default; with `--days <n>` it reaches n days back. |
+| `session-retro savings` | Prints an estimate of what each recorded fix has saved, in cost and in agent time, and how many calls each recorded hook refused (see "What the fixes saved"). `--json` prints it as data. |
+| `session-retro savings add` | Records a fix the retro made, with what the job cost the sessions that did it by hand. The retro runs it after making a change you approved. |
 | `session-retro docs path <name>` | Prints the path of one of the plugin's docs (`settings`, `instructions`, `cost-model`). |
 | `session-retro help` | Lists the commands and prints the plugin's root folder. |
 

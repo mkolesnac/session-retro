@@ -87,6 +87,7 @@ A valid `session-retro.json` is the starting point of the next run, so a value t
 | The session watcher's notes: a finished session that looks worth a retro, not yet shown | `<user state folder>/watch/notes/<session id>.json` |
 | What the session watcher did with each finished session | `<user state folder>/watch/log` |
 | The session ledger: one line per profiled session (cost, wall and waiting time, opening command, committed tools run, hook refusals, instruction files loaded, signals) | `<user state folder>/ledger.jsonl` |
+| The fixes a retro recorded with `session-retro savings add`: the tool or hook, when, and what each earlier session spent on the job | `<user state folder>/fixes.jsonl` |
 | A session `/session-retro:quiet` asked the watcher to skip, until it ends | `<user state folder>/watch/quiet/<session id>` |
 | Project state a command writes | `<main tree>/.session-retro/` (no command writes any today) |
 

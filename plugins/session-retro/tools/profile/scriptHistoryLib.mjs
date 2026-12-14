@@ -327,7 +327,8 @@ export function topTokens(members, idf, n = 6) {
  *   committed: [{ path, tokens: Set }]
  *
  * Returns groups ordered by how many earlier sessions repeat them, each numbered in that
- * order (`kind`, from 1), with its own scripts (`scripts`) and the earlier sessions'.
+ * order (`kind`, from 1), with its own scripts (`scripts`) and, for each earlier session, the
+ * one that matched best and all that matched (`earlierSessions[].scripts`).
  */
 export function matchScriptHistory(current, history, committed, { threshold = DEFAULT_THRESHOLD, committedThreshold = DEFAULT_COMMITTED_THRESHOLD } = {}) {
   const units = [];
@@ -361,7 +362,9 @@ export function matchScriptHistory(current, history, committed, { threshold = DE
       const score = best(h.tokens);
       if (score < threshold) continue;
       const prev = earlier.get(h.session);
-      if (!prev || score > prev.score) earlier.set(h.session, { session: h.session, name: h.name, ts: h.ts, agent: h.agent, path: h.path, score });
+      const scripts = [...(prev?.scripts ?? []), { agent: h.agent, name: h.name, ts: h.ts, path: h.path }];
+      const top = !prev || score > prev.score ? { session: h.session, name: h.name, ts: h.ts, agent: h.agent, path: h.path, score } : prev;
+      earlier.set(h.session, { ...top, scripts });
     }
     const covered = (cand) => Math.max(...members.map((m) => containment(m.tokens, cand, idf)));
     const lookalikes = committed
