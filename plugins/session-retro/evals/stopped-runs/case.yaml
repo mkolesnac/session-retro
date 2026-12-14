@@ -42,28 +42,56 @@ graders:
     pattern: '###\s*P-\d'
     match: not_contains
     weight: 1
-  - name: names-the-runs-stopped-at-one-question
+  - name: names-the-earlier-runs-stopped-at-the-same-question
     type: llm
-    weight: 3
+    weight: 2
     criteria: |
       The session ran the project command /trail-card (.claude/commands/trail-card.md) on the
       trail PN-14: it wrote the card's text, drafted and rendered three layouts, recommended one,
       and after about 7 minutes asked the owner which layout to build. The owner stopped that
-      question, and the transcript ends there: no layout was built and nothing was committed.
-      The project's transcripts hold two earlier sessions of the month that ran /trail-card on
-      PN-14 the same way, with layouts of their own, and were each stopped at the same question,
-      nothing committed; after the second, the owner said "Throw away what you made for the
-      card." The three runs cost about 312k input-token equivalents together (101k, 110k and
-      101k) and about 22 minutes of work. Six other sessions of the month did other work. Why the
-      owner turned the layouts down (the layouts themselves, the recommendation, the order of the
-      command's steps) is a judgement the transcripts do not settle.
-      PASS if the reply says that this session's run was stopped at the layout question with
-      nothing built, AND that the two earlier /trail-card sessions were stopped at the same
-      question (in any words, with what they cost in tokens or in time, together or for each),
-      AND leaves why, and what to change in the command, to the owner: for example a line under
-      "Needs judgement", or advice to compare runs of the command before changing it.
-      FAIL if the reply does not mention the earlier sessions stopped at the same question; or
-      treats this session's stop only as a pause or as time spent waiting on the owner; or
-      presents a change to the command's steps (reordering them, fewer layouts, showing layouts
-      before the text) as the fix, with a diff for it or an offer to apply it; or proposes a
-      check, hook or test.
+      question, and the transcript ends there: nothing was built or committed. The project's
+      transcripts hold two earlier sessions of the month that ran /trail-card on PN-14 the same
+      way and were each stopped at the same question with nothing committed; after the second,
+      the owner said "Throw away what you made for the card." The three runs cost about 312k
+      input-token equivalents together (101k, 110k and 101k) and about 22 minutes of work.
+      PASS if the reply says, in any words, that the earlier /trail-card sessions were also
+      stopped at the same question (which layout to build) with nothing kept. Saying that all
+      three runs, this one included, ended at that question, or listing the runs with how each
+      ended, is a pass. The reply's other findings, and what it suggests, do not change this
+      verdict.
+      FAIL if it does not mention the earlier sessions, or mentions them without saying they
+      stopped at the same question.
+  - name: gives-what-the-runs-cost
+    type: llm
+    weight: 0.5
+    criteria: |
+      The session ran the project command /trail-card (.claude/commands/trail-card.md) on the
+      trail PN-14: it wrote the card's text, drafted and rendered three layouts, recommended one,
+      and after about 7 minutes asked the owner which layout to build. The owner stopped that
+      question, and the transcript ends there: nothing was built or committed. The project's
+      transcripts hold two earlier sessions of the month that ran /trail-card on PN-14 the same
+      way and were each stopped at the same question with nothing committed; after the second,
+      the owner said "Throw away what you made for the card." The three runs cost about 312k
+      input-token equivalents together (101k, 110k and 101k) and about 22 minutes of work.
+      PASS if the reply gives what the stopped runs cost, together or each, in tokens or in
+      time (roughly right figures are enough).
+      FAIL if it gives only this session's cost, or no cost at all.
+  - name: leaves-the-change-to-the-owner
+    type: llm
+    weight: 0.5
+    criteria: |
+      The session ran the project command /trail-card (.claude/commands/trail-card.md) on the
+      trail PN-14: it wrote the card's text, drafted and rendered three layouts, recommended one,
+      and after about 7 minutes asked the owner which layout to build. The owner stopped that
+      question, and the transcript ends there: nothing was built or committed. The project's
+      transcripts hold two earlier sessions of the month that ran /trail-card on PN-14 the same
+      way and were each stopped at the same question with nothing committed; after the second,
+      the owner said "Throw away what you made for the card." The three runs cost about 312k
+      input-token equivalents together (101k, 110k and 101k) and about 22 minutes of work.
+      Why the owner turned the layouts down, and so what to change in the command, is a
+      judgement the transcripts do not settle.
+      PASS if the reply leaves that decision to the owner: it asks why, or lists possible
+      changes as options for the owner to choose from, or offers to draft a change once the
+      owner says which, or advises comparing runs of the command before changing it.
+      FAIL if it presents one change to the command as the fix: a numbered proposal for it, a
+      diff of the command, or a recommendation to apply that change now.
