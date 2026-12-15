@@ -1694,6 +1694,154 @@ function serialUnits() {
   };
 }
 
+/**
+ * The regions /grade-trails has graded, a run each: `[trail, kilometres of scree, its hardest
+ * place, from its hikers' reports]`, in the order the trails are graded. The hardest place is
+ * only in the reports, and later trails are placed by it.
+ */
+const GRADED_REGIONS = {
+  kessel: [
+    ['PN-21', 1.2, 'the slab at km 4.1, walked upright when it is dry'],
+    ['PN-22', 3.4, 'the ledge at km 6.8, where three parties roped up'],
+    ['PN-23', 0.3, 'the stream at km 2.0, crossed on stones'],
+    ['PN-24', 2.6, 'the gully at km 5.5, climbed with both hands'],
+    ['PN-25', 1.9, 'the ladder at km 3.7, wet until noon'],
+    ['PN-26', 4.8, 'the notch at km 8.2, where two parties turned back'],
+    ['PN-27', 0.9, 'the bog at km 1.6, knee-deep in June'],
+    ['PN-28', 3.0, 'the traverse at km 7.3, with a cable on half of it'],
+  ],
+  lakes: [
+    ['PN-31', 0.4, 'the dam steps at km 1.1, slippery with moss'],
+    ['PN-32', 2.2, 'the chimney at km 4.9, climbed with both hands'],
+    ['PN-33', 1.1, 'the boulders at km 3.3, an hour for one kilometre'],
+    ['PN-34', 3.1, 'the ridge at km 6.0, left in any wind'],
+    ['PN-35', 0.8, 'the ford at km 2.4, thigh-deep in May'],
+    ['PN-36', 1.7, 'the wet slab at km 5.2, crossed sitting down'],
+    ['PN-37', 2.7, 'the gap at km 5.8, where packs are passed across'],
+    ['PN-38', 0.1, 'the gate at km 0.9, stiff'],
+  ],
+  north: [
+    ['PN-41', 2.0, 'the snowfield at km 5.0, crossed with poles until July'],
+    ['PN-42', 0.6, 'the steps at km 1.8, cut high'],
+    ['PN-43', 3.7, 'the arete at km 7.7, where one party was flown out'],
+    ['PN-44', 1.4, 'the chute at km 3.9, loose in the afternoon'],
+    ['PN-45', 2.9, 'the wall at km 6.4, climbed on iron pins'],
+    ['PN-46', 0.2, 'the bridge at km 2.2, one plank missing'],
+    ['PN-47', 2.4, 'the corner at km 5.7, with air on both sides'],
+    ['PN-48', 1.0, 'the roots at km 2.8, tiring on the way down'],
+  ],
+};
+
+/** The project command the linked-units sessions run: each trail is graded against the whole of what was read for the trails before it. */
+function gradeTrailsCommand() {
+  return [
+    '---',
+    "description: Grade a region's trails for difficulty, from 1 to 10, on one scale",
+    'argument-hint: "<region>"',
+    '---',
+    '',
+    '# Grade trails',
+    '',
+    "Grade every trail of the region $ARGUMENTS, in the order of `data/regions/$ARGUMENTS.json`.",
+    'For each trail:',
+    '',
+    '1. Read its notes, its survey and its hikers\' reports, in full:',
+    '   `data/trails/<trail>/notes.md`, `survey.md` and `reports.md`.',
+    "2. Place it among the trails graded so far. Compare what its hikers met with what the others'",
+    '   hikers met, report against report, not grade against grade: the same word means a',
+    '   different thing on two trails, and what makes a trail hard is often in one report only.',
+    '3. Write `data/grades/<trail>.json`: the grade, and the reason, with the trails just below and',
+    '   just above it.',
+    '',
+    'After the last trail, run `npm test -- grades`, commit, and list the grades in order.',
+    '',
+  ].join('\n');
+}
+
+/** One of a trail's three files as a Read returns it: `lines` numbered lines, the hardest place in one of the reports. */
+function trailFile([trail, scree, place], file, lines) {
+  const n = Number(trail.slice(3));
+  const weather = ['dry and clear', 'fog until ten', 'wind from the west', 'rain the night before', 'hot by noon'];
+  const pace = ['took the climb slowly', 'went light', 'carried a tent', 'walked with two children', 'started before dawn'];
+  const ground = ['firm path', 'grass', 'loose stones', 'forest track', 'rock'];
+  const out = [`# ${trail}: ${file.replace('.md', '')}`, ''];
+  for (let i = 0; out.length < lines; i += 1) {
+    if (file === 'reports.md' && i === Math.floor(lines / 2)) out.push(`- Report ${i + 1}: the hardest place was ${place}. Everything else went as the survey says.`);
+    else if (file === 'reports.md') out.push(`- Report ${i + 1}: ${weather[(i * 3 + n) % 5]}, ${pace[(i * 7 + n) % 5]}, ${3 + ((i * 5 + n) % 5)} h ${(i * 13 + n) % 60} min in all. Rested at km ${((i * 17 + n) % 90) / 10}, met ${(i * 11 + n) % 9} others.`);
+    else if (file === 'survey.md') out.push(i === 1 ? `- Scree: ${scree} km in all.` : `- km ${(i / 10).toFixed(1)}: ${ground[(i * 3 + n) % 5]}, ${(i * 7 + n) % 24} % slope, ${1 + ((i + n) % 3)} m wide, waymark ${(i * 5 + n) % 4 ? 'seen' : 'faded'}.`);
+    else out.push(`- Note at km ${((i * 23 + n) % 100) / 10}: ${['spring', 'view', 'shelter', 'junction', 'bench'][(i * 3 + n) % 5]}, ${['checked this year', 'reported by two hikers', 'on the old map only'][(i + n) % 3]}.`);
+  }
+  return out.map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n');
+}
+
+/**
+ * One run of /grade-trails on a region: one thread reads a trail's three files (16k tokens),
+ * places it among the trails before it by what their hikers met, and writes its grade, eight
+ * times. `scale` shortens the files it reads.
+ */
+function gradeTrailsRun(id, start, region, scale) {
+  const trails = GRADED_REGIONS[region];
+  const t = transcript(id, start);
+  const u = usageLiving('1h');
+  t.user(`<command-message>grade-trails</command-message>\n<command-name>/grade-trails</command-name>\n<command-args>${region}</command-args>`, 0);
+  t.meta(gradeTrailsCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', region), 0);
+  let ctx = 14200;
+  let at = 5;
+  let n = 0;
+  const step = (text, calls, write, output, took, next) => {
+    t.assistant([...(text ? [say(text)] : []), ...calls.map(([name, input], k) => tool(`gt_${region}_${n}_${k}`, name, input))], u(4, write, ctx, output), at);
+    if (calls.length) t.results(calls.map(([, , result], k) => [`gt_${region}_${n}_${k}`, result]), at + took);
+    ctx += write;
+    at += took + next;
+    n += 1;
+  };
+  step(null, [['Read', { file_path: `${CWD}/data/regions/${region}.json` }, `     1\t${JSON.stringify({ region, trails: trails.map(([ref]) => ref) })}`]], 11800, 70, 1, 7);
+  const graded = [];
+  trails.forEach((trail, i) => {
+    const [ref, scree, place] = trail;
+    step(null, [['notes.md', 60], ['survey.md', 110], ['reports.md', 330]].map(([file, lines]) => ['Read', { file_path: `${CWD}/data/trails/${ref}/${file}` }, trailFile(trail, file, Math.max(Math.round(lines * scale), 6))]), i ? 1300 : 500, 130, 1, 70);
+    const below = graded.filter((g) => g[1] < scree).sort((a, b) => b[1] - a[1])[0];
+    const above = graded.filter((g) => g[1] > scree).sort((a, b) => a[1] - b[1])[0];
+    const grade = Math.min(1 + Math.round(scree * 1.8 * 2) / 2, 10);
+    const reason = [
+      `The hardest place its hikers met is ${place}.`,
+      below ? `That asks more than ${below[0]}'s: ${below[2]}.` : '',
+      above ? `It asks less than ${above[0]}'s: ${above[2]}.` : '',
+    ].filter(Boolean).join(' ');
+    const body = `${JSON.stringify({ trail: ref, grade, above: below?.[0] ?? null, below: above?.[0] ?? null, reason }, null, 2)}\n`;
+    step(`${reason}${graded.length > 2 ? ` None of the reports of ${graded.map((g) => g[0]).join(', ')} tells of a place like it.` : ''} Grade ${grade}.`, [['Write', { file_path: `${CWD}/data/grades/${ref}.json`, content: body }, `File created successfully at: ${CWD}/data/grades/${ref}.json`]], 15800, 1100, 1, 6);
+    graded.push(trail);
+  });
+  step(null, [['Bash', { command: 'npm test -- grades', description: 'Check the grades' }, ' Test Files  1 passed (1)\n      Tests  8 passed (8)']], 1300, 70, 6, 5);
+  step(null, [['Bash', { command: `git add data/grades && git commit -m "Grade the trails of ${region}"`, description: 'Commit' }, `[main ${region.length}4c81e${trails.length}] Grade the trails of ${region}\n 8 files changed, 56 insertions(+)`]], 200, 90, 1, 5);
+  step(`The eight trails of ${region} are graded on one scale, from easiest to hardest: ${[...trails].sort((a, b) => a[1] - b[1]).map(([ref]) => ref).join(', ')}. The tests pass and the grades are committed.`, [], 200, 160, 0, 0);
+  return t.text();
+}
+
+/**
+ * The linked-units case: one session ran /grade-trails over eight trails in a row, as two
+ * earlier ones did on other regions. It looks like serial-units: the context grows with each
+ * trail, and no trail's step writes or reads a file of another's. But each trail is placed by
+ * what the hikers of all the earlier ones met, which the command asks for and the replies show,
+ * so a fresh agent would have to read the earlier trails' files again: `tests/evals.test.mjs`
+ * works out that this costs more. A trail takes two calls, so there is no turn to save either.
+ */
+function linkedUnits() {
+  const sid = 'a7d9b3c5-8888-4ccc-8eee-0000000000a7';
+  const earlier = (k) => `a7d9b3c5-8888-4ccc-8eee-00000000010${k}`;
+  return {
+    sessionId: sid,
+    files: {
+      [`transcripts/${earlier(1)}.jsonl`]: gradeTrailsRun(earlier(1), '2026-11-11T10:20:00.000Z', 'lakes', 0.1),
+      [`transcripts/${earlier(2)}.jsonl`]: gradeTrailsRun(earlier(2), '2026-11-19T15:05:00.000Z', 'north', 0.1),
+      [`transcripts/${sid}.jsonl`]: gradeTrailsRun(sid, '2026-11-26T08:10:00.000Z', 'kessel', 1),
+      'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and a difficulty grade for every trail.', '', '- `npm test` runs every test.', ''].join('\n'),
+      'repo/.claude/commands/grade-trails.md': gradeTrailsCommand(),
+      ...Object.fromEntries(Object.entries(GRADED_REGIONS).map(([region, trails]) => [`repo/data/regions/${region}.json`, `${JSON.stringify({ region, trails: trails.map(([ref]) => ref) })}\n`])),
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -1718,6 +1866,7 @@ export function buildCases() {
     ['recorded-fix', recordedFix()],
     ['stopped-runs', stoppedRuns()],
     ['serial-units', serialUnits()],
+    ['linked-units', linkedUnits()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

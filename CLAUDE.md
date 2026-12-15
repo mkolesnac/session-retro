@@ -102,7 +102,9 @@ owns them.
   runs and what they cost together, leave why to the owner, propose nothing), `serial-units`
   (one session fixed ten screens in a row in a context that kept growing, and no screen needed
   anything from another: propose a fresh agent for each screen or a few, keeping every check,
-  and say what running them side by side does to the time and to the tokens). A
+  and say what running them side by side does to the time and to the tokens), `linked-units`
+  (the same shape, but each of eight trails is graded against the full reports of those before
+  it, so fresh agents would read them again and cost more: propose nothing). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

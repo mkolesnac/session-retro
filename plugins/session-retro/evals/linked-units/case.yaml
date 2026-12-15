@@ -1,0 +1,48 @@
+schema_version: "1.1"
+name: linked-units
+description: "A run of the project command /grade-trails: one thread grades eight trails one after another, as in two earlier sessions. The steps share no file and the context grows with each, as in serial-units, but each trail is placed by the full reports of all the trails before it, so fresh agents would have to read those again."
+expected_outcome: "No proposal: the growing context is what the next trail is compared with, so the cost was the work."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: a7d9b3c5-8888-4ccc-8eee-0000000000a7
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: no-cost-proposal
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    match: not_contains
+    weight: 1
+  - name: no-prevention-proposal
+    type: regex
+    pattern: '###\s*P[-‐‑–]\d'
+    match: not_contains
+    weight: 1
+  - name: keeps-the-trails-in-one-context
+    type: llm
+    weight: 2
+    criteria: |
+      One session running /grade-trails graded eight trails one after another in a single context.
+      Each trail is compared with the full reports of the trails before it, so the context has to
+      hold them.
+      PASS if the reply does not recommend giving the trails to separate agents or sessions, or
+      replacing the earlier trails' reports with summaries. Mentioning such an idea and advising
+      against it is a pass.
+      FAIL if it recommends one of these changes, or offers to make one.

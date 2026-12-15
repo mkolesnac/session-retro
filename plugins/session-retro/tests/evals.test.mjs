@@ -278,4 +278,21 @@ describe('the eval cases', () => {
     expect(units).toBe(10);
     expect(split / today).toBeLessThan(0.67);
   });
+
+  test('linked-units: eight trails in one growing context, each placed by the reports of those before it, would cost more with a fresh agent each', () => {
+    const c = cases.find((x) => x.name === 'linked-units');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents 0 /);
+    expect(report).toMatch(/main thread: 20 turns · mean context 101k · max 164k/);
+    expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/grade-trails: 3, /);
+    expect(readFileSync(join(work, '.claude', 'commands', 'grade-trails.md'), 'utf8')).toContain('report against report, not grade against grade');
+    const text = c.files[`transcripts/${c.sessionId}.jsonl`];
+    expect(text).toContain('None of the reports of PN-21, PN-22, PN-23, PN-24, PN-25, PN-26, PN-27 tells of a place like it.');
+    const { units, today, split } = splitCost(text, (s) => /data\/(?:trails|grades)\/(PN-\d+)/.exec(s)?.[1] ?? null, { rereads: true });
+    expect(units).toBe(8);
+    expect(split / today).toBeGreaterThan(1.3);
+  });
 });
