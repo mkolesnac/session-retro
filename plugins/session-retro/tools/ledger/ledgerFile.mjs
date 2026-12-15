@@ -7,9 +7,8 @@
  * folder's ledger, `~/.cache/session-retro/<project slug>/ledger.jsonl`. So the first time
  * another configuration folder's ledger is asked for, it is made once from that shared one:
  * the lines whose session has its transcript in this folder's transcripts, as they were
- * written (a quiet session's line included, which keeps a backfill from adding the session).
- * A backfill could not rebuild them: it reads only the transcripts still on disk, and loses
- * what the watcher knew (a note kept, a session quiet). The shared ledger is left as it is:
+ * written. A backfill could not rebuild them: it reads only the transcripts still on disk,
+ * and loses what the watcher knew (a note kept). The shared ledger is left as it is:
  * it is the default folder's. The new file is created exclusively, so a watcher writing at
  * the same moment is never overwritten, and a migration that keeps nothing still leaves an
  * empty file, so it never runs again.

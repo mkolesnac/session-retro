@@ -223,12 +223,13 @@ export function isDay(s) {
 }
 
 /**
- * The entries the report counts. A quiet session's line only keeps a backfill from adding
- * it. A session with no turns was interrupted before the model replied: it did none of its
- * command's job, and counted as a session that cost nothing it would pull the command's
- * median down. Both stay in the ledger, so a backfill does not add them again.
+ * The entries the report counts. A session with no turns was interrupted before the model
+ * replied: it did none of its command's job, and counted as a session that cost nothing it
+ * would pull the command's median down. It stays in the ledger, so a backfill does not add
+ * it again. The same holds for a line with no `turns` at all, which the watcher wrote until
+ * December 2026 for a session that asked not to be profiled (`quiet: true`).
  */
-export const reportable = (entries) => entries.filter((e) => !e.quiet && (e.turns ?? 0) > 0);
+export const reportable = (entries) => entries.filter((e) => (e.turns ?? 0) > 0);
 
 /** The entries that ended within the last `days` days of `now`. */
 export const since = (entries, days, now = Date.now()) => entries.filter((e) => now - Date.parse(e.endedAt) <= days * 864e5);
@@ -245,13 +246,6 @@ export function backfillCandidates(sessions, { inLedger = new Set(), current = n
     .sort((a, b) => a.mtimeMs - b.mtimeMs)
     .map((s) => s.id);
 }
-
-/**
- * The line a session that asked for quiet (`/session-retro:quiet`) leaves when it ends: no
- * profile, only its id, so that a backfill does not add it later. The report leaves it out.
- * If the session is resumed and ends again, its full line replaces this one.
- */
-export const quietEntry = (session, endedAt = Date.now()) => ({ v: LEDGER_VERSION, session, endedAt: new Date(endedAt).toISOString(), quiet: true });
 
 /** An entry as one line of the ledger file. */
 export const ledgerLine = (entry) => `${JSON.stringify(entry)}\n`;
@@ -276,8 +270,8 @@ export function parseLedger(text) {
 }
 
 /**
- * The lines of a ledger whose session `keep(id)` accepts, as they were written, quiet lines
- * included: what a configuration folder takes from the ledger it once shared with others
+ * The lines of a ledger whose session `keep(id)` accepts, as they were written: what a
+ * configuration folder takes from the ledger it once shared with others
  * (tools/ledger/ledgerFile.mjs). A torn line is dropped.
  */
 export function migratedLedger(text, keep) {

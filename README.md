@@ -7,7 +7,7 @@ Claude Code keeps a full record of every session on your disk (the session's "tr
 Terms used throughout:
 
 - **Harness** is everything around your product that Claude works with. It covers scripts that fetch or process things for Claude, **hooks** (small programs Claude Code runs at fixed moments: before or after a tool call, where a hook can refuse the call, or when a session starts or ends), **checkers** (tests or scripts that scan your code for a known mistake), **gates** (the checks that run before a commit or a merge), commands, and the **briefs** (the written instructions) given to subagents. session-retro proposes changes to the harness only. It never changes your product's own code.
-- **A retro** is one run of the skill: it profiles the session it was started in, finds what was avoidable, and proposes changes.
+- **A retro** is one run of `/session-retro:retro`, which you type in a Claude Code session: it profiles the session it was started in, finds what was avoidable, and proposes changes.
 - **Wall time** is elapsed clock time, including every wait: for a permission prompt, for a slow command, for you to answer a question.
 - **A throwaway script** is a script an agent writes into a scratch folder to do one job (a screenshot loop, a file converter) and never keeps.
 
@@ -54,7 +54,7 @@ claude plugin marketplace add /path/to/session-retro
 claude plugin install session-retro@session-retro --scope user
 ```
 
-`--scope user` installs it for your user account, so it is available in every project. The plugin has no packages to install. After installing, `/session-retro:retro` and `/session-retro:quiet` are available as skills (commands you type in a Claude Code session; Claude can also start a skill on its own), and the `session-retro` command works inside the Bash calls that Claude makes in a session. It is not on your own terminal's path, because you never need to type it.
+`--scope user` installs it for your user account, so it is available in every project. The plugin has no packages to install. After installing, `/session-retro:retro` is available as a skill (a command you type in a Claude Code session; Claude can also start a skill on its own), and the `session-retro` command works inside the Bash calls that Claude makes in a session. It is not on your own terminal's path, because you never need to type it.
 
 ## The first run
 
@@ -74,7 +74,7 @@ On the first run in a project, Claude:
 6. **Asks which proposals to apply**, and edits nothing until you answer. It then makes the approved changes: a new script with its test, a checker wired into your gates, a hook shown refusing the mistake it targets. It records a new hook, or a script that takes over work that sessions used to do themselves, so that you can ask later what it saved (see "What the fixes saved").
 7. **Offers once to record what it had to discover** about your harness (where your gates run, which command holds your knowledge) in the instructions file, so that the next retro does not have to rediscover it.
 
-Later runs find that file in step 1, so they skip the detection and its questions.
+Later runs find `session-retro.json` in step 1, so they skip the detection and its questions.
 
 ### What the retro looks for
 
@@ -87,7 +87,7 @@ This section is about cost. A session is often expensive because the work was la
 | More context than needed | Most agents read a whole large file for one section of it. | Give each agent only the section it needs. |
 | More context than needed | The briefs are long, or subagents send back long reports. | Shorten the briefs, and limit the length of reports. |
 | More context than needed | Every agent is given a list of skills that Claude never started on its own. | Hide those skills from Claude, with a setting in each skill's file. You can still type them. |
-| A missing script | Sessions keep writing the same throwaway script. | Add a committed script (one kept in the project's repository) with a test. If the project already has one, point to it from the command, skill or `CLAUDE.md` line the session was following. |
+| A missing script | Sessions keep writing the same throwaway script. | Add a committed script (one kept in the project's repository) with a test. If the project already has one, point to it from the command, the skill or the line of `CLAUDE.md` (the instructions Claude Code loads in every session of the project) that the session was following. |
 | A missing script | Agents pull data out of the same kind of page or document one call at a time, again and again. | Add a script that reads it. |
 | A missing script | An agent makes hundreds of calls for one repetitive job. | Add a script that does the job in one call. |
 | Repeats across sessions | A committed script fetches the same outside page in three or more sessions, and nothing keeps the result. | Keep the result for a limited time, and let a session fetch it again sooner when it needs the newest version. |
@@ -107,7 +107,7 @@ The retro works from a more detailed version of this table, in [its skill file](
 
 ## The session watcher
 
-You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`. A session started with `claude -p`, the command that gives Claude Code one prompt and exits when it is done, ends when it exits. A subagent finishing is not the end of a session. When a session ends, the plugin profiles it in the background. This costs no tokens, because the profiler is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session.
+You do not have to remember to run a retro. A session ends when you exit Claude Code, run `/clear`, or switch to another session with `/resume`. A session started with `claude -p`, the command that gives Claude Code one prompt and exits when it is done, ends when it exits. A subagent finishing is not the end of a session. A session that is cut off, for example by a crash, may not be recorded; a backfill can add it later (see "Adding earlier sessions"). When a session ends, the plugin profiles it in the background. This costs no tokens, because the profiler is a script that reads the transcript, not a Claude session. When the profile shows work that a retro would call avoidable, the plugin keeps a short note about that session.
 
 The next time you start a session in the same project, Claude Code shows you the note (the exceptions are listed below). Running `/clear` starts a new session too, but resuming an old one does not. The same project means its main checkout (the folder that holds `.git`) or any of its git worktrees (extra checkouts of the same repository, each in a folder of its own, which `git worktree add` creates). A note looks like this:
 
@@ -146,7 +146,7 @@ The watcher works through two hooks that the plugin installs with itself, so the
 
 The watcher also keeps the session ledger, a record of every session it profiles, with or without a note. When the watcher has profiled a session that ended, it adds one line about that session to the ledger. Like the profiler, this costs no tokens.
 
-Each line records the following. A session you made quiet (see "Turning the watcher off") gets a line that says only that.
+Each line records the following.
 
 - **Time.** When the session started and ended, and its wall time, split in two. Waiting on you is every gap from one of Claude's replies to the next message you typed, plus the time a question Claude asked you with its question tool stayed open. Active time is the rest. A permission prompt counts as active time, because the transcript does not tell it apart from the call it belongs to.
 - **Cost.** The cost in input-token equivalents: every token weighted by its price relative to one input token that is not cached, so that a token read from the cache counts 0.1 and an output token counts 5. It is not a bill in dollars, but it ranks sessions against each other ([the cost model](plugins/session-retro/docs/cost-model.md) has the weights). The line also records the session's turns (one turn is one reply from the model), its subagents and its models.
@@ -169,8 +169,8 @@ To backfill, ask Claude to backfill the session ledger. Claude runs `session-ret
 A backfill leaves out:
 
 - the sessions already in the ledger, so running it twice adds only what is new;
-- the sessions in which you typed `/session-retro:quiet`, which asks the watcher to leave that one session alone (see "Turning the watcher off");
-- the session it runs in, which has not ended yet.
+- the session it runs in, which has not ended yet;
+- the sessions whose transcript is older than the days it reaches back, or has been deleted.
 
 A session still open in another window is added with what it has done so far, and its line is replaced by the watcher's when it ends. Sessions that ended while the watcher was off are added: the backfill is your request, not the watcher's.
 
@@ -184,7 +184,7 @@ The ledger can be deleted at any time, but its history is lost. It starts again 
 
 Sessions opened by the same slash command do the same job each time, so they can be compared with each other: a change in their cost shows what a fix did. Sessions in general vary too much for that. The ledger groups sessions by the slash command you typed to open them, such as `/check-feed`, whatever its arguments were. A skill you start by typing its name, such as `/session-retro:retro`, counts as a slash command too.
 
-The report counts only the sessions in which the model replied at least once, that is, sessions with at least one turn. A session you stopped before the first reply has no turn and no cost in the ledger, because the transcript records no use of the model. Counted with its slash command, it would pull that command's median cost (the middle value of its sessions' costs) down although it did none of the command's work. It is left out of every row, including the row for sessions opened by a plain message, and out of the list `--command` prints. Quiet sessions are left out too. Both kinds keep their line in the ledger file, so a backfill does not add them again.
+The report counts only the sessions in which the model replied at least once, that is, sessions with at least one turn. A session you stopped before the first reply has no turn and no cost in the ledger, because the transcript records no use of the model. Counted with its slash command, it would pull that command's median cost (the middle value of its sessions' costs) down although it did none of the command's work. It is left out of every row, including the row for sessions opened by a plain message, and out of the list `--command` prints. Its line stays in the ledger file, so a backfill does not add it again.
 
 To see the groups, ask Claude something like "what do my sessions cost per slash command?". Claude runs `session-retro ledger`, which prints one row per slash command, the most costly in total first:
 
@@ -230,7 +230,7 @@ change:        cost -41%, active -38%
 - **before** holds the sessions that ended before the day, and **on or after** those that ended on it or later. Each side gives its number of sessions, its median cost and its median active time. The time waiting on you is left out, because a fix to the tooling does not change how long you take to answer. A side without sessions says "no sessions".
 - **change** is the change from the first side's medians to the second's. It needs at least 2 sessions on each side, for the same reason as the table's change. With fewer, the line shows `-` and says so.
 
-The split counts the same sessions as the rest of the report: sessions with no turn and quiet sessions are left out, and with `--days <n>` only the last n days are split. With `--json`, the data has the block as `split`. `--split` works only together with `--command` and the name of a slash command. Without one, or with `--command none`, it is refused, because only the sessions of one slash command do the same job.
+The split counts the same sessions as the rest of the report: sessions with no turn are left out, and with `--days <n>` only the last n days are split. With `--json`, the data has the block as `split`. `--split` works only together with `--command` and the name of a slash command. Without one, or with `--command none`, it is refused, because only the sessions of one slash command do the same job.
 
 Both comparisons, the table's and the split, hold only when the sessions of the slash command do about the same amount of work. A command that checks a small part of the app one day and a large one the next costs more the second time, whatever was fixed in between. For such a command, look at what its fixes saved instead, as the next section describes. That works for a fix that is a script.
 
@@ -272,10 +272,7 @@ The report reads what later sessions ran from the session ledger, so it counts t
 
 ### Turning the watcher off
 
-The watcher is on by default. Two switches turn it off:
-
-- **For one session:** type `/session-retro:quiet` in that session. When it ends, it is not profiled and gets no note. The session ledger records only that it was quiet, so neither the ledger's report nor a backfill counts it. This cannot be undone in that session. The next session is watched as usual. If you resume the quiet session later and it ends again, it is watched again like any other session: its profile then covers the whole session, and it can get a note and gets a line in the ledger. The notes about earlier sessions are not affected.
-- **Everywhere:** turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project. It is not one of the project's settings in `session-retro.json`. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends, the watcher adds no line to the session ledger, and no note is shown when a session starts. A backfill you ask for still adds those sessions later. Notes and ledger lines kept before you turned it off stay. If you turn the option on again, the notes are shown by the same rules as before: those older than 14 days by then, or whose session's transcript is gone, are dropped. A change to the option applies from the next session on.
+The watcher is on by default. To turn it off, turn off the plugin's `watch` option. A plugin option is a setting that Claude Code keeps for your user account, so it applies in every project, and there is no switch for a single session or a single project. It is not one of the project's settings in `session-retro.json`. Claude Code keeps it in its configuration folder, so a second configuration folder has its own. The `watch` option is on or off, and Claude Code lists it as "Session watcher" in `/config`. `/plugin configure session-retro@session-retro` also changes it. With the option off, no session is profiled when it ends, the watcher adds no line to the session ledger, and no note is shown when a session starts. A backfill you ask for still adds those sessions later. Notes and ledger lines kept before you turned it off stay. If you turn the option on again, the notes are shown by the same rules as before: those older than 14 days by then, or whose session's transcript is gone, are dropped. A change to the option applies from the next session on, not to the one that is open.
 
 The retro itself does not depend on the watcher: `/session-retro:retro` works with the watcher on or off.
 
@@ -296,13 +293,12 @@ The plugin writes the full JSON of each profile to the system temp folder. The c
 
 The settings are described in [`plugins/session-retro/docs/settings.md`](plugins/session-retro/docs/settings.md), the instructions format with a complete example in [`plugins/session-retro/docs/instructions.md`](plugins/session-retro/docs/instructions.md), and the cost model behind the numbers in [`plugins/session-retro/docs/cost-model.md`](plugins/session-retro/docs/cost-model.md).
 
-## The skills and the commands
+## The skill and the commands
 
-You start the skills. Claude runs the commands, when a skill calls them or when you ask Claude for what a command does, such as the ledger's report. The one exception is `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
+You start the skill, by typing it or by asking Claude for a retro. Claude runs the commands, when the skill calls them or when you ask Claude for what a command does, such as the ledger's report. The one exception is `session-retro watch`, which the plugin's hooks call. No command waits for typed input. When the retro needs an answer from you, Claude asks it in the conversation.
 
 | Name | What it does |
 | --- | --- |
-| `/session-retro:quiet` | Turns the session watcher off for the session you are in (see "Turning the watcher off"). It takes no arguments. |
 | `/session-retro:retro` | The retro described above. It takes no arguments and profiles the session it runs in. To look back at an earlier session instead, ask for a retro of that session and give its session id: the retro then profiles it with `session-retro profile --session <id>`. |
 | `session-retro profile` | Prints the cost profile of the current session, as described in "The first run": cost per agent, repeated work, failing and slow calls, contexts written to the prompt cache again after a long wait, throwaway scripts compared with earlier sessions, committed scripts by wall time, the skills Claude never started on its own, with each skill's file, and, when a slash command opened the session, every session that command opened in the last 30 days (see `--history-days` below), with each one's cost, its commits and where you interrupted the command's work. With `--session <id>` it profiles an earlier session of the same project instead. The id is the session's transcript file name without `.jsonl` (see "What a project keeps"). Claude passes the flag when you ask it about an earlier session. `--history-days <n>` sets how many days of the project's earlier sessions the comparisons read (30 by default). `--top <n>` sets how many rows each section of the profile shows (15 by default). `--settings <file>` reads that settings file instead of the project's `session-retro.json`. |
 | `session-retro setup` | Detects the project's settings and writes `session-retro.json`. With `--print` or `--json` it only reports. Flags answer what detection was unsure of: `--script-dir`, `--run-manifest`, `--instructions`. |

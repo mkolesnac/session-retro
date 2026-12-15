@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, quietEntry, reportable, since, splitAt, trend } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, reportable, since, splitAt, trend } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -150,17 +150,17 @@ describe('parseLedger', () => {
 });
 
 describe('migratedLedger', () => {
-  it('keeps the lines of the sessions it is told to keep, as written, quiet lines included', () => {
+  it('keeps the lines of the sessions it is told to keep, as written', () => {
     const mine = ledgerLine({ v: 1, session: 'mine', endedAt: '2025-03-04T10:00:00.000Z', cost: 5, noted: true });
-    const quiet = ledgerLine(quietEntry('mine-quiet', T0));
+    const later = ledgerLine({ v: 1, session: 'mine-later', endedAt: '2025-03-04T12:00:00.000Z', cost: 9 });
     const theirs = ledgerLine({ v: 1, session: 'theirs', endedAt: '2025-03-04T11:00:00.000Z', cost: 7 });
-    const text = mine + theirs + '{"torn\n' + quiet;
-    expect(migratedLedger(text, (id) => id.startsWith('mine'))).toBe(mine + quiet);
+    const text = mine + theirs + '{"torn\n' + later;
+    expect(migratedLedger(text, (id) => id.startsWith('mine'))).toBe(mine + later);
   });
 
   it('keeps nothing from an empty ledger or one with no session to keep', () => {
     expect(migratedLedger('', () => true)).toBe('');
-    expect(migratedLedger(ledgerLine(quietEntry('x', T0)), () => false)).toBe('');
+    expect(migratedLedger(ledgerLine({ v: 1, session: 'x', endedAt: '2025-03-04T10:00:00.000Z' }), () => false)).toBe('');
   });
 });
 
@@ -255,10 +255,11 @@ describe('isDay', () => {
 });
 
 describe('reportable', () => {
-  it('leaves out quiet sessions and sessions the model never replied in', () => {
+  it('leaves out sessions the model never replied in, and an older ledger\'s lines without turns', () => {
     const done = { session: 'a', endedAt: '2025-03-01T00:00:00.000Z', turns: 4 };
     const interrupted = { session: 'b', endedAt: '2025-03-02T00:00:00.000Z', turns: 0, command: '/check-feed' };
-    expect(reportable([done, interrupted, quietEntry('c')])).toEqual([done]);
+    const unprofiled = { v: 1, session: 'c', endedAt: '2025-03-03T00:00:00.000Z', quiet: true };
+    expect(reportable([done, interrupted, unprofiled])).toEqual([done]);
   });
 });
 

@@ -30,7 +30,6 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   tools/ledger/                     the session ledger: one line per profiled session, kept by the watcher; `ledger` reads it per slash command
   tools/savings/                    the fixes a retro applied, and what each has saved since, estimated from the ledger
   skills/retro/SKILL.md             /session-retro:retro, the method
-  skills/quiet/SKILL.md             /session-retro:quiet, the session watcher off for one session
   docs/                             settings.md, instructions.md, cost-model.md
   evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers
   tests/                            plugin-wide tests and fixtures

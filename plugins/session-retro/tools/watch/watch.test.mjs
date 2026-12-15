@@ -32,13 +32,7 @@ function project(caseName) {
   return { work, watchDir, watch };
 }
 
-/** Waits for a detached `check` to write `path`, as long as one could take here. */
-async function appears(path) {
-  for (let i = 0; i < 100 && !existsSync(path); i++) await new Promise((ok) => setTimeout(ok, 50));
-  return existsSync(path);
-}
-
-describe('the off switches', () => {
+describe('the off switch', () => {
   test('the plugin option watch is on by default, a boolean the user sets in /config', () => {
     const { userConfig } = JSON.parse(readFileSync(join(PLUGIN_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
     expect(userConfig.watch).toMatchObject({ type: 'boolean', default: true });
@@ -53,31 +47,6 @@ describe('the off switches', () => {
     watch(['check', '--session', FETCH]);
     expect(watch(['session-start'], { session_id: 'x', cwd: work, source: 'startup' }, off).stdout).toBe('');
     expect(readdirSync(join(watchDir, 'notes'))).toEqual([`${FETCH}.json`]);
-  });
-
-  test('quiet: the session it runs in is skipped when it ends, once', async () => {
-    const { work, watchDir, watch } = project('repeated-fetch');
-    const inSession = { CLAUDE_CODE_SESSION_ID: FETCH };
-    const q = watch(['quiet'], null, inSession);
-    expect(q.status).toBe(0);
-    expect(q.stdout).toContain(`session ${FETCH} gets no note`);
-    expect(existsSync(join(watchDir, 'quiet', FETCH))).toBe(true);
-    expect(watch(['session-end'], { session_id: FETCH, cwd: work }).status).toBe(0);
-    expect(existsSync(join(watchDir, 'quiet', FETCH))).toBe(false);
-    await new Promise((ok) => setTimeout(ok, 1500));
-    expect(existsSync(join(watchDir, 'notes', `${FETCH}.json`))).toBe(false);
-    // the ledger only records that the session was quiet, so a backfill leaves it out
-    const quietLines = readFileSync(join(watchDir, '..', 'ledger.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    expect(quietLines).toEqual([{ v: 1, session: FETCH, endedAt: expect.any(String), quiet: true }]);
-    // the marker is gone, so the session is watched again if it is resumed and ends again
-    watch(['session-end'], { session_id: FETCH, cwd: work });
-    expect(await appears(join(watchDir, 'notes', `${FETCH}.json`))).toBe(true);
-  });
-
-  test('quiet needs the session it runs in', () => {
-    const { watch } = project('clean-session');
-    expect(watch(['quiet'], null, { CLAUDE_CODE_SESSION_ID: '' }).status).toBe(1);
-    expect(watch(['quiet', 'x']).status).toBe(2);
   });
 });
 

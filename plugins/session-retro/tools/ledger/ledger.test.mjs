@@ -11,7 +11,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { EVALS_DIR } from '../../evals/fixtures.mjs';
 import { projectSlug, userStateDir } from '../../lib/projectRoot.mjs';
 import { BIN, cleanup, git, tempDir } from '../../tests/helpers.mjs';
-import { ledgerLine, quietEntry } from './ledgerLib.mjs';
+import { ledgerLine } from './ledgerLib.mjs';
 
 afterAll(cleanup);
 
@@ -206,10 +206,10 @@ describe('session-retro ledger backfill', () => {
     expect(run(['--command', 'check-feed']).stdout).toContain(FETCH);
   });
 
-  test('leaves out a session that asked for quiet, and the report does not count it', () => {
+  test('leaves out a session an older ledger lists as not profiled, and the report does not count it', () => {
     const { run, ledger } = fixtureProject();
     mkdirSync(dirname(ledger), { recursive: true });
-    writeFileSync(ledger, ledgerLine(quietEntry(FETCH)));
+    writeFileSync(ledger, ledgerLine({ v: 1, session: FETCH, endedAt: new Date().toISOString(), quiet: true }));
     expect(run(['backfill']).stdout).toContain('Added 0 session(s)');
     expect(run([]).stdout).toContain('The session ledger has no sessions yet');
   });

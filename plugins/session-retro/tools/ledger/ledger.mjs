@@ -33,8 +33,8 @@
  *   it has not ended. It keeps no notes. It reads every transcript it profiles, so on a long
  *   history it takes minutes; it prints its progress on stderr and what it added on stdout.
  *
- * The report leaves out quiet sessions and sessions interrupted before the model replied
- * (no turns), which the ledger keeps so that a backfill does not add them again.
+ * The report leaves out sessions interrupted before the model replied (no turns), which the
+ * ledger keeps so that a backfill does not add them again.
  *
  * Cost is in input-token equivalents, as in `session-retro profile`. Active time is wall time
  * minus the time spent waiting on the user. A command's change compares the median of its
