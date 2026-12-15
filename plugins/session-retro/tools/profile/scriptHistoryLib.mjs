@@ -857,9 +857,10 @@ export function commandRuns(current, earlier) {
 /**
  * Bump when the cached entries change shape. 4: each entry holds its failed names
  * (`failedNames`). 5: its cost, when each of its commits was made (`commits`), and a main
- * thread's `run` (sessionLib's `runEnd`).
+ * thread's `run` (sessionLib's `runEnd`). 6: its failed names leave out a chained call whose
+ * error is about another command (`errorNamesCall`).
  */
-export const CACHE_FORMAT = 5;
+export const CACHE_FORMAT = 6;
 
 /**
  * The key a cache of per-transcript results is valid for: the fingerprint code

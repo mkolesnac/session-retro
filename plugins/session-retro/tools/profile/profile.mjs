@@ -108,6 +108,7 @@ import {
 import {
   addSkillUse,
   calledName,
+  errorNamesCall,
   commandRuns,
   committedRunsOf,
   committedScriptOf,
@@ -286,7 +287,7 @@ function scriptHistory(days, known) {
       // Bash calls that run a committed tool, timed from the call to its result.
       const started = new Map();
       const timed = [];
-      const bashNames = new Map(); // tool_use id → the name the Bash call ran
+      const bashNames = new Map(); // tool_use id → { name, command }: the name the Bash call ran, and its whole command
       const failed = [];
       const commitIds = new Set(); // Bash calls that run `git commit`
       const commits = []; // when each made its commit
@@ -306,10 +307,13 @@ function scriptHistory(days, known) {
             const script = block.name === 'Bash' ? committedScriptOf(block.input?.command, known) : null;
             if (script && Number.isFinite(ts)) started.set(block.id, { script, ts, targets: externalTargetsOf(block.input?.command) });
             const name = block.name === 'Bash' ? calledName(block.input?.command) : null;
-            if (name) bashNames.set(block.id, name);
+            if (name) bashNames.set(block.id, { name, command: block.input?.command });
             if (block.name === 'Bash' && isCommit(block.input?.command) && Number.isFinite(ts)) commitIds.add(block.id);
-          } else if (block?.type === 'tool_result' && block.is_error && bashNames.has(block.tool_use_id) && isMissingName(resultText(block.content))) {
-            failed.push({ name: bashNames.get(block.tool_use_id), ts: Number.isFinite(ts) ? ts : null });
+          } else if (block?.type === 'tool_result' && block.is_error && bashNames.has(block.tool_use_id)) {
+            // The same rule as for this session's calls (sessionLib's profileTranscript).
+            const { name, command } = bashNames.get(block.tool_use_id);
+            const error = resultText(block.content);
+            if (isMissingName(error) && errorNamesCall(command, error, name)) failed.push({ name, ts: Number.isFinite(ts) ? ts : null });
           }
           if (block?.type === 'tool_result' && commitIds.has(block.tool_use_id) && !block.is_error && Number.isFinite(ts)) commits.push(ts);
           if (block?.type === 'tool_result' && started.has(block.tool_use_id) && Number.isFinite(ts)) {

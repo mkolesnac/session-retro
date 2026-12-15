@@ -150,6 +150,34 @@ describe('session-retro profile', () => {
     expect(full.agents.filter((a) => a.workflow === 'wf_one').map((a) => a.id)).toEqual(['w1', 'w2']);
   });
 
+  test('counts an earlier session under a failed name only when its error is about that name', () => {
+    const root = tempDir('sr-failed-names-');
+    const line = (o) => JSON.stringify({ cwd: repo, timestamp: new Date().toISOString(), ...o });
+    const session = (id, command, error) => {
+      const use = { type: 'tool_use', id: `tu_${id}`, name: 'Bash', input: { command } };
+      const usage = { input_tokens: 4, cache_creation_input_tokens: 900, cache_read_input_tokens: 12000, output_tokens: 60 };
+      mkdirSync(join(root, slug), { recursive: true });
+      writeFileSync(join(root, slug, `${id}.jsonl`), [
+        line({ type: 'user', message: { role: 'user', content: 'Export PN-14.' } }),
+        line({ type: 'user', isMeta: true, message: { role: 'user', content: [{ type: 'text', text: 'Run `trail-kit validate` on the file.' }] } }),
+        line({ type: 'assistant', message: { id: `msg_${id}`, role: 'assistant', model: 'm', content: [use], usage } }),
+        line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: use.id, content: error, is_error: true }] } }),
+      ].join('\n'));
+    };
+    const unknown = "Exit code 2\ntrail-kit: unknown command 'validate'.";
+    session('55555555-0000-4000-8000-000000000001', 'trail-kit validate a.gpx', unknown);
+    session('55555555-0000-4000-8000-000000000002', 'trail-kit validate a.gpx | head', unknown);
+    // validate ran here: a later command of the chain found nothing
+    session('55555555-0000-4000-8000-000000000003', 'trail-kit validate a.gpx; ls exports/old', 'Exit code 1\na.gpx: valid\nls: exports/old: No such file or directory');
+    const now = '55555555-0000-4000-8000-000000000009';
+    session(now, 'trail-kit validate a.gpx', unknown);
+    const r = profile(['--session', now], { env: { SESSION_RETRO_PROJECTS_DIR: root } });
+    expect(r.err).toBe('');
+    const part = r.out.slice(r.out.indexOf('## Failed on a name that does not exist')).split('\n\n')[0];
+    expect(part).toContain('trail-kit validate');
+    expect(part).toContain('earlier: 2 session(s)');
+  });
+
   test('--top limits the rows of a section', () => {
     const r = profile(['--top', '1', '--settings', join(FIXTURE, 'settings.json')]);
     const section = r.out.slice(r.out.indexOf('share  cost'));
