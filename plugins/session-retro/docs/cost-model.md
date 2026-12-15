@@ -35,6 +35,7 @@ A cost proposal cuts cost only by one of these, and only where the quality of wh
 - narrowing what an agent loads;
 - shrinking briefs and reports;
 - keeping a large context from waiting longer than its cache lives;
+- giving work that needs nothing from the work before it a fresh context;
 - removing friction (refusals, reruns, failing calls).
 
 Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality.
@@ -79,6 +80,17 @@ A repeat becomes a finding when its reason has been read in the transcripts and 
 ## Sizing long agent runs
 
 A long run is paid for by every turn of every agent, and an agent's context only grows. Where one agent is asked to do many units of work in a row, the cost of the last unit includes the context of all the earlier ones. The same work split into **consecutive workers**, each given one unit or a few and a fresh context, carries each unit's cost once. The split does not lower quality when each worker's brief holds everything the unit needs and its result is written to a file the next stage reads. A split into parallel workers that each re-read the same material is not this: it repeats the reading.
+
+**Does later work need the earlier?** It does when it uses the earlier work's result, a decision made in it, or what was read for it. Files that do not overlap show none of this: read the text that ordered the work, and what the agent wrote as it went along. A result or a decision can be handed over in a brief. Material the later work needs in full cannot: a fresh agent reads it again, and the split costs more than it saves. Where the transcripts and the text do not settle it, there is no split to propose.
+
+**What would the split have cost?** Compare the two sums, with the agent's figures from the profile:
+
+- as it ran: its turns × its mean context × 0.1;
+- split among n agents: n × the starting context × 1.25, plus the same turns × (the starting context + half of what one agent's share adds to it) × 0.1.
+
+The starting context is what the agent held when the first unit began. What the units add is written to the cache once either way, so it is in neither sum. Few turns or a large starting context make the split the dearer one.
+
+**One after another, or side by side?** Where no unit needs another, the agents can also run at the same time. That shortens the run, and the tokens stay as they are in the split: it is no further saving. The owner chooses, and knows whether the tools the units run can run at once.
 
 ## Recurrence across sessions
 

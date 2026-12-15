@@ -253,6 +253,18 @@ The table is a starting point. A cost driver that fits no row is still a
 candidate, held to the same bar. A `## Step 2` section of the instructions adds
 rows or rules.
 
+**Then ask of each agent that holds a large share of the cost: what of its
+context did its later turns still need?** The rest was sent again on every turn
+all the same, and an agent that starts fresh would not have carried it. Whether
+fresh agents would have cost less is a figure: work it out from the profile
+before you propose them or set them aside. The sum, and how to tell whether
+later work needed the earlier, is in the cost model
+(`session-retro docs path cost-model`, "Sizing long agent runs"): read it before
+you settle this either way. Judge it beside any other saving in the same agent,
+not instead of it. A proposal for fresh agents also says what running them side
+by side would do to the wall time and what it would do to the tokens, and leaves
+that choice to the owner.
+
 ## Step 2b: Find mistakes a check would have caught
 
 Work through three sources:
@@ -341,6 +353,7 @@ A proposal may cut cost only in these ways:
 - narrow what an agent loads
 - shrink briefs and reports
 - keep a large context from waiting longer than its cache lives
+- give work that needs nothing from the work before it a fresh context
 - remove friction
 
 **Never propose:**

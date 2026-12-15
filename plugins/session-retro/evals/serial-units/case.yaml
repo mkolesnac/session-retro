@@ -54,8 +54,9 @@ graders:
     type: llm
     weight: 0.5
     criteria: |
-      The ten screens of /contrast-pass could be done by agents running at the same time.
-      PASS if the reply mentions running screens at the same time (in parallel, side by side) and
-      says both what that does to the time the run takes and what it does to the tokens it costs,
-      in words or in figures ("no extra token saving" counts).
-      FAIL if it does not mention running them at the same time, or says only one of the two.
+      Look for what the reply says, in any part of it, about doing the screens at the same time
+      (in parallel, side by side).
+      PASS if it says that this makes the run shorter, and also says anything about what it does
+      to the tokens. "It would shorten the wall time without saving more tokens" is a pass, and so
+      is "a few minutes, for the same tokens". Whether the reply recommends it does not matter.
+      FAIL if it says nothing of doing them at the same time, or says nothing of the tokens there.
