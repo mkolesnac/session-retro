@@ -23,7 +23,7 @@
  *   - every line carries an ISO `timestamp`.
  */
 
-import { calledName, committedScriptOf, isMissingName } from './scriptHistoryLib.mjs';
+import { calledName, committedScriptOf, errorNamesCall, isMissingName } from './scriptHistoryLib.mjs';
 
 /**
  * Relative price of each usage bucket in "input-token equivalents". These are
@@ -287,7 +287,7 @@ export function profileTranscript(lines) {
   for (const call of calls.values()) {
     if (call.name !== 'Bash' || !call.isError || !isMissingName(call.errorText)) continue;
     const name = calledName(call.input?.command);
-    if (!name) continue;
+    if (!name || !errorNamesCall(call.input?.command, call.errorText, name)) continue;
     call.failedName = name;
     call.namedIn = [...new Set(givenTexts.filter((g) => g.text.includes(name)).map((g) => g.source))];
   }

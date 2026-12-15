@@ -776,6 +776,20 @@ export function isMissingName(errorText) {
   return MISSING_NAME.test(String(errorText ?? '').trim());
 }
 
+/**
+ * Whether a failed call's missing-name error is about the name `calledName` gave it. A
+ * one-command call's error can only be its own; in a chain (`a; ls x`, `a | tail`) a later
+ * command may be the one that found nothing, so there the error must name the program
+ * (`trail-kit: unknown command`, `bash: scripts/x.sh: No such file`, `command not found: x`).
+ */
+export function errorNamesCall(command, errorText, name) {
+  if (!name) return false;
+  const single = String(command ?? '').trim().split(/&&|\|\||[;|\n]/).filter((s) => s.trim()).length === 1;
+  if (single) return true;
+  const program = name.split(' ')[0].replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[\\s'"])${program}:|not found: ${program}(?:\\s|$)`, 'im').test(String(errorText ?? ''));
+}
+
 /** Words that run the next one: dropped, so `bash scripts/x.sh` is named by its script. */
 const RUNNERS = new Set(['bash', 'sh', 'zsh', 'node', 'python', 'python3', 'npx', 'bun', 'deno', 'ruby', 'perl', 'exec', 'sudo', 'env', 'time', 'command']);
 

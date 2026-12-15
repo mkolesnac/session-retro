@@ -3,6 +3,7 @@ import { describe, expect, it, test } from 'vitest';
 import {
   addSkillUse,
   calledName,
+  errorNamesCall,
   commandRuns,
   failedNameHistory,
   idleSkills,
@@ -443,6 +444,16 @@ describe('a call that failed on a name that does not exist', () => {
     expect(isMissingName('Exit code 127 zsh: command not found: trailctl')).toBe(true);
     expect(isMissingName('Exit code 1\n Test Files  1 failed (42)')).toBe(false);
     expect(isMissingName('PreToolUse:Bash hook error: deploy-guard: production deploys run from the release workflow')).toBe(false);
+  });
+
+  it('counts a chained call only where its error names the program', () => {
+    // A later command of the chain found nothing: not the called name's failure.
+    expect(errorNamesCall('session-retro setup --script-dir plugins 2>&1 | tail -5; ls .claude/session-retro.md', 'Exit code 1 wrote session-retro.json ls: .claude/session-retro.md: No such file or directory', 'session-retro setup')).toBe(false);
+    expect(errorNamesCall('trail-kit validate x.gpx | head', "trail-kit: unknown command 'validate'.", 'trail-kit validate')).toBe(true);
+    expect(errorNamesCall('bash scripts/check-offline.sh; echo done', 'bash: scripts/check-offline.sh: No such file or directory', 'scripts/check-offline.sh')).toBe(true);
+    expect(errorNamesCall('trailctl status && ls', 'zsh: command not found: trailctl', 'trailctl status')).toBe(true);
+    // One command: its error is its own.
+    expect(errorNamesCall('trailctl status', 'Exit code 127', 'trailctl status')).toBe(true);
   });
 
   it('names a call by its program and subcommand, or by the script it runs', () => {
