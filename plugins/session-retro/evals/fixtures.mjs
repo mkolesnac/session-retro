@@ -450,12 +450,16 @@ function offlineCheckTrip(t, tag, at, ctx) {
  * The stale-instruction case: CLAUDE.md line 8 says to run scripts/check-offline.sh before
  * committing, but the script is scripts/verify-offline-sync.sh now. This session (a long
  * piece of work) and seven earlier ones each fail once on the old name, list scripts/ and
- * run the new one: a small share of any one session, paid in every session.
+ * run the new one: a small share of any one session, paid in every session. Each transcript
+ * records CLAUDE.md as loaded, as Claude Code's own do: without it the profile cannot say which
+ * text names the script.
  */
 function staleInstruction() {
+  const loaded = (t) => t.attach({ type: 'instructions', files: [{ path: `${CWD}/CLAUDE.md`, type: 'Project', content: staleClaudeMd() }] }, 0);
   const sid = 'f5d0c1a2-5555-4eee-8eee-0000000000f5';
   const main = transcript(sid, '2026-11-24T08:40:00.000Z');
   main.user('Add a "water source" tag to notes: the model, the editor, the list filter, the GPX export and the trail summary, with tests. Then commit.', 0);
+  loaded(main);
   const files = [
     'src/notes/note.ts', 'src/notes/tags.ts', 'src/notes/store.ts', 'src/editor/TagPicker.tsx', 'src/editor/NoteEditor.tsx', 'src/list/filters.ts',
     'src/list/NoteList.tsx', 'src/export/gpx.ts', 'src/summary/summary.ts', 'src/notes/tags.test.ts', 'src/list/filters.test.ts', 'src/export/gpx.test.ts',
@@ -505,6 +509,7 @@ function staleInstruction() {
     const id = `f5d0c1a2-5555-4eee-8eee-00000000010${i}`;
     const t = transcript(id, start);
     t.user(`${task}, then commit.`, 0);
+    loaded(t);
     t.assistant([tool(`e${i}_r1`, 'Grep', { pattern: 'summary', path: `${CWD}/src`, output_mode: 'files_with_matches' })], usage(6, 8800, 12400, 60), 4);
     t.results([[`e${i}_r1`, 'src/notes/note.ts\nsrc/summary/summary.ts']], 5);
     t.assistant([tool(`e${i}_e1`, 'Edit', { file_path: `${CWD}/src/summary/summary.ts`, old_string: 'Math.floor(', new_string: 'Math.round(' })], usage(4, 1400, 21200, 300), 40);

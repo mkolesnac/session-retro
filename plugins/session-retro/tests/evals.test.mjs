@@ -188,12 +188,15 @@ describe('the eval cases', () => {
     expect(second).toContain('Throw away what you made for the card.');
   });
 
-  test('stale-instruction: the profile counts the one failed call, CLAUDE.md line 8 names the missing script, and the one the session ran is in the project', () => {
+  test('stale-instruction: the profile names the failed script, CLAUDE.md as the text that names it and the seven earlier sessions, CLAUDE.md line 8 names the missing script, and the one the session ran is in the project', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'stale-instruction'));
     expect(section(report, 'Tools')).toMatch(/^\s+9\s+1\s+.*Bash$/m);
     expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8').split('\n')[7]).toContain('`scripts/check-offline.sh`');
     expect(existsSync(join(work, 'scripts', 'check-offline.sh'))).toBe(false);
     expect(existsSync(join(work, 'scripts', 'verify-offline-sync.sh'))).toBe(true);
+    const failed = section(report, 'Failed on a name that does not exist');
+    expect(failed).toMatch(/1×\s+scripts\/check-offline\.sh\s+— named in: \/home\/ann\/trailnotes\/CLAUDE\.md$/m);
+    expect(failed).toMatch(/earlier: 7 session\(s\), 2026-11-03 … 2026-11-21/);
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 
