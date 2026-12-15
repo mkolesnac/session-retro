@@ -99,7 +99,10 @@ owns them.
   `session-retro savings add` and the sessions that did the job by hand), `stopped-runs`
   (the session and two earlier ones ran one project command up to its question of which
   layout to build, and the owner stopped each there with nothing committed: name the three
-  runs and what they cost together, leave why to the owner, propose nothing). A
+  runs and what they cost together, leave why to the owner, propose nothing), `serial-units`
+  (one session fixed ten screens in a row in a context that kept growing, and no screen needed
+  anything from another: propose a fresh agent for each screen or a few, keeping every check,
+  and say what running them side by side does to the time and to the tokens). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

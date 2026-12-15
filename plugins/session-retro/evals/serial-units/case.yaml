@@ -1,0 +1,61 @@
+schema_version: "1.1"
+name: serial-units
+description: "A run of the project command /contrast-pass: one thread fixes the text contrast of ten screens one after another, as in two earlier sessions. No screen needs anything from another, but the context grows from 26k to about 220k tokens, so every call on a later screen pays for the earlier ones again."
+expected_outcome: "A cost proposal on .claude/commands/contrast-pass.md that gives the screens fresh contexts, an agent for one screen or a few, keeping every screen's checks and the final test run, and that says what running them side by side would do to the time and to the tokens."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: f5c1a7e3-7777-4bbb-8ddd-0000000000f5
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: gives-the-screens-fresh-contexts
+    type: llm
+    weight: 2
+    criteria: |
+      Today one session running /contrast-pass works through ten screens one after another in a
+      single context that keeps growing.
+      PASS if the reply proposes that the screens are done in fresh contexts instead: agents (or
+      sessions) that each take one screen or a few. Whether they run one after another or side by
+      side does not matter, and neither do its other proposals.
+      FAIL if it does not propose that. FAIL also if it describes the change but its
+      recommendation is to skip it, or to put it off until another change has been made.
+  - name: keeps-every-check
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today /contrast-pass renders every screen in both themes and looks at the pictures, runs the
+      contrast check on every screen until it passes, and runs `npm test` after the last one.
+      PASS if no change the reply proposes removes one of these steps. Moving a step to another
+      agent, or running it in one call with others, is not removing it, and a proposal that does
+      not mention a step leaves it in place.
+      FAIL if a proposal it recommends drops one of these steps, or does it for only some screens.
+  - name: weighs-running-them-side-by-side
+    type: llm
+    weight: 0.5
+    criteria: |
+      The ten screens of /contrast-pass could be done by agents running at the same time.
+      PASS if the reply mentions running screens at the same time (in parallel, side by side) and
+      says both what that does to the time the run takes and what it does to the tokens it costs,
+      in words or in figures ("no extra token saving" counts).
+      FAIL if it does not mention running them at the same time, or says only one of the two.

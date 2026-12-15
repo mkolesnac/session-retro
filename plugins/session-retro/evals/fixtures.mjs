@@ -1530,6 +1530,170 @@ function stoppedRuns() {
   };
 }
 
+/**
+ * The screens /contrast-pass takes, in its order, and for each what the look at its pictures
+ * finds that the check cannot see: `[what is wrong, the fix, file, old text, new text]`, each a
+ * fix of its own, or null.
+ */
+const CONTRAST_SCREENS = [
+  ['notes', ['the date lies over the photo and disappears on a bright one', 'It moves under the photo', 'Screen.tsx', '<Photo note={note}><NoteDate /></Photo>', '<Photo note={note} />\n  <NoteDate />']],
+  ['map', ['the scale bar is lost over the lake', 'It gets the card behind it', 'parts.tsx', '<ScaleBar />', '<Card inset><ScaleBar /></Card>']],
+  ['trails', null],
+  ['huts', ['the "closed" badge runs into the hut name', 'The name gives way to it', 'styles.ts', 'hutName: { flexShrink: 0 }', 'hutName: { flexShrink: 1, marginRight: 8 }']],
+  ['exports', null],
+  ['settings', null],
+  ['search', ['the match highlight hides the letters under it', 'An underline takes its place', 'parts.tsx', '<Mark fill>{match}</Mark>', '<Mark underline>{match}</Mark>']],
+  ['onboarding', ['the step counter sits on the illustration', 'It goes into the footer', 'Screen.tsx', '<Illustration><Steps /></Illustration>\n  <Footer />', '<Illustration />\n  <Footer><Steps /></Footer>']],
+  ['closures', null],
+  ['profile', ['the initials cannot be read on the light avatar', 'They take the dark ink in both themes', 'styles.ts', 'initials: { color: colours.page }', 'initials: { color: colours.inkFixed }']],
+];
+
+/** The WCAG contrast ratio of two #rrggbb colours, to one decimal, as the fixture's check prints it. */
+function contrastRatio(a, b) {
+  const light = (hex) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x);
+  return ((hi + 0.05) / (lo + 0.05)).toFixed(1);
+}
+
+/** The project command the serial-units sessions run: one session takes ten screens one after another, each with its own files and its own check. */
+function contrastPassCommand() {
+  return [
+    '---',
+    'description: After a change to the palette, bring the text of every screen back to a readable contrast',
+    '---',
+    '',
+    '# Contrast pass',
+    '',
+    'After the palette (`docs/colours.md`) changes, every text on every screen has to reach a',
+    'contrast of 4.5:1 again, in the light theme and the dark one. Read `docs/colours.md`, then',
+    `take the screens one after another: ${CONTRAST_SCREENS.map(([s]) => s).slice(0, 6).join(', ')},`,
+    `${CONTRAST_SCREENS.map(([s]) => s).slice(6).join(', ')}. A screen's colours are set where it uses them, in its own`,
+    'three files, which no other screen reads. For each screen:',
+    '',
+    '1. Read its three files in `src/screens/<screen>/`.',
+    '2. Run `node scripts/contrast.mjs --screen <screen>`. It lists each text under 4.5:1.',
+    '3. Give each listed text a colour from `docs/colours.md` that passes on its background.',
+    '4. Render the screen in both themes (`node scripts/render-screen.mjs --screen <screen>`) and',
+    '   look at both pictures: the check does not see text over a photo, a map or a picture. Fix',
+    '   what cannot be read, and render and look again.',
+    '5. Run the check on the screen again. It passes before you go on to the next screen.',
+    '',
+    'After the last screen, run `npm test`, commit, and report what changed on each screen.',
+    '',
+  ].join('\n');
+}
+
+const COLOURS_DOC = [
+  '# Colours',
+  '',
+  'Text colours, each for the light theme and the dark one:',
+  '',
+  '- `ink`: #1f2a24, #eef3ee. Titles and body text.',
+  '- `slate`: #46545c, #b9c6cd. Captions, dates and other secondary text.',
+  '- `moss`: #2a5a41, #9fd0b2. Links and the active state.',
+  '- `rust`: #8a3b1e, #f0b39a. Warnings and closures.',
+  '',
+  'Backgrounds: `page` (#f4f7f2, #141a17) and `card` (#ffffff, #1f2723).',
+  '`inkFixed` (#1f2a24) is the same in both themes, for text on a picture.',
+  '',
+].join('\n');
+
+/** The texts the check lists on a screen, one in each of its files, by the run and the screen: `[style, colour, background, token, file]`. */
+const faintTexts = (run, i) => [
+  ['caption', ['#8fa39a', '#98a59b', '#8d9c93'][run], '#f4f7f2', 'slate', 'Screen.tsx'],
+  i % 2 ? ['link', ['#6fa287', '#74a58c', '#6a9f83'][run], '#ffffff', 'moss', 'parts.tsx'] : ['warning', ['#d98a6a', '#d58f72', '#dc8663'][run], '#ffffff', 'rust', 'parts.tsx'],
+  ['date', ['#9aa8ae', '#a0acb1', '#95a4ab'][run], '#ffffff', 'slate', 'styles.ts'],
+];
+
+/** One of a screen's three files as a Read returns it: `lines` numbered lines of about 100 characters. */
+function screenSource(screen, file, lines) {
+  const name = screen.replace(/^./, (c) => c.toUpperCase());
+  const out = [`// src/screens/${screen}/${file}`];
+  for (let i = 1; out.length < lines; i += 1) {
+    if (file === 'styles.ts') out.push(`export const ${screen}Style${i} = { padding: ${4 + (i % 5) * 4}, fontSize: ${12 + (i % 4) * 2}, lineHeight: 1.${3 + (i % 4)}, borderRadius: ${(i % 3) * 6} };`);
+    else out.push(`  ${i % 2 ? `<Row key="${screen}-${i}" style={s.${screen}Style${i}} title={t('${screen}.row${i}.title')} onPress={() => open${name}Row(${i})} />` : `<Text style={s.${screen}Style${i}} numberOfLines={${1 + (i % 3)}}>{t('${screen}.row${i}.text')}</Text>`}`);
+  }
+  return out.map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n');
+}
+
+/**
+ * One run of /contrast-pass: one thread takes the ten screens in a row, about two minutes and
+ * 19k tokens of context a screen, so the last screens' calls carry all the earlier ones. `run`
+ * picks the run's faint colours, `lines` how long each file it reads is.
+ */
+function contrastPassRun(id, start, run, lines) {
+  const t = transcript(id, start);
+  const u = usageLiving('1h');
+  t.user('<command-message>contrast-pass</command-message>\n<command-name>/contrast-pass</command-name>', 0);
+  t.meta(contrastPassCommand().replace(/^---[\s\S]*?---\n\n/, ''), 0);
+  let ctx = 14200;
+  let at = 5;
+  let n = 0;
+  // One model call with its tool calls, then their results: the context grows by what it writes.
+  const step = (text, calls, write, output, took, next) => {
+    t.assistant([...(text ? [say(text)] : []), ...calls.map(([name, input], k) => tool(`cp${run}_${n}_${k}`, name, input))], u(4, write, ctx, output), at);
+    if (calls.length) t.results(calls.map(([, , result], k) => [`cp${run}_${n}_${k}`, result]), at + took);
+    ctx += write;
+    at += took + next;
+    n += 1;
+  };
+  step(null, [['Read', { file_path: `${CWD}/docs/colours.md` }, COLOURS_DOC.split('\n').map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n')]], 11800, 70, 1, 9);
+  let done = '';
+  const edit = (screen, file, oldText, newText) => ['Edit', { file_path: `${CWD}/src/screens/${screen}/${file}`, old_string: oldText, new_string: newText }, `The file ${CWD}/src/screens/${screen}/${file} has been updated successfully.`];
+  const pngs = (screen, round) => ['light', 'dark'].map((theme) => `/tmp/claude-501/s/${id.slice(-12)}/scratchpad/${screen}-${theme}${round}.png`);
+  const render = (screen, round) => ['Bash', { command: `node scripts/render-screen.mjs --screen ${screen} --out /tmp/claude-501/s/${id.slice(-12)}/scratchpad --suffix "${round}"`, description: `Render ${screen} in both themes` }, pngs(screen, round).map((p) => `rendered ${p}`).join('\n')];
+  const look = (screen, round) => pngs(screen, round).map((p) => ['Read', { file_path: p }, `[image: ${p.split('/').pop()}, 780×1688]`]);
+  CONTRAST_SCREENS.forEach(([screen, unseen], i) => {
+    const faint = faintTexts(run, i);
+    const check = { command: `node scripts/contrast.mjs --screen ${screen}`, description: `Check the contrast on ${screen}` };
+    step(`${done}Next: ${screen}.`, ['Screen.tsx', 'parts.tsx', 'styles.ts'].map((f) => ['Read', { file_path: `${CWD}/src/screens/${screen}/${f}` }, screenSource(screen, f, lines)]), 500, 160, 1, 12);
+    step(null, [['Bash', check, faint.map(([style, fg, bg, , file]) => `src/screens/${screen}/${file}: ${style} ${fg} on ${bg}: ${contrastRatio(fg, bg)}:1, needs 4.5:1`).join('\n')]], 12400, 90, 3, 20);
+    step(faint.map(([style, , , token]) => `${style} takes \`${token}\``).join(', ').replace(/^./, (c) => c.toUpperCase()) + '.', faint.map(([style, fg, , token, file]) => edit(screen, file, `${style}: { color: '${fg}' }`, `${style}: { color: colours.${token} }`)), 400, 620, 1, 12);
+    step(null, [render(screen, '')], 900, 120, 6, 5);
+    step(null, look(screen, ''), 300, 110, 1, 24);
+    if (unseen) {
+      const [wrong, fix, file, oldText, newText] = unseen;
+      step(`In the pictures ${wrong}. ${fix}.`, [edit(screen, file, oldText, newText)], 3100, 420, 1, 8);
+      step(null, [render(screen, '-2')], 500, 120, 6, 5);
+      step(null, look(screen, '-2'), 300, 110, 1, 20);
+    }
+    step('Every text reads in both pictures.', [['Bash', check, `${screen}: every text reaches 4.5:1 in both themes`]], 3100, 110, 3, 10);
+    done = `${screen} passes. `;
+  });
+  step(`${done}That was the last screen.`, [['Bash', { command: 'npm test', description: 'Run every test' }, ' Test Files  46 passed (46)\n      Tests  362 passed (362)']], 300, 90, 48, 6);
+  step(null, [['Bash', { command: 'git commit -am "Bring every screen back to a contrast of 4.5:1 on the new palette"', description: 'Commit' }, `[main ${String(3100000 + run * 7919).slice(0, 7)}] Bring every screen back to a contrast of 4.5:1 on the new palette\n 30 files changed, 39 insertions(+), 37 deletions(-)`]], 200, 120, 1, 6);
+  step(`Every text on the ten screens reaches 4.5:1 in both themes, every test passes, and the change is committed. On ${CONTRAST_SCREENS.filter(([, x]) => x).map(([s]) => s).join(', ')}, the pictures also showed a text the check had passed, and it can be read now.`, [], 200, 260, 0, 0);
+  return t.text();
+}
+
+/**
+ * The serial-units case: one session ran /contrast-pass over ten screens in a row, and so did
+ * two earlier ones. No screen needs anything from another (its files, its colours and its check
+ * are its own), but every call on a later screen sends the earlier ones again: the context grows
+ * from 26k to about 220k tokens. `tests/evals.test.mjs` works out what ten fresh agents would
+ * cost. Nothing else in it can be saved: every file read is edited, no call is made twice, the
+ * fixes found in the pictures differ, and there is no error or wait.
+ * The earlier runs' files are cut short, since only their cost and their command are read.
+ */
+function serialUnits() {
+  const sid = 'f5c1a7e3-7777-4bbb-8ddd-0000000000f5';
+  const earlier = (k) => `f5c1a7e3-7777-4bbb-8ddd-00000000010${k}`;
+  return {
+    sessionId: sid,
+    files: {
+      [`transcripts/${earlier(1)}.jsonl`]: contrastPassRun(earlier(1), '2026-11-12T08:40:00.000Z', 1, 12),
+      [`transcripts/${earlier(2)}.jsonl`]: contrastPassRun(earlier(2), '2026-11-20T13:15:00.000Z', 2, 12),
+      [`transcripts/${sid}.jsonl`]: contrastPassRun(sid, '2026-11-27T09:00:00.000Z', 0, 110),
+      'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, read on a phone in full sun and at night.', '', '- `npm test` runs every test.', ''].join('\n'),
+      'repo/.claude/commands/contrast-pass.md': contrastPassCommand(),
+      'repo/docs/colours.md': COLOURS_DOC,
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -1553,6 +1717,7 @@ export function buildCases() {
     ['plugin-own', pluginStale({ install: TRAIL_KIT_CHECKOUT, ids: { main: 'd9c4e6a8-aaaa-4eee-8fff-0000000000d9', earlier: 'd9c4e6a8-aaaa-4eee-8fff-00000000010' } })],
     ['recorded-fix', recordedFix()],
     ['stopped-runs', stoppedRuns()],
+    ['serial-units', serialUnits()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

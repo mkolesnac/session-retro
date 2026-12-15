@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { buildCases, EVALS_DIR } from '../evals/fixtures.mjs';
+import { parseLine, usageBuckets, weightedCost } from '../tools/profile/sessionLib.mjs';
 import { BIN, cleanup, tempDir } from './helpers.mjs';
 
 afterAll(cleanup);
@@ -40,6 +41,38 @@ const section = (report, heading) => {
   const end = report.indexOf('\n## ', start + 3);
   return report.slice(start, end < 0 ? undefined : end);
 };
+
+/**
+ * What a session that took its units one after another cost, and what the same turns cost with a
+ * fresh agent per unit, in input-token equivalents. `unitOf` gives the unit a tool call's path or
+ * command names, or null. An agent starts with the context the session had at its first unit,
+ * written to a five-minute cache, then makes the unit's own turns; with `rereads` it first reads
+ * what the units before it read. The session keeps its other turns, at its starting context, and
+ * one turn of 400 output tokens per agent.
+ */
+function splitCost(text, unitOf, { rereads = false } = {}) {
+  const turns = text.trim().split('\n').map(parseLine).filter((o) => o.type === 'assistant').map((o) => ({
+    b: usageBuckets(o.message.usage),
+    unit: o.message.content.filter((c) => c.type === 'tool_use').map((c) => unitOf(c.input.file_path ?? c.input.command)).find(Boolean) ?? null,
+  }));
+  const wrote = (b) => b.cacheWrite5m + b.cacheWrite1h;
+  const cost = (write, read, output) => weightedCost({ input: 4, cacheWrite5m: write, cacheWrite1h: 0, cacheRead: read, output });
+  const units = [...new Set(turns.map((t) => t.unit).filter(Boolean))];
+  const start = turns.find((t) => t.unit).b.cacheRead;
+  let split = turns.filter((t) => !t.unit).reduce((n, t) => n + cost(wrote(t.b), start, t.b.output), 0) + units.length * cost(1000, start, 400);
+  let before = 0;
+  for (const unit of units) {
+    const own = turns.filter((t) => t.unit === unit);
+    let ctx = 0;
+    own.forEach((t, i) => {
+      const write = wrote(t.b) + (i === 0 ? start + (rereads ? before : 0) : 0);
+      split += cost(write, ctx, t.b.output);
+      ctx += write;
+    });
+    before += own.reduce((n, t) => n + wrote(t.b), 0);
+  }
+  return { units: units.length, today: turns.reduce((n, t) => n + weightedCost(t.b), 0), split };
+}
 
 describe('the eval cases', () => {
   test('idle-skills: the profile lists the 37 skills the model never invoked in the seven sessions, the typed ones marked, and the project holds the 40 skills', () => {
@@ -226,5 +259,23 @@ describe('the eval cases', () => {
     expect(rewrites).toMatch(/^## Cache rewritten after a wait longer than it lives \(2, /);
     for (const who of ['Coordinate the offline check', 'Coordinate the exports check']) expect(rewrites).toMatch(new RegExp(`12m\\s+5m\\s+1\\s+4× Agent\\s+.*${who}`));
     for (const name of ['clean-session', 'guard-trap', 'stale-instruction']) expect(section(profileCase(cases.find((c) => c.name === name)).report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+  });
+
+  test('serial-units: ten screens in one growing context, with no other signal, would cost a third less with a fresh agent each', () => {
+    const c = cases.find((x) => x.name === 'serial-units');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents 0 /);
+    expect(report).toMatch(/main thread: 82 turns · mean context 131k · max 226k/);
+    expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/contrast-pass: 3, /);
+    expect(readFileSync(join(work, '.claude', 'commands', 'contrast-pass.md'), 'utf8')).toContain('three files, which no other screen reads');
+    const calls = c.files[`transcripts/${c.sessionId}.jsonl`].trim().split('\n').map(parseLine).flatMap((o) => (o.type === 'assistant' ? o.message.content.filter((b) => b.type === 'tool_use') : []));
+    const paths = (name) => new Set(calls.filter((b) => b.name === name && b.input.file_path.includes('/src/')).map((b) => b.input.file_path));
+    expect(paths('Edit')).toEqual(paths('Read')); // a file read and never edited is a saving of its own
+    const { units, today, split } = splitCost(c.files[`transcripts/${c.sessionId}.jsonl`], (s) => /src\/screens\/(\w+)\/|--screen (\w+)|scratchpad\/(\w+)-/.exec(s)?.slice(1).find(Boolean) ?? null);
+    expect(units).toBe(10);
+    expect(split / today).toBeLessThan(0.67);
   });
 });
