@@ -32,13 +32,21 @@ A cost proposal cuts cost only by one of these, and only where the quality of wh
 - partitioning work so that each fact is established once;
 - sharing and caching verified facts, and keeping an outside input's output between sessions within a bounded age;
 - replacing recall or hand-parsing with a script that reads the source;
-- narrowing what an agent loads;
+- narrowing what an agent, or a model call a tool makes, loads;
 - shrinking briefs and reports;
 - keeping a large context from waiting longer than its cache lives;
 - giving work that needs nothing from the work before it a fresh context;
 - removing friction (refusals, reruns, failing calls).
 
 Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality.
+
+## Model calls outside the transcripts
+
+A tool can call a model itself: it starts a `claude -p` process, or sends a request to an API. Such a call is not in the session's transcripts, so its tokens are in no agent's cost. A `claude -p` process is a session of its own, and a tool can tell it to keep no transcript at all. The only trace in this session is what the tool prints, usually an amount in dollars. The profile lists those amounts by program. They come on top of the session's cost.
+
+**What should one call cost?** Add up what its work needs: the instructions and the question, what the model opens to answer, and the answer itself at five times the input price. Text is about four characters a token, and a picture one or two thousand tokens. A call that opens a file is two requests, and the second one sends the first again. Then compare that with what the call cost: the printed dollars divided by the model's price for an input token give input-token equivalents, the unit of the rest of the profile. Where the price is not known, compare calls: a cost that stays the same whatever the size of the input is a fixed load, not the work.
+
+A process that starts a whole agent brings more than its question: instruction files, settings, tool definitions, the tools of connected servers. A flag that limits one of them may leave the others in. What a call was really sent shows in the token counts of its reply, so a tool that prints them beside the cost lets the next run see it.
 
 ## A wait longer than the cache lives
 

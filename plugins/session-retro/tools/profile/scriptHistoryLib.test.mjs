@@ -21,6 +21,7 @@ import {
   MIN_BODY_CHARS,
   pathToken,
   pathTokens,
+  programsIn,
   projectRelative,
   repeatedExternalInputs,
   scriptFingerprint,
@@ -511,5 +512,19 @@ describe('commandRuns', () => {
   it('is this session alone when no other session ran its command, and null when no command opened it', () => {
     expect(commandRuns(current, [{ ...current }]).sessions).toHaveLength(1);
     expect(commandRuns({ session: 's-now', cost: 100, commits: 0, run: null }, [])).toBeNull();
+  });
+});
+
+describe('programsIn', () => {
+  const roots = ['/home/ann/trailnotes'];
+  it('names scripts by their path and other programs with their subcommand, in a loop and behind a variable too', () => {
+    expect(programsIn('cd src && node --no-warnings /home/ann/trailnotes/scripts/cold-read.mjs a=a.png | tail -3', { roots })).toEqual(['scripts/cold-read.mjs']);
+    expect(programsIn('for s in a b; do KIT=1 trail-kit describe $s.png; done')).toEqual(['trail-kit describe']);
+    expect(programsIn('R=/opt/kit; T=$R/bin/trail-kit\n"$T" describe a.png')).toEqual(['trail-kit describe']);
+    expect(programsIn('npx tsx scripts/read.ts && claude -p "Say hi"')).toEqual(['scripts/read.ts', 'claude']);
+  });
+  it('leaves out what only reads or moves files, and inline code', () => {
+    expect(programsIn("cat out.txt | grep -c x; mkdir -p a; python3 - <<'E'\nprint('$0.10')\nE\nnode -e 'x()'; git log")).toEqual([]);
+    expect(programsIn(undefined)).toEqual([]);
   });
 });

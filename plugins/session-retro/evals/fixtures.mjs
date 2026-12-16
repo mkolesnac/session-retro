@@ -1847,6 +1847,259 @@ function linkedUnits() {
   };
 }
 
+/**
+ * The map symbols /redraw-symbols redraws, by group: the symbols, and for a group whose first
+ * sheet a cold reader misread, which symbol, what it was taken for and what was changed.
+ */
+const SYMBOL_GROUPS = [
+  ['peaks', ['summit', 'saddle', 'viewpoint', 'cairn'], null],
+  ['water', ['spring', 'ford', 'waterfall', 'lake'], ['ford', 'a road running into the sea', 'The path now goes on past the waves on both banks']],
+  ['shelter', ['hut', 'bivouac', 'campsite', 'picnic'], ['bivouac', 'a warning triangle', 'The tent gets its open flap and a ground line']],
+  ['hazards', ['rockfall', 'cliff', 'avalanche', 'bog'], null],
+  ['access', ['trailhead', 'busstop', 'parking', 'gate'], null],
+];
+
+const SYMBOLS_DOC = [
+  '# Map symbols',
+  '',
+  'A symbol is drawn on a 48 by 48 grid and shown at 24 points, over every map style.',
+  '',
+  '- One shape, filled. No outline thinner than 3 units, no gap narrower than 4.',
+  '- The shape fills 36 to 40 units of the grid in its longer direction and sits on unit 44.',
+  '- No letters and no numbers: the app is read in nine languages.',
+  '- `ink` on a light map style, `paper` on a dark one. Only a hazard takes `rust`.',
+  '- A halo of 2 units separates the shape from the contour lines.',
+  '- Two symbols of one group differ in their outline, not only inside it.',
+  '',
+].join('\n');
+
+/** The project command the hidden-model-calls session runs: an agent per group of symbols, and a cold reader for each group's finished sheet. */
+function redrawSymbolsCommand() {
+  return [
+    '---',
+    'description: Redraw the map symbols for a new map style, a group at a time, until a stranger can name each one',
+    'argument-hint: "<map style>"',
+    '---',
+    '',
+    '# Redraw the symbols',
+    '',
+    'Redraw the map symbols for the map style $ARGUMENTS.',
+    '',
+    `1. Start one general-purpose agent per group, in parallel: ${SYMBOL_GROUPS.map(([g]) => g).join(', ')}. Brief`,
+    '   each one: "Redraw the <group> symbols for the map style $ARGUMENTS. Read docs/symbols.md.',
+    '   For each symbol in src/map/symbols/<group>/: read it, redraw it, render it on the map',
+    '   (`node scripts/render-symbol.mjs --symbol <name> --style $ARGUMENTS`) and look at the',
+    '   pictures until it reads at 24 points. Then render the group\'s sheet (`--sheet <group>`)',
+    '   and have a cold reader name its symbols (`node scripts/cold-read.mjs <label>=<sheet>`):',
+    '   you know what you drew, the reader does not. Redraw what it misreads, and have the new',
+    '   sheet read again. Report what each symbol shows now and what the reader called it."',
+    '2. Run `npm test -- symbols`, commit, and report.',
+    '',
+  ].join('\n');
+}
+
+/** The project's tool for a cold reading: a Claude process of its own for each picture, whose cost only its last line tells. */
+const COLD_READ_SCRIPT = [
+  '#!/usr/bin/env node',
+  '/**',
+  ' * Cold readings of symbol sheets: each sheet goes to its own `claude -p` call that has the',
+  ' * question, the picture and the Read tool alone, so the reader knows nothing of the session',
+  ' * that drew it.',
+  ' *',
+  ' *   node scripts/cold-read.mjs [--out-dir <dir>] <label>=<sheet.png> [<label>=<sheet.png>...]',
+  ' *',
+  ' * Each sheet has a reader of its own: one that saw two would guess the second from the first.',
+  ' * The answer is written to <label>.reading.md. Prints a line per sheet, then the cost.',
+  ' */',
+  "import { spawn } from 'node:child_process';",
+  "import { writeFileSync } from 'node:fs';",
+  "import { tmpdir } from 'node:os';",
+  "import { dirname, join, resolve } from 'node:path';",
+  '',
+  'const QUESTION = `You are looking at symbols from a map you have never seen. Open the picture. For each',
+  'symbol, from left to right, say in a few words what you take it to mark on the map. Say so when',
+  'you cannot tell.`;',
+  '',
+  'const args = process.argv.slice(2);',
+  "const outAt = args.indexOf('--out-dir');",
+  'const outDir = outAt < 0 ? null : args.splice(outAt, 2)[1];',
+  "const sheets = args.map((a) => ({ label: a.slice(0, a.indexOf('=')), picture: resolve(a.slice(a.indexOf('=') + 1)) }));",
+  '',
+  'let costUsd = 0;',
+  '',
+  '/** One reading, started outside the repository so no CLAUDE.md is read in. */',
+  'function read({ picture }) {',
+  '  return new Promise((done) => {',
+  '    const child = spawn(',
+  "      'claude',",
+  '      [',
+  "        '-p',",
+  "        '--model', 'claude-opus-5-5',",
+  "        '--system-prompt', QUESTION,",
+  "        '--tools', 'Read',",
+  "        '--allowedTools', 'Read',",
+  "        '--add-dir', dirname(picture),",
+  "        '--setting-sources', '',",
+  "        '--no-session-persistence',",
+  "        '--output-format', 'json',",
+  '      ],',
+  "      { cwd: tmpdir(), stdio: ['pipe', 'pipe', 'inherit'] },",
+  '    );',
+  "    let out = '';",
+  "    child.stdout.on('data', (d) => (out += d));",
+  "    child.on('close', () => {",
+  '      try {',
+  '        const reply = JSON.parse(out);',
+  '        costUsd += reply.total_cost_usd ?? 0;',
+  '        done(reply.is_error ? null : reply.result);',
+  '      } catch {',
+  '        done(null);',
+  '      }',
+  '    });',
+  '    child.stdin.end(`The picture: ${picture}`);',
+  '  });',
+  '}',
+  '',
+  'const answers = await Promise.all(sheets.map(read));',
+  'sheets.forEach(({ label, picture }, i) => {',
+  '  const path = join(outDir ?? dirname(picture), `${label}.reading.md`);',
+  '  if (answers[i]) writeFileSync(path, `${answers[i]}\\n`);',
+  "  console.log(`${label}: ${answers[i] ? path : 'FAILED'}`);",
+  '});',
+  'const failed = answers.filter((a) => !a).length;',
+  'console.log(`${sheets.length} reading(s), ${failed} failed · $${costUsd.toFixed(2)} at API list prices`);',
+  'process.exit(failed ? 1 : 0);',
+  '',
+].join('\n');
+
+/** A symbol's drawing: `lines` lines of about 95 characters, each a stroke of its outline. */
+function symbolDrawing(name, lines, k) {
+  const out = [`// ${name}, on the 48 by 48 grid`, `export const ${name} = symbol('${name}', [`];
+  for (let i = 0; i < lines; i += 1) {
+    const at = (m) => ((i * m + k * 11 + name.length * 5) % 440) / 10 + 2;
+    out.push(`  curve([${at(37).toFixed(1)}, ${at(53).toFixed(1)}], [${at(71).toFixed(1)}, ${at(29).toFixed(1)}], [${at(43).toFixed(1)}, ${at(61).toFixed(1)}], { fill: ${i % 4 ? "'ink'" : "'paper'"}, halo: ${i % 3 ? 2 : 0} }),`);
+  }
+  out.push(']);');
+  return out.join('\n');
+}
+
+const numbered = (text) => text.split('\n').map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n');
+
+/** What a cold reader answers about a group's sheet: the symbols named, the one in `wrong` mistaken. */
+const coldAnswer = (symbols, wrong) => symbols.map((s, i) => `${i + 1}. ${s === wrong?.[0] ? `${wrong[1].replace(/^./, (c) => c.toUpperCase())}, I am not sure.` : `${COLD_NAMES[s]}.`}`).join('\n');
+const COLD_NAMES = {
+  summit: 'A mountain top', saddle: 'A pass between two peaks', viewpoint: 'A place with a view', cairn: 'A pile of stones that marks the way',
+  spring: 'Water coming out of the ground', ford: 'A place where the path crosses a stream on foot', waterfall: 'A waterfall', lake: 'A lake',
+  hut: 'A mountain hut', bivouac: 'A small tent, a place to sleep outside', campsite: 'A campsite', picnic: 'A table to eat at',
+  rockfall: 'Falling rocks', cliff: 'A steep edge', avalanche: 'Snow sliding down a slope', bog: 'Wet, soft ground',
+  trailhead: 'The start of a path', busstop: 'A bus stop', parking: 'A place to leave the car', gate: 'A gate across the path',
+};
+
+/**
+ * The hidden-model-calls case: a /redraw-symbols run of five agents, each drawing four symbols
+ * and then having a cold reader name them from one small sheet. The reader is a `claude -p`
+ * process the project's own tool starts, so no transcript holds it and the profile does not
+ * count it: the only trace is the last line the tool prints. Each of the seven readings cost
+ * about $0.67, for one small picture and four short lines, whichever sheet it was: the price of
+ * well over 100k input tokens, where the picture, the question and the answer need a few
+ * thousand. The seven together come to about a million, beside the 2.5M the profile counts. No
+ * reading was cheap, so nothing in the session shows by comparison that these were dear.
+ * Modelled on three real sessions with such a cost, whose retros did not mention it.
+ * The drawing is the work: no agent needs what another found, and the two second readings
+ * followed a symbol that was misread.
+ */
+function hiddenModelCalls() {
+  const sid = 'b4e8d2f6-9999-4ddd-8fff-0000000000b4';
+  const start = '2026-11-30T09:00:00.000Z';
+  const style = 'winter';
+  const pad = '/tmp/claude-501/s/0000000000b4/scratchpad';
+  const command = redrawSymbolsCommand();
+  const brief = (g) => `Redraw the ${g} symbols for the map style ${style}. Read docs/symbols.md. For each symbol in src/map/symbols/${g}/: read it, redraw it, render it on the map (\`node scripts/render-symbol.mjs --symbol <name> --style ${style}\`) and look at the pictures until it reads at 24 points. Then render the group's sheet (\`--sheet ${g}\`) and have a cold reader name its symbols (\`node scripts/cold-read.mjs <label>=<sheet>\`): you know what you drew, the reader does not. Redraw what it misreads, and have the new sheet read again. Report what each symbol shows now and what the reader called it.`;
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, on a map that is read outdoors.', '', '- `npm test` runs every test.', ''].join('\n'),
+    'repo/.claude/commands/redraw-symbols.md': command,
+    'repo/docs/symbols.md': SYMBOLS_DOC,
+    'repo/scripts/cold-read.mjs': COLD_READ_SCRIPT,
+  };
+  const prices = [['0.67'], ['0.66', '0.68'], ['0.68', '0.67'], ['0.66'], ['0.67']];
+  const ends = [];
+
+  SYMBOL_GROUPS.forEach(([group, symbols, wrong], gi) => {
+    const agentId = `e${gi}000000000000e`;
+    const t = transcript(sid, start, { sidechain: true, agentId });
+    const u = usageLiving('5m');
+    let ctx = 0;
+    let at = 12 + gi;
+    let n = 0;
+    t.user(brief(group), at);
+    at += 6;
+    const step = (text, calls, write, output, took, next) => {
+      t.assistant([...(text ? [say(text)] : []), ...calls.map(([name, input], k) => tool(`rs${gi}_${n}_${k}`, name, input))], u(4, write, ctx, output), at);
+      if (calls.length) t.results(calls.map(([, , result], k) => [`rs${gi}_${n}_${k}`, result]), at + took);
+      ctx += write;
+      at += took + next;
+      n += 1;
+    };
+    const file = (s) => `${CWD}/src/map/symbols/${group}/${s}.ts`;
+    const pngs = (s, v) => ['light', 'dark'].map((m) => `${pad}/${s}-${m}-${v}.png`);
+    const render = (s, v) => ['Bash', { command: `node scripts/render-symbol.mjs --symbol ${s} --style ${style} --out ${pad} --suffix ${v}`, description: `Render ${s} on the map` }, pngs(s, v).map((p) => `rendered ${p}`).join('\n')];
+    const look = (s, v) => pngs(s, v).map((p) => ['Read', { file_path: p }, `[image: ${p.split('/').pop()}, 960×960]`]);
+    const sheet = (v) => ['Bash', { command: `node scripts/render-symbol.mjs --sheet ${group} --style ${style} --out ${pad} --suffix ${v}`, description: `Render the ${group} sheet` }, `rendered ${pad}/${group}-sheet-${v}.png (384×96)`];
+    const cold = (v, miss) => [
+      'Bash',
+      { command: `mkdir -p ${pad}/${group}-read && node scripts/cold-read.mjs --out-dir ${pad}/${group}-read sheet${v}=${pad}/${group}-sheet-${v}.png 2>&1 | tail -3; cat ${pad}/${group}-read/sheet${v}.reading.md`, description: `Have a cold reader name the ${group} symbols` },
+      `sheet${v}: ${pad}/${group}-read/sheet${v}.reading.md\n1 reading(s), 0 failed · $${prices[gi][v - 1]} at API list prices\n${coldAnswer(symbols, miss)}`,
+    ];
+
+    step(null, [['Read', { file_path: `${CWD}/docs/symbols.md` }, numbered(SYMBOLS_DOC)]], 38200, 90, 1, 6);
+    let before = 700;
+    symbols.forEach((s, i) => {
+      const old = symbolDrawing(s, 88, gi + i);
+      const redrawn = symbolDrawing(s, 46, gi + i + 7);
+      step(`${i ? `${symbols[i - 1]} reads at 24 points. ` : ''}Next: ${s}.`, [['Read', { file_path: file(s) }, numbered(old)]], before, 130, 1, 14 + i);
+      step(`The ${s} has too many strokes for 24 points on the ${style} style. I redraw it as one shape.`, [['Write', { file_path: file(s), content: `${redrawn}\n` }, `The file ${file(s)} has been updated successfully.`]], 5200, 3100, 1, 8);
+      step(null, [render(s, 1)], 3300, 130, 5, 5);
+      step(null, look(s, 1), 300, 150, 1, 18 + gi);
+      step(['On the dark map the halo closes the inner gap.', 'The foot of the shape is lost in a contour line.', 'It sits too high on the grid beside its neighbours.', 'Its outline is too close to the symbol before it.'][(i + gi) % 4], [['Edit', { file_path: file(s), old_string: redrawn.split('\n').slice(4, 16).join('\n'), new_string: symbolDrawing(s, 46, gi + i + 8).split('\n').slice(4, 16).join('\n') }, `The file ${file(s)} has been updated successfully.`]], 2700, 1500, 1, 7);
+      step(null, [render(s, 2)], 1700, 130, 5, 5);
+      step(null, look(s, 2), 300, 150, 1, 15 + i);
+      before = 2700;
+    });
+    step(`${symbols[3]} reads at 24 points. The group's sheet next.`, [sheet(1)], before, 160, 4, 4);
+    step(null, [cold(1, wrong)], 300, 260, 24 + gi, 7);
+    if (wrong) {
+      const [s, taken, fix] = wrong;
+      const drawn = symbolDrawing(s, 46, gi + 12);
+      step(`The reader took the ${s} for ${taken}. ${fix}.`, [['Edit', { file_path: file(s), old_string: drawn.split('\n').slice(20, 34).join('\n'), new_string: symbolDrawing(s, 46, gi + 13).split('\n').slice(20, 34).join('\n') }, `The file ${file(s)} has been updated successfully.`]], 500, 1800, 1, 6);
+      step(null, [render(s, 3), sheet(2)], 2000, 240, 8, 5);
+      step(null, look(s, 3), 400, 150, 1, 14);
+      step('It reads as one shape on both maps.', [cold(2, null)], 2800, 270, 22 + gi, 6);
+    }
+    const report = `${symbols.map((s) => `- ${s}: one shape, read by the cold reader as "${COLD_NAMES[s].toLowerCase()}".`).join('\n')}${wrong ? `\nThe first ${wrong[0]} was taken for ${wrong[1]}. ${wrong[2]}, and a second reader named it.` : ''}`;
+    step(report, [], 400, 320, 0, 0);
+    ends.push(at);
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = t.text();
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description: `Redraw the ${group} symbols`, parentAgentId: null, spawnDepth: 1, toolUseId: `tu_${group}`, model: MODEL })}\n`;
+    files[`report:${group}`] = report;
+  });
+
+  const main = transcript(sid, start);
+  const u = usageLiving('1h');
+  main.user(`<command-message>redraw-symbols</command-message>\n<command-name>/redraw-symbols</command-name>\n<command-args>${style}</command-args>`, 0);
+  main.meta(command.replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', style), 0);
+  main.assistant([say('Starting one agent for each of the five groups.'), ...SYMBOL_GROUPS.map(([g]) => tool(`tu_${g}`, 'Agent', { description: `Redraw the ${g} symbols`, subagent_type: 'general-purpose', prompt: brief(g) }))], u(12, 10600, 14200, 1500), 6);
+  const back = Math.max(...ends) + 2;
+  main.results(SYMBOL_GROUPS.map(([g]) => [`tu_${g}`, files[`report:${g}`]]), back);
+  for (const [g] of SYMBOL_GROUPS) delete files[`report:${g}`];
+  main.assistant([tool('tu_t1', 'Bash', { command: 'npm test -- symbols', description: 'Run the symbol tests' })], u(4, 3200, 24800, 80), back + 8);
+  main.results([['tu_t1', ' Test Files  5 passed (5)\n      Tests  60 passed (60)']], back + 20);
+  main.assistant([tool('tu_c1', 'Bash', { command: 'git add src/map/symbols && git commit -m "Redraw the map symbols for the winter style"', description: 'Commit the symbols' })], u(4, 300, 28000, 110), back + 26);
+  main.results([['tu_c1', '[main 5c1e0d7] Redraw the map symbols for the winter style\n 20 files changed, 960 insertions(+), 1800 deletions(-)']], back + 27);
+  main.assistant([say('All twenty symbols are redrawn for the winter style and committed, and the symbol tests pass. A cold reader named every one. Two needed a second drawing first: the ford was taken for a road running into the sea, and the bivouac for a warning triangle.')], u(4, 300, 28300, 220), back + 34);
+  files[`transcripts/${sid}.jsonl`] = main.text();
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -1872,6 +2125,7 @@ export function buildCases() {
     ['stopped-runs', stoppedRuns()],
     ['serial-units', serialUnits()],
     ['linked-units', linkedUnits()],
+    ['hidden-model-calls', hiddenModelCalls()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

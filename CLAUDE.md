@@ -104,7 +104,10 @@ owns them.
   anything from another: propose a fresh agent for each screen or a few, keeping every check,
   and say what running them side by side does to the time and to the tokens), `linked-units`
   (the same shape, but each of eight trails is graded against the full reports of those before
-  it, so fresh agents would read them again and cost more: propose nothing). A
+  it, so fresh agents would read them again and cost more: propose nothing), `hidden-model-calls`
+  (five agents had a tool start a Claude process for each of seven small pictures, and each cost
+  about $0.67, which only the tool's last line says: count that cost beside the session's, and
+  propose finding what a reading carries beside its work, keeping every reading). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

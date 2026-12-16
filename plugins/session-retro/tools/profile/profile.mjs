@@ -41,6 +41,10 @@
  * not dollars: it ranks agents and waste against each other, which is all a retro
  * needs.
  *
+ * A command that calls a model on its own (a `claude -p` process, an API request) leaves nothing
+ * of it in the session's transcripts, so that cost is in no agent's row. Where the command printed it, the report lists
+ * it by program, in the dollars it printed.
+ *
  * A run resumed after an interruption spans several sessions. When the invoking
  * session is listed in a run manifest (a file matched by the settings'
  * `runManifests` globs, whose `sessions` array lists the run's sessions) the run's
@@ -96,6 +100,7 @@ import {
   findRepeats,
   isCommit,
   isSessionId,
+  modelCallsOutside,
   profileTranscript,
   parseLine,
   resultText,
@@ -410,7 +415,7 @@ function scriptHistoryReport(sessionIds, days, current) {
   };
 }
 
-function report({ session, agents }, top, scripts, run = null, known = null) {
+function report({ session, agents }, top, scripts, run = null, known = null, outside = []) {
   const out = [];
   const say = (s = '') => out.push(s);
   const total = agents.reduce((s, a) => s + a.cost, 0);
@@ -441,6 +446,8 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
   say(`usage: cache read ${fmtK(u.cacheRead)} · cache write ${fmtK(u.cacheWrite5m + u.cacheWrite1h)} · uncached in ${fmtK(u.input)} · output ${fmtK(u.output)}`);
   say(`main thread: ${main.turns} turns · mean context ${fmtK(main.meanContext)} · max ${fmtK(main.maxContext)}`);
 
+  const outsideUsd = outside.reduce((n, r) => n + r.usd, 0);
+  if (outside.length) say(`not in that cost: $${outsideUsd.toFixed(2)} of model calls that commands made on their own (below)`);
   say('\n## Agents by cost');
   say('share  cost   turns  meanCtx  wall   calls  loaded  brief  report  depth  agent');
   say('(loaded = tool-result chars pulled into that agent\'s context; cost ≈ turns × meanCtx, so both levers show here)');
@@ -450,6 +457,20 @@ function report({ session, agents }, top, scripts, run = null, known = null) {
         `${fmtDur(a.wallMs).padStart(5)}  ${String(a.calls.length).padStart(5)}  ${fmtK(a.calls.reduce((n, c) => n + (c.resultChars ?? 0), 0)).padStart(6)}  ${fmtK(a.briefChars).padStart(5)}  ` +
         `${a.reportChars === null ? '    -' : fmtK(a.reportChars).padStart(6)}  ${String(a.depth).padStart(5)}  ${a.id === 'main' ? 'main' : `${a.id.slice(0, 7)} [${a.agentType}] ${clip(a.label, 60)}`}`,
     );
+  }
+
+  // A command that starts a model of its own (a `claude -p` process, an API request) leaves
+  // nothing of it in the session's transcripts: its cost is in no agent's row, and what it printed is the only trace of it.
+  if (outside.length) {
+    say(`\n## Model calls outside the transcripts, by what their commands printed (${outside.reduce((n, r) => n + r.calls, 0)} commands, $${outsideUsd.toFixed(2)})`);
+    say('in no figure above; one command may make several calls: its printed line says how many');
+    say('  total  commands   time  program');
+    for (const r of outside.slice(0, top)) {
+      say(`${`$${r.usd.toFixed(2)}`.padStart(7)}  ${String(r.calls).padStart(8)}  ${fmtDur(r.ms).padStart(5)}  ${r.program}`);
+      say(`         cheapest: ${clip(r.least.line, 140)}`);
+      if (r.calls > 1) say(`         dearest:  ${clip(r.most.line, 140)}`);
+    }
+    if (outside.length > top) say(`… ${outside.length - top} more in the JSON profile (outside)`);
   }
 
   // Same description spawned more than once — a rerun, or a stage fanned out with no partition.
@@ -729,9 +750,10 @@ for (const c of data.agents.flatMap((a) => a.calls)) {
   const ran = c.name === 'Bash' ? committedRunsOf(c.input?.command, known) : [];
   if (ran.length) c.ran = ran;
 }
-console.log(report(data, top, scripts, run?.loaded.length ? run : null, known));
+const outside = modelCallsOutside(data.agents, known);
+console.log(report(data, top, scripts, run?.loaded.length ? run : null, known, outside));
 const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);
-writeFileSync(jsonPath, JSON.stringify({ session: sessionId, agents: data.agents, scripts }, null, 1));
+writeFileSync(jsonPath, JSON.stringify({ session: sessionId, agents: data.agents, outside, scripts }, null, 1));
 console.log(`\nfull profile: ${jsonPath}`);

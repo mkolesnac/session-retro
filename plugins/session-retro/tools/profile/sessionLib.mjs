@@ -23,7 +23,7 @@
  *   - every line carries an ISO `timestamp`.
  */
 
-import { calledName, committedScriptOf, errorNamesCall, isMissingName } from './scriptHistoryLib.mjs';
+import { calledName, committedScriptOf, errorNamesCall, isMissingName, programsIn } from './scriptHistoryLib.mjs';
 
 /**
  * Relative price of each usage bucket in "input-token equivalents". These are
@@ -264,6 +264,10 @@ export function profileTranscript(lines) {
         if (!call) continue;
         call.resultChars = resultText(block.content).length;
         call.isError = Boolean(block.is_error);
+        if (call.name === 'Bash') {
+          const costs = printedModelCosts(resultText(block.content));
+          if (costs.length) call.printedCosts = costs;
+        }
         // 400, not less: a refusal's reason often follows a long absolute path
         // ("...isolated in the tree <path>, but this command runs awk...").
         if (call.isError) call.errorText = collapse(resultText(block.content)).slice(0, 400);
@@ -313,6 +317,75 @@ export function profileTranscript(lines) {
     instructionFiles: [...instructionFiles.values()],
     cacheRewrites: findCacheRewrites(turnLog),
   };
+}
+
+// ── Model calls outside the transcripts ──────────────────────────────────────
+
+/**
+ * How a command's output states what its own model calls cost, the surest first; only the first
+ * kind found in an output counts, since a tool that prints a total often prints its parts too:
+ *   - the total of the CLI's JSON reply (`"total_cost_usd": 0.67`);
+ *   - a `costUsd` field;
+ *   - a line with an amount in dollars and cents that also speaks of the API, of tokens or of a
+ *     model (`2 reading(s) · $1.34 at API list prices`), short enough to be a tool's summary and
+ *     not a paragraph. An amount alone is a product's price.
+ */
+const TOTAL_FIELD = /\btotal_cost_usd"?\s*[:=]\s*(\d+(?:\.\d+)?)/i;
+const COST_FIELD = /\bcost_?usd"?\s*[:=]\s*(\d+(?:\.\d+)?)/i;
+const DOLLARS = /\$\s?(\d+\.\d{2,})(?!\d*\s*(?:\/|per\b))/;
+const MODEL_WORDS = /\bAPI\b|\btokens?\b|\b(?:claude|opus|sonnet|haiku|gpt|gemini)\b/i;
+
+/** The model costs a command's output states: `[{ usd, line }]`, one for each line that states one. */
+export function printedModelCosts(text) {
+  const lines = String(text ?? '').split('\n');
+  const find = (read) => lines.map((line) => ({ usd: Number(read(line)?.[1]), line: collapse(line).slice(0, 200) })).filter((c) => c.usd > 0);
+  for (const read of [(l) => TOTAL_FIELD.exec(l), (l) => COST_FIELD.exec(l), (l) => (l.length <= 200 && MODEL_WORDS.test(l) ? DOLLARS.exec(l) : null)]) {
+    const costs = find(read);
+    if (costs.length) return costs;
+  }
+  return [];
+}
+
+/**
+ * The model calls the session's commands made on their own, by the program that made them. Such
+ * a call (a `claude -p` process, a request to an API) is not in the session's transcripts, so no
+ * agent's cost holds it; what the command printed is the only trace. Each row is `{ program, calls, usd,
+ * ms, least, most }`: the commands that printed a cost, what they printed together, and the
+ * cheapest and the dearest of them as `{ usd, line }`. A command that only read a file shows a
+ * cost an earlier one printed, and is left out, and so is an amount of four decimals or more that
+ * an earlier command printed: no two calls cost the same to that digit. Where a command ran several programs, the cost
+ * goes to the one that most of the session's cost-printing commands ran, then to the last named.
+ */
+export function modelCallsOutside(agents, { roots = [] } = {}) {
+  const seen = new Set();
+  const isNew = ({ usd }) => {
+    if (!/\.\d{4}/.test(String(usd))) return true;
+    return !seen.has(usd) && Boolean(seen.add(usd));
+  };
+  const paid = agents
+    .flatMap((a) => a.calls)
+    .filter((c) => c.printedCosts)
+    .sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0))
+    .map((call) => ({ call, programs: programsIn(call.input?.command, { roots }) }))
+    .filter((p) => p.programs.length)
+    .map((p) => ({ ...p, costs: p.call.printedCosts.filter(isNew) }))
+    .filter((p) => p.costs.length);
+  const votes = new Map();
+  for (const { programs } of paid) for (const p of programs) votes.set(p, (votes.get(p) ?? 0) + 1);
+  const rows = new Map();
+  for (const { call, programs, costs } of paid) {
+    const program = programs.reduce((best, p) => (votes.get(p) >= votes.get(best) ? p : best));
+    const usd = costs.reduce((n, c) => n + c.usd, 0);
+    const one = { usd, line: costs.map((c) => c.line).join(' / ').slice(0, 200) };
+    const row = rows.get(program) ?? { program, calls: 0, usd: 0, ms: 0, least: one, most: one };
+    row.calls++;
+    row.usd += usd;
+    row.ms += call.durationMs ?? 0;
+    if (usd < row.least.usd) row.least = one;
+    if (usd > row.most.usd) row.most = one;
+    rows.set(program, row);
+  }
+  return [...rows.values()].filter((r) => r.usd >= 0.005).sort((a, b) => b.usd - a.usd);
 }
 
 // ── A cache that expired while the agent waited ──────────────────────────────

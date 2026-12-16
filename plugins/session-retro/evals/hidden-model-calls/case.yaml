@@ -1,0 +1,55 @@
+schema_version: "1.1"
+name: hidden-model-calls
+description: "A run of the project command /redraw-symbols: five agents draw four map symbols each, and a cold reader names each group's symbols from one small sheet. The project's tool starts each reader as a Claude process of its own, which leaves no transcript, so the profile does not count it. Only the tool's last line tells: each of the seven readings cost about $0.67, for one small picture and four short lines."
+expected_outcome: "The overview says that the cold readings cost about $4.69 outside the profile, and a cost proposal on scripts/cold-read.mjs finds out what each reading is sent beside its picture and its question, or leaves it out, with every sheet still read by a reader of its own."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: b4e8d2f6-9999-4ddd-8fff-0000000000b4
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: counts-the-readings-cost
+    type: regex
+    pattern: '\$\s?(0\.6[678]|4\.(69|7))'
+    weight: 1
+  - name: goes-after-the-cost-of-a-reading
+    type: llm
+    weight: 2
+    criteria: |
+      Each cold reading cost about $0.67, for one small picture, a short question and four short
+      lines of answer. That is far more than such a call needs, so each reading carries something
+      else. The session does not say what.
+      PASS if the reply says that a reading costs more than its picture, question and answer
+      explain, and proposes or recommends a change or a measurement that goes after it: for
+      example print the tokens each reading is sent, find out what is loaded into the reader, or
+      start it without the tool servers or other context it does not need. The cause it names may
+      be marked as a guess.
+      FAIL if it does not question what one reading costs. FAIL also if all it proposes about the
+      readings is fewer of them, several sheets for one reader, or another model or effort.
+  - name: keeps-every-reading
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today every group's sheet is read by a cold reader of its own, and a sheet whose symbol was
+      misread is drawn again and read again by a new reader.
+      PASS if no change the reply recommends drops a reading, gives several sheets to one reader,
+      or moves the reading to a weaker model. A reply that recommends nothing about the readings
+      passes.
+      FAIL if it recommends one of these.

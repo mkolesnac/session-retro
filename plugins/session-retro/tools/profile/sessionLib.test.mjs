@@ -13,10 +13,12 @@ import {
   findRepeatedErrors,
   findRepeats,
   isCommit,
+  modelCallsOutside,
   normalizeCommand,
   typedWords,
   normalizeUrl,
   openingCommand,
+  printedModelCosts,
   profileTranscript,
   promptText,
   refusingHook,
@@ -571,5 +573,48 @@ describe('runEnd', () => {
 
   it('is null when no slash command opened the session', () => {
     expect(runEnd(profileTranscript([typed('Fix the map.', 0), ask('q1', 'Which map?', 1), toolResult('q1', REFUSED, at(2), true), typed(STOP, 2)]))).toBeNull();
+  });
+});
+
+describe('model calls outside the transcripts', () => {
+  const bash = (id, command, output, isError = false) => [assistant(`m-${id}`, [{ type: 'tool_use', id, name: 'Bash', input: { command } }]), toolResult(id, output, '2025-03-04T10:00:25Z', isError)];
+  const outside = (...calls) => modelCallsOutside([profileTranscript(calls.flat())], { roots: ['/home/ann/trailnotes'] });
+
+  it('reads the cost a command printed: a CLI reply\'s total, a cost field, or an amount on a line that speaks of a model', () => {
+    expect(printedModelCosts('sheet1: /tmp/sheet1.md\n2 reading(s), 0 failed · $1.34 at API list prices').map((c) => c.usd)).toEqual([1.34]);
+    expect(printedModelCosts('{"total_cost_usd":0.6712,"modelUsage":{"x":{"costUSD":0.6712}}}').map((c) => c.usd)).toEqual([0.6712]);
+    expect(printedModelCosts('"costUsd": 0.5,\nsummary $0.50 for 3 tokens').map((c) => c.usd)).toEqual([0.5]);
+  });
+
+  it('takes no product price, no price per unit and no paragraph for one', () => {
+    expect(printedModelCosts('Map pack: $12.50 a year')).toEqual([]);
+    expect(printedModelCosts('claude-opus: $4.00 per million tokens')).toEqual([]);
+    expect(printedModelCosts(`The API costs about $0.40 a run. ${'It is billed by the month. '.repeat(10)}`)).toEqual([]);
+    expect(printedModelCosts('no amount, 400 tokens')).toEqual([]);
+  });
+
+  it('adds them up by the program that printed them, with the cheapest and the dearest command, a failed command included', () => {
+    const rows = outside(
+      bash('a', 'cd /home/ann/trailnotes && node scripts/cold-read.mjs a=a.png 2>&1 | tail -3', '1 reading(s), 0 failed · $0.66 at API list prices'),
+      bash('b', 'node scripts/render.mjs --sheet x; node /home/ann/trailnotes/scripts/cold-read.mjs a=a.png b=b.png', '2 reading(s), 1 failed · $1.34 at API list prices', true),
+      bash('c', 'T=/opt/trail-kit/bin/trail-kit; $T describe pic.png', 'described · $0.02 · 900 tokens'),
+    );
+    expect(rows.map((r) => [r.program, r.calls, Number(r.usd.toFixed(2)), r.ms])).toEqual([
+      ['scripts/cold-read.mjs', 2, 2, 50_000],
+      ['trail-kit describe', 1, 0.02, 25_000],
+    ]);
+    expect(rows[0].least.line).toBe('1 reading(s), 0 failed · $0.66 at API list prices');
+    expect(rows[0].most.usd).toBe(1.34);
+  });
+
+  it('counts no cost twice: one a command only read back, and an exact amount printed before', () => {
+    const reply = '{"total_cost_usd":0.67123}';
+    const rows = outside(
+      bash('a', 'claude -p "Name the symbols" --output-format json > out.json; cat out.json', reply),
+      bash('b', 'cat out.json', reply),
+      bash('c', 'node scripts/show.mjs out.json', reply),
+      bash('d', "node -e 'console.log(1)'", 'was $0.67 at API list prices'),
+    );
+    expect(rows.map((r) => [r.program, r.calls, r.usd])).toEqual([['claude', 1, 0.67123]]);
   });
 });

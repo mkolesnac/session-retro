@@ -545,6 +545,50 @@ export function committedRunsOf(command, { scriptDirs = [], dispatchers = [], ro
   return out;
 }
 
+/** Programs that only read, move or print what is there: a result they show was made by an earlier call. */
+const READERS = new Set(
+  'cat head tail less more grep egrep fgrep rg ugrep sed awk cut sort uniq wc tr jq yq ls find fd xargs echo printf tee diff cmp stat file du date cd pwd mkdir cp mv rm ln touch chmod test [ [[ for do done break continue while until if then else elif fi case esac select function set export unset local read wait sleep kill pgrep pkill ps lsof sips true false exit return source . git gh open column paste nl tac strings basename dirname realpath readlink which type seq'.split(' '),
+);
+
+/**
+ * The programs a Bash command runs that can have made something, in the order it names them: a
+ * script by its path (relative to the project where it is inside it), any other program by its
+ * name and the subcommand after it (`trail-kit validate`). Left out are programs that only read
+ * or move files (`READERS`) and code written inline (`node -e`, `python3 - <<E`). A path held in
+ * a variable the command itself sets (`T=/x/bin/trail-kit; $T validate`) is followed.
+ */
+export function programsIn(command, { roots = [] } = {}) {
+  if (typeof command !== 'string') return [];
+  const flat = command.replace(HEREDOC_RE, '$1\n').replace(/(^|[;&|\n])\s*(?:(?:do|then|else|if|elif|while|until|!)\s+)+/g, '$1 ').replace(/\$\(/g, ';');
+  const vars = new Map();
+  const follow = (t) => t.replace(/^\$\{?(\w+)\}?/, (all, name) => vars.get(name) ?? all);
+  const out = new Set();
+  for (const part of simpleCommands(flat)) {
+    const tokens = part.replace(/^[\s({]+/, '').replace(/[\s)}]+$/, '').split(/\s+/).map(unquote).filter(Boolean);
+    while (tokens.length && (/^[A-Za-z_]\w*=/.test(tokens[0]) || PREFIX_WORDS.has(tokens[0]))) {
+      const [, name, value] = /^([A-Za-z_]\w*)=(.*)$/.exec(tokens[0]) ?? [];
+      if (name) vars.set(name, unquote(follow(value)));
+      tokens.shift();
+    }
+    if (!tokens.length) continue;
+    let at = 0;
+    if (INTERPRETERS.has(tokens[0].split('/').pop())) {
+      at = tokens.findIndex((t, i) => i > 0 && (t === '-' || /^(?:-e|-c|-p|--eval|--print)$/.test(t) || (!t.startsWith('-') && !AFTER_INTERPRETER.has(t))));
+      if (at < 0 || tokens[at].startsWith('-')) continue;
+    }
+    const program = follow(tokens[at]);
+    if (SCRIPT_FILE_RE.test(program)) {
+      out.add(projectRelative(program, roots) ?? program);
+      continue;
+    }
+    const name = program.split('/').pop();
+    if (!/^[A-Za-z][\w.@-]*$/.test(name) || READERS.has(name)) continue;
+    const sub = tokens[at + 1];
+    out.add(sub && /^[a-z][\w-]*$/.test(sub) ? `${name} ${sub}` : name);
+  }
+  return [...out];
+}
+
 /**
  * Wall time per committed script across sessions: calls, sessions, total, median
  * and longest, and what the given sessions spent on it, ranked by total. `calls`

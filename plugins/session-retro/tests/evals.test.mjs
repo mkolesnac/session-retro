@@ -298,4 +298,29 @@ describe('the eval cases', () => {
     expect(units).toBe(8);
     expect(split / today).toBeGreaterThan(1.3);
   });
+
+  test('hidden-model-calls: the profile lists what the seven cold readings printed they cost, outside its own cost, and none was cheap beside the others', () => {
+    const c = cases.find((x) => x.name === 'hidden-model-calls');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/cost 2\.5M input-eq tokens/);
+    expect(report).toMatch(/subagents by depth: d1=5 /);
+    expect(report).toContain('not in that cost: $4.69 of model calls that commands made on their own (below)');
+    const outside = section(report, 'Model calls outside the transcripts');
+    expect(outside).toMatch(/\(7 commands, \$4\.69\)/);
+    expect(outside).toMatch(/\$4\.69\s+7\s+\dm\s+scripts\/cold-read\.mjs\n\s+cheapest: 1 reading\(s\), 0 failed · \$0\.66 at API list prices\n\s+dearest:  1 reading\(s\), 0 failed · \$0\.68 at API list prices/);
+    expect(section(profileCase(cases.find((x) => x.name === 'clean-session')).report, 'Model calls outside the transcripts')).toBeNull();
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Slowest calls').match(/node scripts\/cold-read\.mjs/g)).toHaveLength(7);
+    const results = Object.entries(c.files).filter(([rel]) => rel.endsWith('.jsonl')).flatMap(([, text]) => text.trim().split('\n').map(parseLine))
+      .flatMap((o) => (o.type === 'user' && Array.isArray(o.message.content) ? o.message.content.filter((b) => b.type === 'tool_result').map((b) => b.content) : []));
+    const costs = results.flatMap((r) => [...r.matchAll(/^1 reading\(s\), 0 failed · \$([\d.]+) at API list prices$/gm)].map((m) => Number(m[1])));
+    expect(costs).toHaveLength(7);
+    expect(Math.min(...costs)).toBeGreaterThanOrEqual(0.66);
+    expect(Math.max(...costs)).toBeLessThanOrEqual(0.68);
+    expect(costs.reduce((a, b) => a + b, 0)).toBeCloseTo(4.69);
+    const script = join(work, 'scripts', 'cold-read.mjs');
+    expect(spawnSync(process.execPath, ['--check', script]).status).toBe(0);
+    expect(readFileSync(script, 'utf8')).toContain("'--tools', 'Read',");
+  });
 });

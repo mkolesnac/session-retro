@@ -114,6 +114,14 @@ hundreds of megabytes. To drill in, query the JSON profile with `node -e` or `jq
 (every agent's calls with input, result size, duration and error text). Or open
 one subagent's file with `grep`.
 
+After the agents, "Model calls outside the transcripts" appears when commands printed what
+model calls of their own cost. A command that starts a model itself (a `claude -p` process, a
+request to an API) leaves nothing of it in this session's transcripts, so that cost is in no
+other figure of the report. The section gives it by program: the commands that printed a cost, their total, their time, and the
+printed line of the cheapest and the dearest. The amounts are the ones printed, so check in the
+calls that a program spent them and did not only repeat an earlier command's. A tool that
+prints no cost is not listed. The JSON profile's `outside` holds every row.
+
 After the slowest calls, "Cache rewritten after a wait" lists each call at which an
 agent wrote its whole context to the cache again because it had waited longer than its
 cache keeps it: the cost beyond a warm read, the tokens written, the wait, the cache's
@@ -265,6 +273,19 @@ not instead of it. A proposal for fresh agents also says what running them side
 by side would do to the wall time and what it would do to the tokens, and leaves
 that choice to the owner.
 
+**And ask of each program under "Model calls outside the transcripts": does what one
+call costs fit what goes into it and what comes out?** Read in the tool's code what it
+gives the model, and in a result what the model answered, and size that
+(`session-retro docs path cost-model`, "Model calls outside the transcripts"). A call
+that costs several times as much carries something its work does not use, and every run
+pays for it again. That the call is a check that has to stay does not answer the
+question: the check stays as it is, and only what it carries beside its work goes. The
+printed cost is observed even where its cause is not. Then the proposal is to find the
+cause and remove it: have the tool print the tokens each call is sent and answers, measure
+one call with and without the suspected load, and keep the change that removes it. Mark
+the suspected cause `unverified`; its saving is the part of the cost the work does not
+explain.
+
 ## Step 2b: Find mistakes a check would have caught
 
 Work through three sources:
@@ -350,7 +371,7 @@ A proposal may cut cost only in these ways:
 - share and cache verified facts, and keep an outside input's output between
   sessions within a bounded age
 - replace recall or hand-parsing with a script that reads the source
-- narrow what an agent loads
+- narrow what an agent, or a model call a tool makes, loads
 - shrink briefs and reports
 - keep a large context from waiting longer than its cache lives
 - give work that needs nothing from the work before it a fresh context
@@ -379,7 +400,8 @@ proposal only when the profile shows avoidable work: a repeat whose reason you
 read, a refusal, a re-spawn, a load the agent did not need, or a script kind
 that earlier sessions also wrote by hand. When nothing
 clears that bar, say so and stop. Never stretch a weak signal to have
-something to report. A proposal whose evidence is mostly `unverified`, or
+something to report. A proposal whose evidence is mostly `unverified` (a cost you
+observed whose cause you would first measure is not), or
 whose saving is under ~2 % of the session and would not recur in the next run
 of the same command, goes on the skip list, not the recommended one. A script
 kind that the cross-session section shows in earlier sessions *has* recurred,
@@ -419,7 +441,8 @@ section. When it names none, this section adds nothing.
 
 ## Step 5: Output
 
-Lead with a four-line overview: total cost, the share held by the top three
+Lead with a four-line overview: total cost (with what model calls outside the
+transcripts cost beside it, where the profile lists any), the share held by the top three
 drivers, the wall time with the part of it spent waiting on the user, and the
 number of mistakes Step 2b found with how many a check could have caught.
 
