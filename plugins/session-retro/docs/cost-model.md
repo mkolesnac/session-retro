@@ -38,7 +38,7 @@ A cost proposal cuts cost only by one of these, and only where the quality of wh
 - giving work that needs nothing from the work before it a fresh context;
 - removing friction (refusals, reruns, failing calls).
 
-Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality.
+Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality. Loading what the work uses, with the rest opened when a step leads to it, is not reading less of the source.
 
 ## Model calls outside the transcripts
 

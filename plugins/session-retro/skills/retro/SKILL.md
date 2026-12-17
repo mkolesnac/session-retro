@@ -199,6 +199,10 @@ has the full model):
   finds the same call made twice. It cannot tell an overlap from an
   adversarial re-verification the project requires on purpose, or from two
   agents reading different sections of one file.
+- **A reason given for a load is a claim to check.** Where a command, a script
+  or the instructions say why an agent loads more than its task uses, compare
+  what it loaded with what its calls and its result used. What it could have
+  reached but never opened, cited or acted on was not needed.
 
 If a `## Step 1` section of the instructions adds to this, follow it.
 
@@ -383,10 +387,12 @@ A proposal may cut cost only in these ways:
   establishing *the same fact by the same method*. A second agent attacking
   the first one's conclusion is the design.
 - reading less of the source: sampling instead of a full sweep, fewer
-  provisions, skipping the one-hop cross-references a command requires.
-  Reusing a capture or a fetch of an outside source from an earlier session is
-  not reading less, provided the source changes slowly against the age bound, a
-  run can still take it afresh, and every step of the run reads the same copy.
+  provisions, skipping the one-hop cross-references a command requires. Loading
+  what the work uses, with the rest opened when a step leads to it, is not
+  reading less. Reusing a capture or a fetch of an outside source from an
+  earlier session is not reading less either, provided the source changes slowly
+  against the age bound, a run can still take it afresh, and every step of the
+  run reads the same copy.
 - moving a judging stage to a weaker model.
 - loosening a guard over isolation, shared state, credentials or deployment: the
   ones the instructions list under Harness → **Safety guards**, and any hook whose
