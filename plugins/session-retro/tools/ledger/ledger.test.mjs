@@ -220,3 +220,27 @@ describe('session-retro ledger backfill', () => {
     expect(existsSync(ledger)).toBe(false);
   });
 });
+
+describe('the ledger file', () => {
+  test('writers that end at the same moment each keep their line, and a session written by several keeps one', async () => {
+    const { spawn } = await import('node:child_process');
+    const { pathToFileURL } = await import('node:url');
+    const path = join(tempDir('sr-ledger-race-'), 'ledger.jsonl');
+    writeFileSync(path, ledgerLine(entry('/check-feed', 9, 1e3, { session: 'earlier' })) + ledgerLine(entry('/check-feed', 8, 1e3, { session: 'earlier' })));
+    const mod = pathToFileURL(join(dirname(new URL(import.meta.url).pathname), 'ledgerFile.mjs')).href;
+    const writer = (n) =>
+      new Promise((ok) => {
+        const script = `import { addToLedger } from ${JSON.stringify(mod)};
+          for (let i = 0; i < 25; i++) {
+            addToLedger(process.argv[1], { v: 1, session: 'w${n}-' + i, endedAt: new Date().toISOString(), turns: 1 });
+            addToLedger(process.argv[1], { v: 1, session: 'resumed', endedAt: new Date().toISOString(), turns: 1, by: ${n} });
+          }`;
+        spawn(process.execPath, ['--input-type=module', '-e', script, path], { stdio: 'inherit' }).on('exit', ok);
+      });
+    expect(await Promise.all([0, 1, 2, 3, 4, 5].map(writer))).toEqual([0, 0, 0, 0, 0, 0]);
+    const sessions = readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l).session);
+    expect(sessions).toHaveLength(new Set(sessions).size);
+    expect(sessions.sort()).toEqual(['earlier', 'resumed', ...[0, 1, 2, 3, 4, 5].flatMap((n) => Array.from({ length: 25 }, (_, i) => `w${n}-${i}`))].sort());
+    expect(existsSync(`${path}.lock`)).toBe(false);
+  });
+});

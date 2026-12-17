@@ -47,15 +47,15 @@
  * not be profiled, which it lists), 2 used wrongly.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
 import { sessionFiles } from '../../lib/transcripts.mjs';
-import { ledgerFile } from './ledgerFile.mjs';
-import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, parseLedger, reportable, since, SPLIT_MIN_SESSIONS, splitAt } from './ledgerLib.mjs';
+import { addToLedger, ledgerFile } from './ledgerFile.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, parseLedger, reportable, since, SPLIT_MIN_SESSIONS, splitAt } from './ledgerLib.mjs';
 
 const PROFILE = join(dirname(fileURLToPath(import.meta.url)), '..', 'profile', 'profile.mjs');
 
@@ -130,8 +130,8 @@ function backfill(argv) {
       return;
     }
     const profile = JSON.parse(readFileSync(join(tmpdir(), 'session-retro', `${id}.json`), 'utf8'));
-    appendFileSync(path, ledgerLine(entryFor(profile, { roots, backfill: true })));
-    added++;
+    // the watcher may have written the session's line meanwhile: its line is kept
+    if (addToLedger(path, entryFor(profile, { roots, backfill: true }), { replace: false })) added++;
   });
   console.log(`Added ${added} session(s) from the last ${days} days to the session ledger (${path}), which held ${inLedger.size} before.`);
   for (const f of failed) console.log(`Not profiled: ${f.id}: ${f.reason}`);

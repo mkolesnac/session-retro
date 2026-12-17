@@ -136,6 +136,17 @@ describe('session-retro watch', () => {
     }
   });
 
+  test('a session that ends twice (resumed, then ended again) keeps one ledger line, the later one', () => {
+    const { watchDir, watch } = project('repeated-fetch');
+    const ledger = join(watchDir, '..', 'ledger.jsonl');
+    expect(watch(['check', '--session', FETCH]).status).toBe(0);
+    const first = JSON.parse(readFileSync(ledger, 'utf8'));
+    expect(watch(['check', '--session', FETCH]).status).toBe(0);
+    const lines = readFileSync(ledger, 'utf8').trim().split('\n');
+    expect(lines).toHaveLength(1);
+    expect(Date.parse(JSON.parse(lines[0]).endedAt)).toBeGreaterThanOrEqual(Date.parse(first.endedAt));
+  });
+
   test('session-end returns within the hook budget and the detached check writes the note', async () => {
     const { work, watchDir, watch } = project('repeated-fetch');
     const t0 = Date.now();

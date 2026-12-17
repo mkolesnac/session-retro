@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, reportable, since, splitAt, trend } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, reportable, since, splitAt, trend, withEntry } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -146,6 +146,31 @@ describe('parseLedger', () => {
     const b2 = { session: 'b', endedAt: '2025-03-06T00:00:00.000Z', cost: 3 };
     const text = ledgerLine(a) + ledgerLine(b1) + '{"session":"c","endedAt"\n' + ledgerLine(b2);
     expect(parseLedger(text)).toEqual([a, b2]);
+  });
+});
+
+describe('withEntry', () => {
+  const a = { session: 'a', endedAt: '2025-03-04T00:00:00.000Z', cost: 1 };
+  const b1 = { session: 'b', endedAt: '2025-03-05T00:00:00.000Z', cost: 2 };
+  const b2 = { session: 'b', endedAt: '2025-03-06T00:00:00.000Z', cost: 3 };
+
+  it('adds a session not yet in the ledger as its last line', () => {
+    expect(withEntry('', a)).toBe(ledgerLine(a));
+    expect(withEntry(ledgerLine(a), b1)).toBe(ledgerLine(a) + ledgerLine(b1));
+  });
+
+  it('replaces the line of a session that ended again (resumed), so it is counted once', () => {
+    expect(withEntry(ledgerLine(b1) + ledgerLine(a), b2)).toBe(ledgerLine(a) + ledgerLine(b2));
+  });
+
+  it('keeps the last line of a session a ledger written before already holds twice, and drops torn lines', () => {
+    const c = { session: 'c', endedAt: '2025-03-07T00:00:00.000Z' };
+    expect(withEntry(ledgerLine(b1) + ledgerLine(a) + '{"torn\n' + ledgerLine(b2), c)).toBe(ledgerLine(a) + ledgerLine(b2) + ledgerLine(c));
+  });
+
+  it('with replace off (a backfill), leaves a session already in the ledger as it is', () => {
+    expect(withEntry(ledgerLine(b1), b2, { replace: false })).toBeNull();
+    expect(withEntry(ledgerLine(a), b2, { replace: false })).toBe(ledgerLine(a) + ledgerLine(b2));
   });
 });
 

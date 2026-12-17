@@ -25,7 +25,8 @@
  * the retro is skipped. The SessionEnd hook has 1.5 seconds before
  * Claude Code stops waiting, so the profile runs in a process of its own, detached.
  *
- * Every profiled session, noted or not, gets one line in the session ledger,
+ * Every profiled session, noted or not, gets one line in the session ledger (a session that
+ * ends again, resumed, has its line replaced),
  * `~/.cache/session-retro/<project slug>/ledger.jsonl` (tools/ledger/ledgerLib.mjs): what it
  * cost, how long it took and waited on the user, the command that opened it, the instruction
  * files it loaded and what the watcher found.
@@ -56,8 +57,8 @@ import { fileURLToPath } from 'node:url';
 
 import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
 import { hasTranscript } from '../../lib/transcripts.mjs';
-import { ledgerFile } from '../ledger/ledgerFile.mjs';
-import { entryFor, ledgerLine } from '../ledger/ledgerLib.mjs';
+import { addToLedger, ledgerFile } from '../ledger/ledgerFile.mjs';
+import { entryFor } from '../ledger/ledgerLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
 import { isUnattended, noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
@@ -126,7 +127,7 @@ function check(args) {
   const note = noteFor(profile);
   log(ctx, `${session} ${note ? `noted: ${note.signals.map((s) => s.kind).join(', ')}` : 'nothing to note'}`);
   mkdirSync(ctx.userStateDir, { recursive: true });
-  appendFileSync(ledgerFile(ctx), ledgerLine(entryFor(profile, { endedAt: Date.now(), noted: Boolean(note), roots: projectRoots(ctx) })));
+  addToLedger(ledgerFile(ctx), entryFor(profile, { endedAt: Date.now(), noted: Boolean(note), roots: projectRoots(ctx) }));
   if (!note) return;
   mkdirSync(join(watchDir(ctx), 'notes'), { recursive: true });
   writeFileSync(join(watchDir(ctx), 'notes', `${session}.json`), `${JSON.stringify(note, null, 1)}\n`);

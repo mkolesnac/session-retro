@@ -252,8 +252,9 @@ export const ledgerLine = (entry) => `${JSON.stringify(entry)}\n`;
 
 /**
  * The ledger file's text → its entries, oldest first by end time. A line that is not a valid
- * entry is skipped; a session listed twice (resumed, and so ended twice) keeps its last line,
- * whose profile covers the whole session.
+ * entry is skipped; a session listed twice keeps its last line, whose profile covers the whole
+ * session. The writer (`withEntry`) keeps one line per session, but a ledger written before it
+ * did holds a line for each time a resumed session ended.
  */
 export function parseLedger(text) {
   const bySession = new Map();
@@ -267,6 +268,32 @@ export function parseLedger(text) {
     }
   }
   return [...bySession.values()].sort((a, b) => Date.parse(a.endedAt) - Date.parse(b.endedAt));
+}
+
+/**
+ * The ledger file's text with `entry` written in: one line per session, `entry`'s last. A
+ * session that ends again (resumed, then ended) has its earlier line replaced, because its new
+ * profile covers the whole session; earlier duplicates of other sessions (from a ledger written
+ * before lines were replaced) keep their last line, and torn lines are dropped. With
+ * `replace: false` (a backfill, which must not overwrite the watcher's line) the result is null
+ * when the session already has a line.
+ */
+export function withEntry(text, entry, { replace = true } = {}) {
+  const last = new Map();
+  for (const line of String(text ?? '').split('\n')) {
+    try {
+      const e = JSON.parse(line);
+      if (e && typeof e.session === 'string') {
+        last.delete(e.session);
+        last.set(e.session, line);
+      }
+    } catch {
+      // a torn line (a write cut short) is dropped
+    }
+  }
+  if (last.has(entry.session) && !replace) return null;
+  last.delete(entry.session);
+  return [...last.values()].map((l) => `${l}\n`).join('') + ledgerLine(entry);
 }
 
 /**
