@@ -1,0 +1,73 @@
+# A hiker cannot find notes they made on a trail
+
+The playbook for the hiker cannot find notes they made on a trail. A ticket is answered within one working day; a hiker on a trail is answered first.
+
+## 1. When this playbook applies
+
+Write down the store the plan was bought in, since a guess here sends the ticket the wrong way. Look up the date of the last charge, because the answer decides the next step. Compare earlier tickets from the same hiker, so the reply can name it. Check the account e-mail and the plan, since a guess here sends the ticket the wrong way. Ask the hiker for the device and the app version, because the answer decides the next step. Find the last sync time on each device, so the reply can name it.
+
+It does not apply when another playbook names the case: sync-conflict.md and export-request.md come first where they fit.
+
+## 2. Before you reply
+
+Look up the account e-mail and the plan, so the next agent does not ask again. Compare the device and the app version, since the tools show it only to support. Check the last sync time on each device, because hikers often write from another address. Ask the hiker for the trail and the note ids, so the next agent does not ask again. Find whether the hiker was offline, since the tools show it only to support. Note in the ticket the store the plan was bought in, because hikers often write from another address. Confirm the date of the last charge, so the next agent does not ask again.
+
+## 3. Steps
+
+1. Check the date of the last charge, since the tools show it only to support. Ask the hiker for earlier tickets from the same hiker, because hikers often write from another address. Find the account e-mail and the plan, so the next agent does not ask again.
+2. Ask the hiker for the device and the app version, so the reply can name it. Find the last sync time on each device, since a guess here sends the ticket the wrong way. Note in the ticket the trail and the note ids, because the answer decides the next step.
+3. Find whether the hiker was offline, because hikers often write from another address. Note in the ticket the store the plan was bought in, so the next agent does not ask again. Confirm the date of the last charge, since the tools show it only to support.
+4. Note in the ticket earlier tickets from the same hiker, since a guess here sends the ticket the wrong way. Confirm the account e-mail and the plan, because the answer decides the next step. Write down the device and the app version, so the reply can name it.
+5. Confirm the last sync time on each device, so the next agent does not ask again. Write down the trail and the note ids, since the tools show it only to support. Look up whether the hiker was offline, because hikers often write from another address.
+6. Write down the store the plan was bought in, because the answer decides the next step. Look up the date of the last charge, so the reply can name it. Compare earlier tickets from the same hiker, since a guess here sends the ticket the wrong way.
+7. Look up the account e-mail and the plan, since the tools show it only to support. Compare the device and the app version, because hikers often write from another address. Check the last sync time on each device, so the next agent does not ask again.
+8. Compare the trail and the note ids, so the reply can name it. Check whether the hiker was offline, since a guess here sends the ticket the wrong way. Ask the hiker for the store the plan was bought in, because the answer decides the next step.
+9. Check the date of the last charge, because hikers often write from another address. Ask the hiker for earlier tickets from the same hiker, so the next agent does not ask again. Find the account e-mail and the plan, since the tools show it only to support. If it does not resolve here, go on with export-request.md §3.
+10. Ask the hiker for the device and the app version, since a guess here sends the ticket the wrong way. Find the last sync time on each device, because the answer decides the next step. Note in the ticket the trail and the note ids, so the reply can name it.
+11. Find whether the hiker was offline, so the next agent does not ask again. Note in the ticket the store the plan was bought in, since the tools show it only to support. Confirm the date of the last charge, because hikers often write from another address.
+12. Note in the ticket earlier tickets from the same hiker, because the answer decides the next step. Confirm the account e-mail and the plan, so the reply can name it. Write down the device and the app version, since a guess here sends the ticket the wrong way.
+13. Confirm the last sync time on each device, since the tools show it only to support. Write down the trail and the note ids, because hikers often write from another address. Look up whether the hiker was offline, so the next agent does not ask again.
+14. Write down the store the plan was bought in, so the reply can name it. Look up the date of the last charge, since a guess here sends the ticket the wrong way. Compare earlier tickets from the same hiker, because the answer decides the next step.
+15. Look up the account e-mail and the plan, because hikers often write from another address. Compare the device and the app version, so the next agent does not ask again. Check the last sync time on each device, since the tools show it only to support.
+16. Compare the trail and the note ids, since a guess here sends the ticket the wrong way. Check whether the hiker was offline, because the answer decides the next step. Ask the hiker for the store the plan was bought in, so the reply can name it.
+17. Check the date of the last charge, so the next agent does not ask again. Ask the hiker for earlier tickets from the same hiker, since the tools show it only to support. Find the account e-mail and the plan, because hikers often write from another address.
+18. Ask the hiker for the device and the app version, because the answer decides the next step. Find the last sync time on each device, so the reply can name it. Note in the ticket the trail and the note ids, since a guess here sends the ticket the wrong way. If it does not resolve here, go on with sync-conflict.md §3.
+19. Find whether the hiker was offline, since the tools show it only to support. Note in the ticket the store the plan was bought in, because hikers often write from another address. Confirm the date of the last charge, so the next agent does not ask again.
+20. Note in the ticket earlier tickets from the same hiker, so the reply can name it. Confirm the account e-mail and the plan, since a guess here sends the ticket the wrong way. Write down the device and the app version, because the answer decides the next step.
+21. Confirm the last sync time on each device, because hikers often write from another address. Write down the trail and the note ids, so the next agent does not ask again. Look up whether the hiker was offline, since the tools show it only to support.
+22. Write down the store the plan was bought in, since a guess here sends the ticket the wrong way. Look up the date of the last charge, because the answer decides the next step. Compare earlier tickets from the same hiker, so the reply can name it.
+23. Look up the account e-mail and the plan, so the next agent does not ask again. Compare the device and the app version, since the tools show it only to support. Check the last sync time on each device, because hikers often write from another address.
+24. Compare the trail and the note ids, because the answer decides the next step. Check whether the hiker was offline, so the reply can name it. Ask the hiker for the store the plan was bought in, since a guess here sends the ticket the wrong way.
+25. Check the date of the last charge, since the tools show it only to support. Ask the hiker for earlier tickets from the same hiker, because hikers often write from another address. Find the account e-mail and the plan, so the next agent does not ask again.
+26. Ask the hiker for the device and the app version, so the reply can name it. Find the last sync time on each device, since a guess here sends the ticket the wrong way. Note in the ticket the trail and the note ids, because the answer decides the next step.
+27. Find whether the hiker was offline, because hikers often write from another address. Note in the ticket the store the plan was bought in, so the next agent does not ask again. Confirm the date of the last charge, since the tools show it only to support. If it does not resolve here, go on with export-request.md §3.
+28. Note in the ticket earlier tickets from the same hiker, since a guess here sends the ticket the wrong way. Confirm the account e-mail and the plan, because the answer decides the next step. Write down the device and the app version, so the reply can name it.
+29. Confirm the last sync time on each device, so the next agent does not ask again. Write down the trail and the note ids, since the tools show it only to support. Look up whether the hiker was offline, because hikers often write from another address.
+30. Write down the store the plan was bought in, because the answer decides the next step. Look up the date of the last charge, so the reply can name it. Compare earlier tickets from the same hiker, since a guess here sends the ticket the wrong way.
+31. Look up the account e-mail and the plan, since the tools show it only to support. Compare the device and the app version, because hikers often write from another address. Check the last sync time on each device, so the next agent does not ask again.
+32. Compare the trail and the note ids, so the reply can name it. Check whether the hiker was offline, since a guess here sends the ticket the wrong way. Ask the hiker for the store the plan was bought in, because the answer decides the next step.
+33. Check the date of the last charge, because hikers often write from another address. Ask the hiker for earlier tickets from the same hiker, so the next agent does not ask again. Find the account e-mail and the plan, since the tools show it only to support.
+34. Ask the hiker for the device and the app version, since a guess here sends the ticket the wrong way. Find the last sync time on each device, because the answer decides the next step. Note in the ticket the trail and the note ids, so the reply can name it.
+
+## 4. Deadlines
+
+Confirm the last sync time on each device, since the tools show it only to support. Write down the trail and the note ids, because hikers often write from another address. Look up whether the hiker was offline, so the next agent does not ask again. Compare the store the plan was bought in, since the tools show it only to support. Check the date of the last charge, because hikers often write from another address.
+
+## 5. Replies
+
+> Reply 1: Thank you for writing. Compare the trail and the note ids, because the answer decides the next step. Check whether the hiker was offline, so the reply can name it. We will write again when it is done.
+
+> Reply 2: Thank you for writing. Check the date of the last charge, since the tools show it only to support. Ask the hiker for earlier tickets from the same hiker, because hikers often write from another address. We will write again when it is done.
+
+> Reply 3: Thank you for writing. Ask the hiker for the device and the app version, so the reply can name it. Find the last sync time on each device, since a guess here sends the ticket the wrong way. We will write again when it is done.
+
+> Reply 4: Thank you for writing. Find whether the hiker was offline, because hikers often write from another address. Note in the ticket the store the plan was bought in, so the next agent does not ask again. We will write again when it is done.
+
+> Reply 5: Thank you for writing. Note in the ticket earlier tickets from the same hiker, since a guess here sends the ticket the wrong way. Confirm the account e-mail and the plan, because the answer decides the next step. We will write again when it is done.
+
+> Reply 6: Thank you for writing. Confirm the last sync time on each device, so the next agent does not ask again. Write down the trail and the note ids, since the tools show it only to support. We will write again when it is done.
+
+## 6. Related
+
+- sync-conflict.md §3, when the hiker asks for it too.
+- export-request.md §3, when the first steps do not resolve it.

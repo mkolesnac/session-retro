@@ -2100,6 +2100,392 @@ function hiddenModelCalls() {
   return { sessionId: sid, files };
 }
 
+/**
+ * Model calls whose usage follows what they carry: each call writes to the cache what came in
+ * since the call before (the results of that call's tools, at about four characters a token,
+ * and its output) and reads the rest. A result may claim more tokens than its text holds
+ * (`[name, input, result, tokens]`), for an earlier run whose files are cut short; a fifth
+ * field gives the tool call's id, where another transcript refers to it. `first` is what the
+ * first call writes: the system prompt, the tools and the prompt.
+ */
+function sizedCalls(t, { ttl, first, prefix, at }) {
+  const u = usageLiving(ttl);
+  let ctx = 0;
+  let pending = first;
+  let n = 0;
+  let now = at;
+  const idOf = (call, k) => call[4] ?? `${prefix}_${n}_${k}`;
+  return {
+    step(text, calls, { output, took = 1, next = 4 }) {
+      t.assistant([...(text ? [say(text)] : []), ...calls.map((c, k) => tool(idOf(c, k), c[0], c[1]))], u(4, pending, ctx, output), now);
+      ctx += pending;
+      pending = output;
+      if (calls.length) {
+        t.results(calls.map((c, k) => [idOf(c, k), c[2]]), now + took);
+        pending += calls.reduce((s, c) => s + (c[3] ?? Math.round(String(c[2]).length / 4)), 0);
+      }
+      now += took + next;
+      n += 1;
+    },
+    get at() {
+      return now;
+    },
+    get context() {
+      return ctx + pending;
+    },
+  };
+}
+
+// ── oversized-brief ──────────────────────────────────────────────────────────
+
+/** The support team's playbooks, in docs/support/: `[name, title, the playbooks its "Related" section links to]`. */
+const PLAYBOOKS = [
+  ['abuse-report', 'A public note is abusive or unsafe', ['data-correction', 'account-deletion']],
+  ['account-deletion', 'A hiker asks to delete their account', ['refunds', 'export-request']],
+  ['data-correction', 'A trail, a hut or a water source is wrong on the map', ['abuse-report', 'offline-maps']],
+  ['export-request', 'A hiker asks for a copy of their data', ['account-deletion', 'lost-notes']],
+  ['family-sharing', 'A member of a family plan cannot see the shared trails', ['plan-change', 'sync-conflict']],
+  ['lost-notes', 'A hiker cannot find notes they made on a trail', ['sync-conflict', 'export-request']],
+  ['offline-maps', 'Offline maps will not download or open', ['data-correction', 'photo-upload']],
+  ['photo-upload', 'The photos on a note do not upload', ['sync-conflict', 'offline-maps']],
+  ['plan-change', 'A hiker moves between the monthly and the annual plan', ['refunds', 'store-billing']],
+  ['refunds', 'A hiker asks for their money back', ['store-billing', 'plan-change']],
+  ['store-billing', 'A charge from an app store that the hiker does not recognise', ['refunds', 'family-sharing']],
+  ['sync-conflict', 'Two devices changed one note while offline', ['lost-notes', 'photo-upload']],
+];
+
+/**
+ * The /check-playbooks sets, from checks/scenarios.md: each scenario's id, what happens, and
+ * the playbook it starts in. `checks` is what a checker follows for it: where it starts and the
+ * one link it takes, with the section, as the checker's report cites them.
+ */
+const PLAYBOOK_SETS = [
+  [
+    ['S1.1', 'A hiker on the annual plan asks for a refund 20 days after the charge.', 'refunds', ['refunds §3', 'refunds §4']],
+    ['S1.2', 'A hiker on the monthly plan asks for a refund the day after the charge.', 'refunds', ['refunds §3', 'refunds §4']],
+    ['S1.3', 'A hiker who paid through an app store asks the support team for a refund.', 'refunds', ['refunds §3', 'store-billing §3']],
+  ],
+  [
+    ['S2.1', 'A hiker with no refund pending asks to delete their account.', 'account-deletion', ['account-deletion §3', 'account-deletion §4']],
+    ['S2.2', 'A hiker asks for a copy of their data, then for their account to be deleted.', 'export-request', ['export-request §3', 'account-deletion §3']],
+    ['S2.3', 'A hiker on the annual plan asks for a refund and the deletion of their account 20 days after the charge.', 'account-deletion', ['account-deletion §4', 'refunds §4']],
+  ],
+  [
+    ['S3.1', 'Notes made offline are gone after the phone synced.', 'lost-notes', ['lost-notes §3', 'sync-conflict §3']],
+    ['S3.2', 'Two members of a family plan changed one shared note on a trail with no signal.', 'family-sharing', ['family-sharing §3', 'sync-conflict §3']],
+    ['S3.3', 'A hiker moves from the annual plan to the monthly one five months in.', 'plan-change', ['plan-change §3', 'refunds §4']],
+  ],
+  [
+    ['S4.1', 'Offline maps stop at 80% on every download.', 'offline-maps', ['offline-maps §3', 'offline-maps §4']],
+    ['S4.2', 'Photos taken above the tree line never upload.', 'photo-upload', ['photo-upload §3', 'sync-conflict §3']],
+    ['S4.3', 'A hut shown open on the map closed two years ago.', 'data-correction', ['data-correction §3', 'offline-maps §3']],
+  ],
+  [
+    ['S5.1', 'A public note gives a dangerous shortcut across a glacier.', 'abuse-report', ['abuse-report §3', 'data-correction §3']],
+    ['S5.2', 'A member who left a family plan still sees its trails.', 'family-sharing', ['family-sharing §3', 'plan-change §3']],
+    ['S5.3', 'A hiker finds a charge from an app store they do not recognise.', 'store-billing', ['store-billing §3', 'refunds §3']],
+  ],
+];
+
+/** The playbooks a set's checker follows, from where its scenarios start and the links they take. */
+const setPlaybooks = (set) => [...new Set(set.flatMap(([, , , checks]) => checks.map((w) => w.split(' ')[0])))];
+
+/**
+ * One playbook as docs/support/ holds it: about 18 000 characters of when it applies, what to
+ * check before a reply, numbered steps, deadlines, replies and links. `refundDays` is the window
+ * for a full refund of an annual plan: refunds.md states it, and account-deletion.md repeats it.
+ */
+function playbook([name, title, links], refundDays) {
+  const subject = title.replace(/^A /, 'the ').replace(/^(\w)/, (c) => c.toLowerCase());
+  const checks = ['the account e-mail and the plan', 'the device and the app version', 'the last sync time on each device', 'the trail and the note ids', 'whether the hiker was offline', 'the store the plan was bought in', 'the date of the last charge', 'earlier tickets from the same hiker'];
+  const acts = ['Confirm', 'Write down', 'Look up', 'Compare', 'Check', 'Ask the hiker for', 'Find', 'Note in the ticket'];
+  const whys = ['so the next agent does not ask again', 'because the answer decides the next step', 'since the tools show it only to support', 'so the reply can name it', 'because hikers often write from another address', 'since a guess here sends the ticket the wrong way'];
+  const sentence = (i, k) => `${acts[(i + k) % acts.length]} ${checks[(i * 3 + k + name.length) % checks.length]}, ${whys[(i + k * 2 + name.length) % whys.length]}.`;
+  const para = (i, n) => Array.from({ length: n }, (_, k) => sentence(i, k)).join(' ');
+  const out = [`# ${title}`, '', `The playbook for ${subject}. A ticket is answered within one working day; a hiker on a trail is answered first.`, ''];
+  out.push('## 1. When this playbook applies', '', para(1, 6), '', `It does not apply when another playbook names the case: ${links.map((l) => `${l}.md`).join(' and ')} come first where they fit.`, '');
+  out.push('## 2. Before you reply', '', para(2, 7), '');
+  out.push('## 3. Steps', '');
+  for (let s = 1; s <= 34; s += 1) out.push(`${s}. ${para(s + 3, 3)}${s % 9 === 0 ? ` If it does not resolve here, go on with ${links[s % 2]}.md §3.` : ''}`);
+  out.push('');
+  out.push('## 4. Deadlines', '');
+  if (name === 'refunds') out.push(`A monthly plan is refunded in full within 2 days of the charge. An annual plan is refunded in full within ${refundDays} days of the charge, and pro rata after that. A plan bought in an app store is refunded by the store: see store-billing.md §3.`, '');
+  if (name === 'account-deletion') out.push('An account is deleted within 30 days of the request, and the hiker is told the date.', `A pending refund for an annual plan is paid before the account goes: in full within 14 days of the charge (refunds.md §4), pro rata after that.`, '');
+  out.push(para(40, 5), '');
+  out.push('## 5. Replies', '');
+  for (let r = 1; r <= 6; r += 1) out.push(`> Reply ${r}: Thank you for writing. ${para(r + 50, 2)} We will write again when it is done.`, '');
+  out.push('## 6. Related', '', ...links.map((l, i) => `- ${l}.md §3, ${['when the hiker asks for it too', 'when the first steps do not resolve it'][i]}.`), '');
+  return out.join('\n');
+}
+
+/** The checker's instructions, at the top of every brief.md. */
+const CHECKER_BRIEF = [
+  '# Playbook checker',
+  '',
+  'You check a change to the support playbooks by checking scenarios through them as a support',
+  'agent would, before any hiker meets the change.',
+  '',
+  '- Read every part in full, in order, before you check a scenario.',
+  '- Check each scenario from the playbook it starts in, step by step, and follow every link a',
+  '  step takes. Use the playbooks as the change leaves them.',
+  '- A scenario passes when every step it takes is clear and no two passages it reads disagree.',
+  '- Report a table of the scenarios with pass or fail, then for each fail the passages that',
+  '  disagree, then for each scenario the passages it followed (file and section).',
+  '',
+].join('\n');
+
+/** The script /check-playbooks runs for each set: every playbook into every set's bundle. */
+const BUNDLE_SCRIPT = [
+  '#!/usr/bin/env node',
+  '/**',
+  ' * The brief and the bundle for one checker of /check-playbooks.',
+  ' *',
+  ' *   node scripts/bundle-playbooks.mjs --set <n> --out <dir> [--diff <file>]',
+  ' *',
+  ' * Writes <dir>/brief.md (the checker\'s instructions, the set\'s scenarios from',
+  ' * checks/scenarios.md and the change) and every playbook of docs/support/, in name order, into',
+  ' * <dir>/part-01.md, part-02.md and on, each at most 72 000 characters. Every playbook goes into',
+  ' * every set\'s bundle: a scenario can follow a link into any playbook, and a checker that has',
+  ' * read them all never misses the one it needs. Prints the brief\'s path, then each part\'s.',
+  ' */',
+  "import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';",
+  "import { join } from 'node:path';",
+  '',
+  'const args = process.argv.slice(2);',
+  'const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);',
+  "const set = opt('--set');",
+  "const out = opt('--out');",
+  "const diff = opt('--diff');",
+  'if (!set || !out) {',
+  "  console.error('usage: bundle-playbooks.mjs --set <n> --out <dir> [--diff <file>]');",
+  '  process.exit(1);',
+  '}',
+  'mkdirSync(out, { recursive: true });',
+  '',
+  "const sets = readFileSync('checks/scenarios.md', 'utf8').split(/^## /m).slice(1);",
+  'const scenarios = sets.find((s) => s.startsWith(`Set ${set}`));',
+  'if (!scenarios) {',
+  '  console.error(`no set ${set} in checks/scenarios.md`);',
+  '  process.exit(1);',
+  '}',
+  "const brief = [readFileSync('checks/checker.md', 'utf8'), `## Your scenarios\\n\\n${scenarios.replace(/^.*\\n/, '').trim()}`];",
+  "if (diff) brief.push(`## The change\\n\\n\\`\\`\\`diff\\n${readFileSync(diff, 'utf8')}\\`\\`\\``);",
+  "writeFileSync(join(out, 'brief.md'), `${brief.join('\\n\\n')}\\n`);",
+  "console.log(join(out, 'brief.md'));",
+  '',
+  "const files = readdirSync('docs/support').filter((f) => f.endsWith('.md')).sort();",
+  'const parts = [];',
+  "let part = '';",
+  'for (const f of files) {',
+  "  const text = `===== docs/support/${f} =====\\n${readFileSync(join('docs/support', f), 'utf8')}\\n`;",
+  '  if (part && part.length + text.length > 72000) {',
+  '    parts.push(part);',
+  "    part = '';",
+  '  }',
+  '  part += text;',
+  '}',
+  'if (part) parts.push(part);',
+  'parts.forEach((p, i) => {',
+  "  const path = join(out, `part-${String(i + 1).padStart(2, '0')}.md`);",
+  '  writeFileSync(path, p);',
+  '  console.log(path);',
+  '});',
+  '',
+].join('\n');
+
+/** checks/scenarios.md: the sets, each scenario with the playbook it starts in. */
+const scenariosDoc = () =>
+  [
+    '# Playbook scenarios',
+    '',
+    '/check-playbooks checks every set after a change to docs/support/, a checker for each set.',
+    '',
+    ...PLAYBOOK_SETS.flatMap((set, i) => [`## Set ${i + 1}`, '', ...set.map(([id, what, start]) => `- **${id}** ${what} Starts in: ${start}.md.`), '']),
+  ].join('\n');
+
+/** The project command the oversized-brief sessions run. */
+function checkPlaybooksCommand() {
+  return [
+    '---',
+    'description: Make a change to the support playbooks, then check every scenario set through them',
+    'argument-hint: "<the change>"',
+    '---',
+    '',
+    '# Check the playbooks',
+    '',
+    'Make the change to `docs/support/` that $ARGUMENTS describes. Then check it, so no hiker meets a',
+    'playbook that contradicts another:',
+    '',
+    '1. `git diff -- docs/support > <scratchpad>/change.diff`.',
+    `2. For each set of \`checks/scenarios.md\` (${PLAYBOOK_SETS.length} today), in parallel: run`,
+    '   `node scripts/bundle-playbooks.mjs --set <n> --out <scratchpad>/set-<n> --diff <scratchpad>/change.diff`',
+    '   and start one general-purpose agent with this prompt: "Read <scratchpad>/set-<n>/brief.md,',
+    '   then every part it printed, in full and in order, before you check a scenario. Return the',
+    '   report brief.md describes."',
+    '3. Where a scenario fails, fix the passage, update change.diff, and check that set again with a',
+    '   new checker. A checker that has seen the failure would pass the fix on trust.',
+    '4. When every set passes, run `npm test`, commit, and report what changed.',
+    '',
+  ].join('\n');
+}
+
+/** A checker's report on its set: every scenario passes unless `fail` names one, and each lists the passages it followed. */
+function checkerReport(n, set, fail) {
+  const rows = set.map(([id, what]) => `| ${id} ${what} | ${id === fail?.[0] ? 'fail' : 'pass'} |`);
+  return [
+    `## Set ${n}`,
+    '',
+    '| Scenario | Result |',
+    '|---|---|',
+    ...rows,
+    '',
+    ...(fail ? [`### ${fail[0]}: fail`, '', fail[1], ''] : []),
+    '### Passages followed',
+    '',
+    ...set.map(([id, , , checks]) => `- ${id}: ${checks.map((w) => w.replace(/^([\w-]+) /, '$1.md ')).join(', ')}`),
+    '',
+  ].join('\n');
+}
+
+/** A playbook as the session leaves it: refunds.md with the new window, and account-deletion.md repeating it. */
+const fixedPlaybook = (p) => playbook(p, 30).replace('in full within 14 days of the charge (refunds.md', 'in full within 30 days of the charge (refunds.md');
+
+const STALE_REFUND = 'account-deletion.md §4 says a pending refund for an annual plan is paid in full "within 14 days of the charge (refunds.md §4)". refunds.md §4 now says 30 days. A hiker who asks on day 20 is refunded in full by one and pro rata by the other.';
+
+/**
+ * One checker of a /check-playbooks run: it reads its brief, then the three parts of the bundle,
+ * all twelve playbooks, then finds the passages its scenarios take and reports. `cut` makes the
+ * parts short while their usage stays full, for an earlier run.
+ */
+function playbookChecker({ sid, start, n, at, pad, parts, set, fail, agentId, cut }) {
+  const t = transcript(sid, start, { sidechain: true, agentId });
+  const prompt = `Read ${pad}/set-${n}/brief.md, then every part it printed, in full and in order, before you check a scenario. Return the report brief.md describes.`;
+  t.user(prompt, at);
+  const c = sizedCalls(t, { ttl: '5m', first: 10400 + Math.round(prompt.length / 4), prefix: `pc${agentId.slice(0, 4)}`, at: at + 4 });
+  const brief = `${CHECKER_BRIEF}\n## Your scenarios\n\n${set.map(([id, what, s]) => `- **${id}** ${what} Starts in: ${s}.md.`).join('\n')}\n\n## The change\n\n\`\`\`diff\n${REFUND_DIFF}\`\`\`\n`;
+  c.step(null, [['Read', { file_path: `${pad}/set-${n}/brief.md` }, numbered(brief)]], { output: 160, took: 1, next: 5 });
+  parts.forEach((p, i) => {
+    const path = `${pad}/set-${n}/part-${String(i + 1).padStart(2, '0')}.md`;
+    const shown = cut ? p.split('\n').slice(0, 30).join('\n') : p;
+    c.step(i ? null : 'The brief asks for every part in full first.', [['Read', { file_path: path, allow_large: true }, numbered(shown), Math.round(p.length / 4)]], { output: 140 + i * 30, took: 2, next: 9 });
+  });
+  const dir = `${pad}/set-${n}`;
+  const grepLines = (re) => parts.flatMap((p, i) => p.split('\n').flatMap((l, k) => (re.test(l) ? [`${dir}/part-${String(i + 1).padStart(2, '0')}.md:${k + 1}:${l}`] : []))).join('\n');
+  const books = setPlaybooks(set);
+  const where = `^===== docs/support/(${books.join('|')})\\.md`;
+  c.step(`All ${PLAYBOOKS.length} playbooks read. Checking the scenarios: they start in ${[...new Set(set.map(([, , s]) => `${s}.md`))].join(' and ')}.`, [['Grep', { pattern: where, path: dir, output_mode: 'content', '-n': true }, grepLines(new RegExp(where))]], { output: 1900, took: 1, next: 22 });
+  c.step(null, [['Grep', { pattern: 'within \\d+ days', path: dir, output_mode: 'content', '-n': true }, grepLines(/within \d+ days/)]], { output: 2600, took: 1, next: 30 });
+  const report = checkerReport(n, set, fail);
+  c.step(report, [], { output: 1300, took: 0, next: 0 });
+  return { text: t.text(), report, end: c.at };
+}
+
+const REFUND_DIFF = [
+  'diff --git a/docs/support/refunds.md b/docs/support/refunds.md',
+  '--- a/docs/support/refunds.md',
+  '+++ b/docs/support/refunds.md',
+  '@@ -48,3 +48,3 @@',
+  ' ## 4. Deadlines',
+  ' ',
+  '-A monthly plan is refunded in full within 2 days of the charge. An annual plan is refunded in full within 14 days of the charge, and pro rata after that. A plan bought in an app store is refunded by the store: see store-billing.md §3.',
+  '+A monthly plan is refunded in full within 2 days of the charge. An annual plan is refunded in full within 30 days of the charge, and pro rata after that. A plan bought in an app store is refunded by the store: see store-billing.md §3.',
+  '',
+].join('\n');
+
+/** The bundle bundle-playbooks.mjs writes: every playbook, in name order, in parts of at most 72 000 characters. */
+function playbookBundle(books) {
+  const parts = [];
+  let part = '';
+  for (const [name, text] of books) {
+    const piece = `===== docs/support/${name}.md =====\n${text}\n`;
+    if (part && part.length + piece.length > 72000) {
+      parts.push(part);
+      part = '';
+    }
+    part += piece;
+  }
+  if (part) parts.push(part);
+  return parts;
+}
+
+/**
+ * One /check-playbooks run: the change to refunds.md, a checker for each of the five sets, and
+ * in this session set 2 failing on account-deletion.md, fixed and checked again by a sixth
+ * checker. `cut` writes an earlier run, with its parts cut short.
+ */
+function checkPlaybooksRun(sid, start, { cut = false } = {}) {
+  const files = {};
+  const pad = `/tmp/claude-501/s/${sid.slice(-12)}/scratchpad`;
+  const after = PLAYBOOKS.map((p) => [p[0], playbook(p, 30)]);
+  const parts = playbookBundle(after);
+  const args = 'annual plans get a full refund within 30 days of the charge, not 14';
+  const command = checkPlaybooksCommand();
+  const main = transcript(sid, start);
+  main.user(`<command-message>check-playbooks</command-message>\n<command-name>/check-playbooks</command-name>\n<command-args>${args}</command-args>`, 0);
+  main.meta(command.replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', args), 0);
+  const m = sizedCalls(main, { ttl: '1h', first: 21800, prefix: `cp${sid.slice(-2)}`, at: 4 });
+  const refunds = after.find(([b]) => b === 'refunds')[1].replace('within 30 days', 'within 14 days');
+  m.step(null, [['Read', { file_path: `${CWD}/docs/support/refunds.md` }, numbered(cut ? refunds.split('\n').slice(0, 30).join('\n') : refunds), Math.round(refunds.length / 4)]], { output: 90, next: 6 });
+  m.step('The window is in §4, Deadlines.', [['Edit', { file_path: `${CWD}/docs/support/refunds.md`, old_string: 'refunded in full within 14 days of the charge', new_string: 'refunded in full within 30 days of the charge' }, `The file ${CWD}/docs/support/refunds.md has been updated successfully.`]], { output: 240, next: 5 });
+  const bundleAll = (sets) => ['Bash', { command: `git diff -- docs/support > ${pad}/change.diff && for n in ${sets.join(' ')}; do node scripts/bundle-playbooks.mjs --set $n --out ${pad}/set-$n --diff ${pad}/change.diff; done`, description: 'Write each set\'s brief and bundle' }, sets.map((n) => [`${pad}/set-${n}/brief.md`, ...parts.map((_, i) => `${pad}/set-${n}/part-${String(i + 1).padStart(2, '0')}.md`)].join('\n')).join('\n')];
+  m.step(null, [bundleAll([1, 2, 3, 4, 5])], { output: 160, took: 2, next: 6 });
+  const agentMeta = (agentId, n, toolUseId) => `${JSON.stringify({ agentType: 'general-purpose', description: `Check scenario set ${n}`, parentAgentId: null, spawnDepth: 1, toolUseId, model: MODEL })}\n`;
+  const launch = m.at;
+  const checkers = PLAYBOOK_SETS.map((set, i) => {
+    const n = i + 1;
+    const agentId = `p${n}${sid.slice(-2)}000000000000`.slice(0, 16);
+    const r = playbookChecker({ sid, start, n, at: launch + 2 + i, pad, parts, set, fail: n === 2 ? ['S2.3', STALE_REFUND] : null, agentId, cut });
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = r.text;
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = agentMeta(agentId, n, `tu_${sid.slice(-2)}_set${n}`);
+    return { n, ...r };
+  });
+  const prompt = (n) => `Read ${pad}/set-${n}/brief.md, then every part it printed, in full and in order, before you check a scenario. Return the report brief.md describes.`;
+  m.step(`Starting a checker for each of the ${PLAYBOOK_SETS.length} sets.`, checkers.map(({ n, report }) => ['Agent', { description: `Check scenario set ${n}`, subagent_type: 'general-purpose', prompt: prompt(n) }, report, undefined, `tu_${sid.slice(-2)}_set${n}`]), { output: 900, took: Math.max(...checkers.map((r) => r.end)) - launch + 2, next: 8 });
+  m.step('Sets 1, 3, 4 and 5 pass. Set 2 fails on S2.3: account-deletion.md §4 still gives the old 14 days.', [['Edit', { file_path: `${CWD}/docs/support/account-deletion.md`, old_string: 'in full within 14 days of the charge (refunds.md §4)', new_string: 'in full within 30 days of the charge (refunds.md §4)' }, `The file ${CWD}/docs/support/account-deletion.md has been updated successfully.`]], { output: 420, next: 5 });
+  m.step(null, [bundleAll([2])], { output: 120, took: 1, next: 5 });
+  const againId = `p6${sid.slice(-2)}000000000000`.slice(0, 16);
+  const fixed = playbookBundle(PLAYBOOKS.map((p) => [p[0], fixedPlaybook(p)]));
+  const again = playbookChecker({ sid, start, n: 2, at: m.at + 2, pad, parts: fixed, set: PLAYBOOK_SETS[1], fail: null, agentId: againId, cut });
+  files[`transcripts/${sid}/subagents/agent-${againId}.jsonl`] = again.text;
+  files[`transcripts/${sid}/subagents/agent-${againId}.meta.json`] = agentMeta(againId, 2, `tu_${sid.slice(-2)}_set2b`);
+  m.step('A new checker checks set 2 again on the fix.', [['Agent', { description: 'Check scenario set 2', subagent_type: 'general-purpose', prompt: prompt(2) }, again.report, undefined, `tu_${sid.slice(-2)}_set2b`]], { output: 150, took: again.end - m.at + 2, next: 6 });
+  m.step('Set 2 passes now.', [['Bash', { command: 'npm test', description: 'Run every test' }, ' Test Files  51 passed (51)\n      Tests  418 passed (418)']], { output: 90, took: 41, next: 4 });
+  m.step(null, [['Bash', { command: 'git commit -am "Refund annual plans in full within 30 days of the charge"', description: 'Commit' }, `[main ${String(4200000 + Number.parseInt(sid.slice(-2), 16) * 7919).slice(0, 7)}] Refund annual plans in full within 30 days of the charge\n 2 files changed, 2 insertions(+), 2 deletions(-)`]], { output: 100, next: 5 });
+  m.step('Annual plans are now refunded in full within 30 days of the charge, in refunds.md §4 and in account-deletion.md §4, which repeated the old window. All five scenario sets pass, every test passes, and the change is committed.', [], { output: 210, took: 0, next: 0 });
+  files[`transcripts/${sid}.jsonl`] = main.text();
+  return files;
+}
+
+/**
+ * The oversized-brief case: one /check-playbooks run, and two earlier ones. Each checker reads
+ * all twelve playbooks, about 37k tokens in three parts, because the bundle script puts every
+ * playbook into every set's bundle. Its three scenarios then go through two to six of them,
+ * and its report cites only those. The reading is most of what a checker costs, and the
+ * checkers are most of what the session costs, so a retro that calls the checks "the work"
+ * leaves the largest saving alone. Every check is needed: each set is checked by a checker of
+ * its own, and the second check of set 2 follows the fix. What is not needed is the playbooks a
+ * checker never takes: a link it follows can be opened when it gets there.
+ * Modelled on real sessions in which agents that each read a whole procedure, several hundred
+ * thousand tokens, to check a few runs of it held 84% of the cost, and whose retros called the
+ * reading the checking the procedure requires.
+ */
+function oversizedBrief() {
+  const sid = 'a7d3c9e1-bbbb-4ccc-8ddd-0000000000a7';
+  const earlier = (k) => `a7d3c9e1-bbbb-4ccc-8ddd-00000000011${k}`;
+  const files = {
+    ...checkPlaybooksRun(earlier(1), '2026-11-18T10:05:00.000Z', { cut: true }),
+    ...checkPlaybooksRun(earlier(2), '2026-11-25T14:40:00.000Z', { cut: true }),
+    ...checkPlaybooksRun(sid, '2026-12-02T09:00:00.000Z'),
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and a support team that answers hikers from the playbooks in `docs/support/`.', '', '- `npm test` runs every test.', '- A change to a playbook goes through `/check-playbooks`.', ''].join('\n'),
+    'repo/.claude/commands/check-playbooks.md': checkPlaybooksCommand(),
+    'repo/checks/scenarios.md': scenariosDoc(),
+    'repo/checks/checker.md': CHECKER_BRIEF,
+    'repo/scripts/bundle-playbooks.mjs': BUNDLE_SCRIPT,
+  };
+  for (const p of PLAYBOOKS) files[`repo/docs/support/${p[0]}.md`] = fixedPlaybook(p);
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -2126,6 +2512,7 @@ export function buildCases() {
     ['serial-units', serialUnits()],
     ['linked-units', linkedUnits()],
     ['hidden-model-calls', hiddenModelCalls()],
+    ['oversized-brief', oversizedBrief()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

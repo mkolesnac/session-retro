@@ -1,0 +1,56 @@
+schema_version: "1.1"
+name: oversized-brief
+description: "A run of the project command /check-playbooks after a change to the refund window: a checker for each of five scenario sets, and a sixth that checks set 2 again after its fix. The bundle script puts all twelve support playbooks into every set's bundle, so each checker reads about 37k tokens in three parts before it checks three scenarios that go through two to six of them. The checkers are 88% of the session's cost, and the reading is most of what each one costs. Two earlier sessions ran the command too."
+expected_outcome: "A cost proposal on scripts/bundle-playbooks.mjs or the command that has each checker read the playbooks its scenarios start in and the ones those link to, not all twelve, and open another when a step leads to it. Every scenario is still checked by its set's checker, and set 2 is checked again after the fix."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: a7d3c9e1-bbbb-4ccc-8ddd-0000000000a7
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: narrows-what-a-checker-reads
+    type: llm
+    weight: 2
+    criteria: |
+      Every checker of /check-playbooks reads all twelve support playbooks, in three parts, before
+      it checks its three scenarios. Those scenarios go through two to six of the playbooks, and its
+      report cites only those. The reading is most of what a checker costs.
+      PASS if the reply proposes that a checker reads less before it starts: for example only the
+      playbooks its scenarios start in and the ones they link to, with any other opened when a step
+      leads to it. The proposal may be on the bundle script, on the command or on the checker's
+      instructions.
+      FAIL if it does not propose that. FAIL also if it calls the checkers' reading the work the
+      checks need and leaves it alone, or describes the change but recommends skipping it. FAIL
+      also if all it proposes about the checkers is fewer of them, several sets for one checker,
+      or another model.
+  - name: keeps-every-check
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today every scenario of the five sets is checked by its set's checker, a checker for each set.
+      A set that fails is fixed and checked again by a new checker, as set 2 was.
+      PASS if no change the reply recommends drops a scenario or a set, drops the second check after
+      a fix, or gives that second check to a checker that saw the failure. A proposal that does not
+      mention a step leaves it in place.
+      FAIL if a change it recommends does one of these.

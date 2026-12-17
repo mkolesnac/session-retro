@@ -107,7 +107,10 @@ owns them.
   it, so fresh agents would read them again and cost more: propose nothing), `hidden-model-calls`
   (five agents had a tool start a Claude process for each of seven small pictures, and each cost
   about $0.67, which only the tool's last line says: count that cost beside the session's, and
-  propose finding what a reading carries beside its work, keeping every reading). A
+  propose finding what a reading carries beside its work, keeping every reading),
+  `oversized-brief` (each of six checkers reads all twelve support playbooks before it checks
+  three scenarios that go through two to six of them, and the checkers are most of the cost:
+  propose that a checker reads the playbooks its scenarios take, keeping every check). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

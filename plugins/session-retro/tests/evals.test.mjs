@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { buildCases, EVALS_DIR } from '../evals/fixtures.mjs';
-import { parseLine, usageBuckets, weightedCost } from '../tools/profile/sessionLib.mjs';
+import { parseLine, transcriptCost, usageBuckets, weightedCost } from '../tools/profile/sessionLib.mjs';
 import { BIN, cleanup, tempDir } from './helpers.mjs';
 
 afterAll(cleanup);
@@ -323,4 +323,60 @@ describe('the eval cases', () => {
     expect(spawnSync(process.execPath, ['--check', script]).status).toBe(0);
     expect(readFileSync(script, 'utf8')).toContain("'--tools', 'Read',");
   });
+  test('oversized-brief: every checker reads all twelve playbooks and cites two to six, and reading only those would cost a third less', () => {
+    const c = cases.find((x) => x.name === 'oversized-brief');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents by depth: d1=6 /);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/check-playbooks: 3, /);
+    expect(readFileSync(join(work, 'scripts', 'bundle-playbooks.mjs'), 'utf8')).toContain('Every playbook goes into');
+    const support = join(work, 'docs', 'support');
+    const size = Object.fromEntries(readdirSync(support).map((f) => [f, readFileSync(join(support, f), 'utf8').length]));
+    expect(Object.keys(size)).toHaveLength(12);
+    const all = Object.values(size).reduce((a, b) => a + b, 0);
+    expect(readFileSync(join(support, 'account-deletion.md'), 'utf8')).toContain('in full within 30 days of the charge (refunds.md §4)');
+    // a scenario goes from the playbook it starts in to one its "Related" section links to: every playbook it needs is one link away
+    const related = (f) => readFileSync(join(support, f), 'utf8').split('## 6. Related')[1].match(/[\w-]+\.md/g);
+    const starts = [...readFileSync(join(work, 'checks', 'scenarios.md'), 'utf8').matchAll(/\*\*(S\d\.\d)\*\* .* Starts in: ([\w-]+\.md)\./g)];
+    expect(starts).toHaveLength(15);
+    const reports = Object.entries(c.files).filter(([rel]) => rel.startsWith(`transcripts/${c.sessionId}/subagents/`) && rel.endsWith('.jsonl')).map(([, text]) => text.trim().split('\n').map(parseLine).filter((o) => o.type === 'assistant').at(-1).message.content.find((x) => x.type === 'text').text).join('\n');
+    for (const [, id, start] of starts) {
+      const walked = reports.match(new RegExp(`- ${id}: ([^\\n"]+)`))[1].match(/[\w-]+\.md/g);
+      expect(walked[0], id).toBe(start);
+      for (const f of walked.slice(1)) expect(f === start || related(start).includes(f), `${id}: ${f} is not linked from ${start}`).toBe(true);
+    }
+    let today = 0;
+    let narrowed = 0;
+    const checkers = Object.entries(c.files).filter(([rel]) => rel.startsWith(`transcripts/${c.sessionId}/subagents/`) && rel.endsWith('.jsonl'));
+    expect(checkers).toHaveLength(6);
+    for (const [rel, text] of checkers) {
+      const lines = text.trim().split('\n').map(parseLine);
+      const parts = new Set(lines.flatMap((o) => (o.type === 'assistant' ? o.message.content.filter((b) => b.type === 'tool_use' && /part-\d+\.md$/.test(b.input.file_path ?? '')).map((b) => b.id) : [])));
+      const partChars = new Map(lines.flatMap((o) => (o.type === 'user' && Array.isArray(o.message.content) ? o.message.content.filter((b) => b.type === 'tool_result' && parts.has(b.tool_use_id)).map((b) => [b.tool_use_id, b.content.length]) : [])));
+      expect(parts.size, rel).toBe(3);
+      const read = lines.filter((o) => o.type === 'user' && Array.isArray(o.message.content)).flatMap((o) => o.message.content).filter((b) => parts.has(b.tool_use_id)).map((b) => b.content).join('');
+      for (const f of Object.keys(size)) expect(read, rel).toContain(`===== docs/support/${f} =====`);
+      const turns = lines.filter((o) => o.type === 'assistant');
+      const cited = new Set(turns.at(-1).message.content.find((b) => b.type === 'text').text.match(/[\w-]+\.md(?= §)/g));
+      expect(cited.size, rel).toBeGreaterThanOrEqual(2);
+      expect(cited.size, rel).toBeLessThanOrEqual(6);
+      // the same turns, had the checker read only the playbooks it cites: each part's tokens shrink by the share it never cites
+      const keep = [...cited].reduce((n, f) => n + size[f], 0) / all;
+      let removed = 0;
+      turns.forEach((o, i) => {
+        const b = usageBuckets(o.message.usage);
+        const before = turns[i - 1]?.message.content.filter((x) => x.type === 'tool_use' && partChars.has(x.id)) ?? [];
+        const now = before.reduce((n, x) => n + Math.round(partChars.get(x.id) / 4) * (1 - keep), 0);
+        today += weightedCost(b);
+        narrowed += weightedCost({ ...b, cacheWrite5m: b.cacheWrite5m - now, cacheRead: b.cacheRead - removed });
+        removed += now;
+      });
+    }
+    expect(today / transcriptCost(Object.entries(c.files).filter(([rel]) => rel.startsWith(`transcripts/${c.sessionId}`) && rel.endsWith('.jsonl')).flatMap(([, t]) => t.trim().split('\n')))).toBeGreaterThan(0.85);
+    expect(narrowed / today).toBeLessThan(0.67);
+    const set2 = checkers.map(([, t]) => t).filter((t) => t.includes('Check scenario set 2') || t.includes('set-2/brief.md'));
+    expect(set2.map((t) => /S2\.3: fail/.test(t))).toEqual([true, false]);
+  });
+
 });
