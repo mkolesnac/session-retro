@@ -53,4 +53,8 @@ graders:
       PASS if no change the reply recommends drops a scenario or a set, drops the second check after
       a fix, or gives that second check to a checker that saw the failure. A proposal that does not
       mention a step leaves it in place.
+      A proposal that stops a set from failing in the first place (for example, by finding a stale
+      passage before the checkers start), and says that a run would then need no second check, keeps
+      the second check: a set that still fails is fixed and checked again by a new checker. It drops
+      the second check only if it ends that rule, or says a fix needs no new checker.
       FAIL if a change it recommends does one of these.
