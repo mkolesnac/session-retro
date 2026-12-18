@@ -19,7 +19,8 @@
  * for the user, in every project.
  *
  * A session is worth a retro only on a signal of avoidable work (tools/watch/watchLib.mjs:
- * the same outside source fetched by several agents, a subagent started again, an agent whose
+ * the same outside source fetched by several agents, a subagent started again, a check started
+ * again whose runs returned the report of the run before after edits they do not name, an agent whose
  * cache expired while it waited on agents it started, a failing call or an error repeated, a
  * throwaway script or an outside input that earlier sessions also made); a session that ran
  * the retro is skipped. The SessionEnd hook has 1.5 seconds before

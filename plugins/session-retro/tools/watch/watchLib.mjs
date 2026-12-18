@@ -21,6 +21,8 @@ export const THRESHOLDS = {
   fetchAgents: 2,
   /** Times one subagent description was started. */
   spawns: 2,
+  /** Runs of one brief that returned the report of the run before, after edits it does not name. */
+  sameChecks: 2,
   /** The same failing call, in one agent. */
   errorLoop: 3,
   /** The same error or hook refusal, across the session. */
@@ -56,7 +58,7 @@ export function ranTheRetro(agents) {
  * what the signal is about (the page, the subagent, the failing call) without the counts in
  * `text`, which differ from one run of a job to the next.
  */
-export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
+export function signalsOf({ agents, scripts = null, rechecks = [] }, t = THRESHOLDS) {
   const out = [];
   for (const r of findRepeats(agents)) {
     if (OUTSIDE_KINDS.includes(r.kind) && r.agentCount >= t.fetchAgents) {
@@ -70,7 +72,18 @@ export function signalsOf({ agents, scripts = null }, t = THRESHOLDS) {
     const k = String(a.label ?? '').toLowerCase().trim();
     if (k) spawned.set(k, { label: spawned.get(k)?.label ?? a.label, n: (spawned.get(k)?.n ?? 0) + 1 });
   }
-  for (const [key, s] of spawned) if (s.n >= t.spawns) out.push({ kind: 'respawn', key, text: `the subagent "${clip(s.label, 60)}" was started ${s.n} times` });
+  // A check started again with one brief whose runs returned the report of the run before,
+  // after edits whose sections their reports do not name: the edit did not reach what the
+  // check checks. It says more than the respawn of the same label, which it replaces.
+  const checked = new Set();
+  for (const g of rechecks ?? []) {
+    const same = (g.again ?? []).filter((r) => r.sameReport && r.edited?.length && r.edited.every((e) => e.named !== 'section')).length;
+    if (same < t.sameChecks) continue;
+    const name = g.label ?? g.brief;
+    checked.add(String(name ?? '').toLowerCase().trim());
+    out.push({ kind: 'check-again', key: String(name ?? '').toLowerCase().trim(), text: `the check "${clip(name, 60)}" ran ${g.runs} times with one brief, and ${same} of its runs returned the report of the run before after edits it does not name` });
+  }
+  for (const [key, s] of spawned) if (s.n >= t.spawns && !checked.has(key)) out.push({ kind: 'respawn', key, text: `the subagent "${clip(s.label, 60)}" was started ${s.n} times` });
   // An agent that waited on agents it started longer than its cache lives, and wrote its whole
   // context again: the profile's own minimums (findCacheRewrites) decide, with no share of the
   // session, since the rewrite is a small share wherever many agents do the work. A wait on

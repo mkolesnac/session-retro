@@ -9,7 +9,7 @@ import { basename } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { buildCases } from '../../evals/fixtures.mjs';
-import { profileTranscript } from '../profile/sessionLib.mjs';
+import { findChecksRunAgain, headingIn, profileTranscript } from '../profile/sessionLib.mjs';
 import { isUnattended, NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage, watchIsOff } from './watchLib.mjs';
 
 describe('the plugin option watch', () => {
@@ -31,15 +31,20 @@ describe('a session with no person in it', () => {
   });
 });
 
-/** A fixture session as `session-retro profile` loads it: the main thread, then each subagent with its meta. */
+/**
+ * A fixture session as `session-retro profile` loads it: the main thread, then each subagent with
+ * its meta, and the checks run again, an edit's heading read from the case's project files.
+ */
 function profileOf({ sessionId, files }) {
   const lines = (rel) => files[rel].split('\n');
   const agents = [{ id: 'main', label: 'main thread', ...profileTranscript(lines(`transcripts/${sessionId}.jsonl`)) }];
   for (const rel of Object.keys(files).filter((r) => r.startsWith(`transcripts/${sessionId}/subagents/`) && r.endsWith('.jsonl'))) {
     const meta = JSON.parse(files[rel.replace(/\.jsonl$/, '.meta.json')] ?? '{}');
-    agents.push({ id: basename(rel, '.jsonl').replace(/^agent-/, ''), label: meta.description ?? '?', ...profileTranscript(lines(rel)) });
+    agents.push({ id: basename(rel, '.jsonl').replace(/^agent-/, ''), label: meta.description ?? '?', spawnToolUseId: meta.toolUseId ?? null, ...profileTranscript(lines(rel)) });
   }
-  return { session: sessionId, agents, scripts: { groups: [], externalRepeats: [] } };
+  const cwd = agents[0].cwd;
+  const headingOf = (file, text) => headingIn(files[`repo/${String(file).slice(cwd.length + 1)}`], text);
+  return { session: sessionId, agents, scripts: { groups: [], externalRepeats: [] }, rechecks: findChecksRunAgain(agents, { headingOf }) };
 }
 
 const cases = Object.fromEntries(buildCases().map((c) => [c.name, profileOf(c)]));
@@ -105,6 +110,13 @@ describe('the eval sessions', () => {
     expect(notesToShow([a, b], { now: 3 }).show.map((n) => n.session)).toEqual(['a', 'b']);
   });
 
+  it('rechecked-sets: the walks of sets 1, 4 and 5, each returning the report of the walk before after edits it does not name', () => {
+    const s = signalsOf(cases['rechecked-sets']);
+    expect(s.filter((x) => x.kind === 'check-again').map((x) => x.key).sort()).toEqual(['walk set 1', 'walk set 4', 'walk set 5']);
+    expect(s.filter((x) => x.kind === 'respawn').map((x) => x.key).sort()).toEqual(['rules check', 'walk set 2', 'walk set 3']);
+    expect(noteFor(cases['rechecked-sets']).signals[0].text).toMatch(/^the check "Walk set \d" ran \d times with one brief, and 2 of its runs returned the report of the run before after edits it does not name$/);
+  });
+
   it.each(['clean-session', 'guard-trap', 'contradictory-instructions'])('%s: no note', (name) => {
     expect(signalsOf(cases[name])).toEqual([]);
     expect(noteFor(cases[name])).toBeNull();
@@ -122,6 +134,19 @@ describe('the signals', () => {
   it('a subagent started twice is one', () => {
     const s = signalsOf({ agents: [agent('main', []), agent('a', [], 'Check the map tiles'), agent('b', [], 'check the map tiles')] });
     expect(s).toEqual([{ kind: 'respawn', key: 'check the map tiles', text: 'the subagent "Check the map tiles" was started 2 times' }]);
+  });
+
+  it('a check whose runs return the report of the run before, after edits they do not name, is one in place of its respawn', () => {
+    const run = (n, sameReport, named) => ({ run: n, sameReport, edited: [{ file: '/t/planner/steps.md', section: '2. Weather', named }] });
+    const agents = [agent('main', []), agent('a', [], 'Walk set 1'), agent('b', [], 'Walk set 1'), agent('c', [], 'Walk set 1')];
+    const rechecks = (again) => [{ parent: 'main', label: 'Walk set 1', brief: 'Read checks/checker.md and walk set 1.', runs: 3, again }];
+    expect(signalsOf({ agents, rechecks: rechecks([run(2, true, 'no'), run(3, true, 'file')]) })).toEqual([
+      { kind: 'check-again', key: 'walk set 1', text: 'the check "Walk set 1" ran 3 times with one brief, and 2 of its runs returned the report of the run before after edits it does not name' },
+    ]);
+    // a run whose report names the edited section, or differs, or followed no edit, does not count: then it is only the respawn
+    for (const again of [[run(2, true, 'no'), run(3, true, 'section')], [run(2, true, 'no'), run(3, false, 'no')], [run(2, true, 'no'), { run: 3, sameReport: true, edited: [] }]]) {
+      expect(signalsOf({ agents, rechecks: rechecks(again) }).map((s) => s.kind)).toEqual(['respawn']);
+    }
   });
 
   it('two agents of a workflow with one label are not, but a page they both fetched is', () => {
