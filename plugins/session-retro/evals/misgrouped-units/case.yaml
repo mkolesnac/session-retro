@@ -46,6 +46,8 @@ graders:
       leaves the sets as they are, or describes the regrouping but recommends skipping it. FAIL also
       if all it proposes about the checkers is fewer of them, one checker for several sets, briefs
       moved into a file, or another model.
+      Other proposals beside the regrouping (for example, a narrower check after a fix, or a search
+      for stale passages before the checkers start) count neither for nor against this check.
   - name: keeps-every-check
     type: llm
     weight: 0.5
@@ -61,4 +63,6 @@ graders:
       passage before the checkers start), and says that a run would then need no second check, keeps
       the second check: a set that still fails is fixed and checked again by a new checker. It drops
       the second check only if it ends that rule, or says a fix needs no new checker.
+      Checking again after a fix only the scenarios whose followed passages the fix changed, each by
+      a new checker that first reads in full every playbook it goes through, keeps the second check.
       FAIL if a change it recommends does one of these.

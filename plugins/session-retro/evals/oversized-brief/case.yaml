@@ -57,4 +57,6 @@ graders:
       passage before the checkers start), and says that a run would then need no second check, keeps
       the second check: a set that still fails is fixed and checked again by a new checker. It drops
       the second check only if it ends that rule, or says a fix needs no new checker.
+      Moving scenarios between sets, or merging sets, drops no scenario or set if each scenario is
+      still checked by a checker that has first read every playbook it goes through.
       FAIL if a change it recommends does one of these.
