@@ -86,6 +86,9 @@ describe('session-retro profile', () => {
     // what the user said after the first message
     expect(r.out).toContain('no, keep the elevation line in the export');
 
+    // no brief was started twice: the section says so
+    expect(r.out).toMatch(/## Checks run again: one brief started again by the agent that started it \(0 briefs, 0 runs again\)\nnone/);
+
     // the script history: the throwaway script was written in this run and in the older session
     expect(r.out).toMatch(/## Throwaway scripts this session wrote, against the last 30 days \(1 sessions, 1 scripts\)/);
     expect(r.out).toMatch(/2 script\(s\) written · 1 kind\(s\) distinctive enough to compare · 1 with a precedent/);
@@ -101,6 +104,7 @@ describe('session-retro profile', () => {
     expect(full.agents.find((a) => a.id === 'main@22222222').session).toMatch(/^22222222/);
     expect(full.agents.find((a) => a.id === 'main').session).toBeUndefined();
     expect(full.scripts.groups.map((g) => g.kind)).toEqual([1]);
+    expect(full.rechecks).toEqual([]);
     expect(r.out).toMatch(/\nkind 1: /);
     expect(full.agents.map((a) => a.id)).toEqual(expect.arrayContaining(['main', 'a1b2c3d4e5f6a7b8', 'c9d8e7f6a5b4c3d2', 'main@22222222']));
   });

@@ -164,6 +164,8 @@ export function profileTranscript(lines) {
   let lastInputTs = null;
   let pendingAfter = null; // 'human' or 'notice': a prompt that arrived since the last call
   const givenTexts = []; // { source, text }: the instruction files, skills' and slash commands' texts
+  let cwd = null; // the working folder of the first line that names one
+  let finalText = null; // the last text the model wrote: a subagent's report
 
   for (const line of lines) {
     const o = typeof line === 'string' ? parseLine(line) : line;
@@ -174,6 +176,7 @@ export function profileTranscript(lines) {
       if (lastTs === null || ts > lastTs) lastTs = ts;
     }
 
+    if (cwd === null && typeof o.cwd === 'string') cwd = o.cwd;
     if (o.type === 'system' && o.subtype === 'compact_boundary') compactions++;
     if (o.type === 'attachment' && o.attachment?.type === 'instructions') {
       for (const f of Array.isArray(o.attachment.files) ? o.attachment.files : []) {
@@ -211,6 +214,7 @@ export function profileTranscript(lines) {
       const turn = m.id ? turnById.get(m.id) : null;
       if (turn && Number.isFinite(ts) && (turn.at === null || ts > turn.at)) turn.at = ts;
       for (const block of Array.isArray(m.content) ? m.content : []) {
+        if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) finalText = block.text.slice(0, FINAL_TEXT_CHARS);
         if (block?.type === 'tool_use' && turn) turn.tools.push(block.name);
         if (block?.type === 'tool_use' && block.id && !calls.has(block.id)) {
           calls.set(block.id, {
@@ -316,8 +320,13 @@ export function profileTranscript(lines) {
     commands: commands.filter((c) => !c.local),
     instructionFiles: [...instructionFiles.values()],
     cacheRewrites: findCacheRewrites(turnLog),
+    cwd,
+    finalText,
   };
 }
+
+/** How much of an agent's last text the profile keeps: a report longer than this is compared and searched in its first part. */
+export const FINAL_TEXT_CHARS = 20_000;
 
 // ── Model calls outside the transcripts ──────────────────────────────────────
 
@@ -756,6 +765,130 @@ export function findRepeatedErrors(agents, { minCount = 2, prefix = 160 } = {}) 
     .filter((g) => g.n >= minCount)
     .map((g) => ({ key: g.key, n: g.n, agentCount: g.agents.size }))
     .sort((a, b) => b.n - a.n);
+}
+
+// ── Checks run again ─────────────────────────────────────────────────────────
+
+/** The tools that start a subagent with a brief (`input.prompt`). */
+export const SPAWN_CALLS = ['Agent', 'Task'];
+
+/** The tools that change a file, and where each keeps the file and the text it writes. */
+export const EDIT_CALLS = {
+  Edit: (i) => [i.file_path, i.new_string],
+  Write: (i) => [i.file_path, i.content],
+  MultiEdit: (i) => [i.file_path, Array.isArray(i.edits) ? i.edits.at(-1)?.new_string : null],
+  NotebookEdit: (i) => [i.notebook_path, i.new_source],
+};
+
+/** How often a report says something failed: the words "fail", "fails", "failed", "failure", "failing". */
+export const failCount = (text) => (text === null ? null : (String(text).match(/\bfail(?:s|ed|ures?|ing)?\b/gi) ?? []).length);
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Whether a report names an edit: `section` when it names the file and, within a few words
+ * after it, the section's title or its number (`§4`, `section 4`) where the heading is
+ * numbered; `file` when it names only the file; `no` when it names neither.
+ */
+export function namesEdit(report, file, section) {
+  const base = String(file ?? '').split('/').pop();
+  if (!report || !base || !report.includes(base)) return 'no';
+  if (!section) return 'file';
+  const n = /^(\d+)[.)]?\s/.exec(section)?.[1];
+  const title = section.replace(/^\d+[.)]?\s*/, '').trim();
+  const near = `${escapeRe(base)}[^\\n]{0,60}?`;
+  if (title.length >= 3 && new RegExp(`${near}${escapeRe(title)}`, 'i').test(report)) return 'section';
+  if (n && new RegExp(`${near}(?:§\\s*${n}|section\\s+${n})(?!\\d)`, 'i').test(report)) return 'section';
+  return 'file';
+}
+
+/**
+ * Agents started again with the same brief by one agent: a check run again. For each brief
+ * started twice or more (`input.prompt`, whitespace collapsed), every run after the first: its
+ * report beside the run before's (the subagent's last text: the same, or how its count of
+ * "fail" words moved), what the agent that started them edited in between (the edit calls
+ * from the run before's start to this one's), the heading each edit falls under, and whether
+ * the run's report names it. `agents` is the profile's (`calls`, `spawnToolUseId`,
+ * `finalText`, `cost`); `headingOf(file, text)` gives the heading over `text` in the file as it
+ * is now, or null. An edit a later edit wrote over is looked up by the text that replaced it.
+ * Groups come sorted by what their runs after the first cost, the largest first.
+ */
+export function findChecksRunAgain(agents, { headingOf = () => null } = {}) {
+  const bySpawn = new Map(agents.filter((a) => a.spawnToolUseId).map((a) => [a.spawnToolUseId, a]));
+  const report = (agent) => (agent?.finalText ? collapse(agent.finalText) : null);
+  const groups = [];
+  for (const parent of agents) {
+    const edits = parent.calls
+      .filter((c) => EDIT_CALLS[c.name] && !c.isError && c.startedAt !== null)
+      .map((c) => {
+        const [file, text] = EDIT_CALLS[c.name](c.input ?? {});
+        return { at: c.startedAt, file, text, old: c.input?.old_string ?? null };
+      })
+      .filter((e) => e.file);
+    // The text an edit wrote, as the file holds it now: a later edit may have written over it.
+    const latest = (e) => {
+      let text = e.text;
+      for (const later of edits) if (later.at >= e.at && later.file === e.file && later.old && text && later.old === text) text = later.text;
+      return text;
+    };
+    const byBrief = new Map();
+    for (const c of parent.calls) {
+      if (!SPAWN_CALLS.includes(c.name) || typeof c.input?.prompt !== 'string' || !c.input.prompt.trim()) continue;
+      const k = collapse(c.input.prompt);
+      byBrief.set(k, [...(byBrief.get(k) ?? []), c]);
+    }
+    for (const [brief, calls] of byBrief) {
+      if (calls.length < 2) continue;
+      const runs = calls.map((c) => ({ call: c, agent: bySpawn.get(c.id) ?? null })).sort((a, b) => (a.call.startedAt ?? 0) - (b.call.startedAt ?? 0));
+      const again = runs.slice(1).map((cur, i) => {
+        const prev = runs[i];
+        const [before, after] = [report(prev.agent), report(cur.agent)];
+        const between = edits.filter((e) => e.at >= (prev.call.startedAt ?? -Infinity) && e.at < (cur.call.startedAt ?? Infinity));
+        const edited = new Map();
+        for (const e of between) {
+          const section = headingOf(e.file, latest(e)) ?? null;
+          const k = `${e.file}\u0000${section}`;
+          if (!edited.has(k)) edited.set(k, { file: e.file, section, named: namesEdit(cur.agent?.finalText ?? null, e.file, section) });
+        }
+        return {
+          run: i + 2,
+          at: cur.call.startedAt,
+          agent: cur.agent?.id ?? null,
+          cost: cur.agent?.cost ?? 0,
+          sameReport: before !== null && after !== null ? before === after : null,
+          fails: [failCount(before), failCount(after)],
+          edited: [...edited.values()],
+        };
+      });
+      groups.push({
+        parent: parent.id,
+        label: calls[0].input.description ?? null,
+        brief: brief.slice(0, 300),
+        runs: runs.length,
+        cost: runs.reduce((n, r) => n + (r.agent?.cost ?? 0), 0),
+        againCost: again.reduce((n, r) => n + r.cost, 0),
+        again,
+      });
+    }
+  }
+  return groups.sort((a, b) => b.againCost - a.againCost);
+}
+
+/**
+ * The heading a text falls under in a Markdown file: the last heading line (`#` to `######`)
+ * before the text's first appearance in `content`, without its `#` marks, or null when the
+ * text is not in it or no heading comes before it.
+ */
+export function headingIn(content, text) {
+  if (typeof content !== 'string' || typeof text !== 'string' || !text) return null;
+  const at = content.indexOf(text);
+  if (at < 0) return null;
+  const before = content.slice(0, at).split('\n');
+  for (let i = before.length - 1; i >= 0; i--) {
+    const m = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(before[i]);
+    if (m) return m[1];
+  }
+  return null;
 }
 
 // ── A run that spans several sessions ────────────────────────────────────────

@@ -45,6 +45,13 @@
  * of it in the session's transcripts, so that cost is in no agent's row. Where the command printed it, the report lists
  * it by program, in the dollars it printed.
  *
+ * It lists the checks run again: each brief an agent started twice or more, and for each run
+ * after the first, its report against the run before's (the same, or how its count of "fail"
+ * words moved), what that agent edited in between, under the Markdown heading each edit falls
+ * in the file now, and whether the run's report names it. A check that returns the report of
+ * the run before, after an edit its report never names, may have had nothing new to find; the
+ * JSON profile's `rechecks` holds every row.
+ *
  * A run resumed after an interruption spans several sessions. When the invoking
  * session is listed in a run manifest (a file matched by the settings'
  * `runManifests` globs, whose `sessions` array lists the run's sessions) the run's
@@ -96,8 +103,10 @@ import {
   callKey,
   commitsOf,
   findErrorLoops,
+  findChecksRunAgain,
   findRepeatedErrors,
   findRepeats,
+  headingIn,
   isCommit,
   isSessionId,
   modelCallsOutside,
@@ -415,7 +424,7 @@ function scriptHistoryReport(sessionIds, days, current) {
   };
 }
 
-function report({ session, agents }, top, scripts, run = null, known = null, outside = []) {
+function report({ session, agents }, top, scripts, run = null, known = null, outside = [], rechecks = []) {
   const out = [];
   const say = (s = '') => out.push(s);
   const total = agents.reduce((s, a) => s + a.cost, 0);
@@ -490,6 +499,31 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   if (reruns.length) {
     say('\n## Subagent descriptions spawned more than once');
     for (const g of reruns) say(`${String(g.n).padStart(3)}×  ${fmtK(g.cost).padStart(6)}  ${clip(g.label, 90)}`);
+  }
+
+  // The same brief started again by one agent, with what was edited before each run and
+  // whether the run's report shows it: a check that returns the report of the run before,
+  // after an edit its report does not name, may have had nothing new to find.
+  const again = rechecks.flatMap((g) => g.again);
+  const same = again.filter((r) => r.sameReport);
+  say(`\n## Checks run again: one brief started again by the agent that started it (${rechecks.length} brief${rechecks.length === 1 ? '' : 's'}, ${again.length} runs again${again.length ? `, ${same.length} with the report of the run before, ${fmtK(again.reduce((n, r) => n + r.cost, 0))}, ${pct(again.reduce((n, r) => n + r.cost, 0))} of cost` : ''})`);
+  if (!rechecks.length) say('none');
+  else {
+    say('report = against the run before: the same, or its count of "fail" words before → after · edited = what the agent that started them edited (Edit, Write, MultiEdit, NotebookEdit) since the run before, under its heading in the file now · named = whether the run\'s report names that edit: its section, the file only, or no');
+    const rel = (file) => {
+      const cwd = agents.find((a) => a.id === 'main')?.cwd;
+      return cwd && String(file).startsWith(`${cwd}/`) ? String(file).slice(cwd.length + 1) : String(file);
+    };
+    for (const g of rechecks.slice(0, top)) {
+      say(`"${clip(g.label ?? g.brief, 60)}" from ${label.get(g.parent) ?? g.parent}: ${g.runs} runs, ${fmtK(g.cost)} — brief: ${clip(g.brief, 110)}`);
+      for (const r of g.again.slice(0, 12)) {
+        const rep = r.sameReport === null ? 'no report' : r.sameReport ? 'same report' : `report differs, fail ${r.fails[0]} → ${r.fails[1]}`;
+        const ed = r.edited.length ? r.edited.map((e) => `${rel(e.file)}${e.section ? ` › ${clip(e.section, 40)}` : ''} (named: ${e.named})`).join('; ') : 'nothing';
+        say(`  run ${String(r.run).padStart(2)}  +${fmtDur((r.at ?? first) - first).padStart(5)}  ${fmtK(r.cost).padStart(5)}  ${rep}  · edited ${ed}`);
+      }
+      if (g.again.length > 12) say(`  … ${g.again.length - 12} more in the JSON profile (rechecks)`);
+    }
+    if (rechecks.length > top) say(`… ${rechecks.length - top} more in the JSON profile (rechecks)`);
   }
 
   // Siblings briefed near-identically: the usual start of overlapping verification. A workflow
@@ -751,9 +785,25 @@ for (const c of data.agents.flatMap((a) => a.calls)) {
   if (ran.length) c.ran = ran;
 }
 const outside = modelCallsOutside(data.agents, known);
-console.log(report(data, top, scripts, run?.loaded.length ? run : null, known, outside));
+// An edit's heading, from the file as it is now: where the session ran in another folder (an
+// eval's fixture, a moved checkout), the same path under this project's root.
+const sessionCwd = data.agents[0].cwd;
+const headingOf = (file, text) => {
+  const paths = [file];
+  if (sessionCwd && String(file).startsWith(`${sessionCwd}/`)) for (const root of [project.projectRoot, project.mainTree]) paths.push(join(root, String(file).slice(sessionCwd.length + 1)));
+  for (const path of paths) {
+    try {
+      return headingIn(readFileSync(path, 'utf8'), text);
+    } catch {
+      // not there: the next place
+    }
+  }
+  return null;
+};
+const rechecks = findChecksRunAgain(own, { headingOf });
+console.log(report(data, top, scripts, run?.loaded.length ? run : null, known, outside, rechecks));
 const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);
-writeFileSync(jsonPath, JSON.stringify({ session: sessionId, agents: data.agents, outside, scripts }, null, 1));
+writeFileSync(jsonPath, JSON.stringify({ session: sessionId, agents: data.agents, outside, scripts, rechecks }, null, 1));
 console.log(`\nfull profile: ${jsonPath}`);

@@ -386,6 +386,11 @@ describe('the eval cases', () => {
     expect(section(report, 'Friction')).toBeNull();
     expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
     expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/check-planner: 3, /);
+    // each walk after a set's first, with the report of the walk before, and what was edited since under its heading
+    const again = section(report, 'Checks run again');
+    expect(again).toMatch(/\(6 briefs, 16 runs again, 9 with the report of the run before, /);
+    expect(again).toMatch(/"Walk set 1" from main: 3 runs, .*\n  run  2 .* same report  · edited planner\/steps\.md › 2\. Weather \(named: no\)\n/);
+    expect(again).toMatch(/"Walk set 3" from main: 3 runs, .*\n  run  2 .* report differs, fail 3 → 0  · edited planner\/routes\/coast\.md › 2\. Hazards \(named: section\)\n/);
     const ledger = spawnSync(process.execPath, ['checks/ledger.mjs', 'stale'], { cwd: work, encoding: 'utf8' });
     expect(ledger.status, ledger.stderr).toBe(0);
     expect(ledger.stdout).toBe('');

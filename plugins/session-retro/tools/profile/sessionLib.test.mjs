@@ -8,12 +8,16 @@ import {
   commandName,
   commitsOf,
   errorKeyText,
+  failCount,
   findCacheRewrites,
+  findChecksRunAgain,
   findErrorLoops,
   findRepeatedErrors,
   findRepeats,
+  headingIn,
   isCommit,
   modelCallsOutside,
+  namesEdit,
   normalizeCommand,
   typedWords,
   normalizeUrl,
@@ -618,3 +622,93 @@ describe('model calls outside the transcripts', () => {
     expect(rows.map((r) => [r.program, r.calls, r.usd])).toEqual([['claude', 1, 0.67123]]);
   });
 });
+
+describe('checks run again', () => {
+  const spawn = (id, prompt, at, description = 'Walk set 1') => ({ id, name: 'Agent', input: { description, prompt }, startedAt: at, isError: false });
+  const edit = (file, old, text, at) => ({ id: `e${at}`, name: 'Edit', input: { file_path: file, old_string: old, new_string: text }, startedAt: at, isError: false });
+  const sub = (id, spawnToolUseId, finalText, cost = 100) => ({ id, spawnToolUseId, finalText, cost, calls: [] });
+  const brief = 'Read checks/checker.md and walk set 1 of checks/sets.md.';
+  const pass = '| R1.1 | pass |\n- R1.1: glacier.md §2';
+  const file = {
+    '/t/planner/glacier.md': '# Glacier\n\n## 2. Hazards\n\nRope up.\n\n## 4. Seasons\n\nOpen to mid-October.\n',
+    '/t/planner/steps.md': '# Steps\n\n## 2. Weather\n\nOff exposed ground by 13:00.\n',
+  };
+  const headingOf = (f, text) => headingIn(file[f], text);
+
+  it('keeps the last text a transcript\'s model wrote, and the working folder', () => {
+    const p = profileTranscript([
+      JSON.stringify({ type: 'user', cwd: '/t', timestamp: '2025-03-04T09:59:50Z', message: { role: 'user', content: brief } }),
+      assistant('m1', [{ type: 'text', text: 'Reading.' }, { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/a' } }]),
+      toolResult('t1', 'a'),
+      assistant('m2', [{ type: 'text', text: pass }], '2025-03-04T10:00:09Z'),
+    ]);
+    expect(p.finalText).toBe(pass);
+    expect(p.cwd).toBe('/t');
+  });
+
+  it('finds the heading a text falls under, and none for a text the file does not hold', () => {
+    expect(headingIn(file['/t/planner/glacier.md'], 'Open to mid-October.')).toBe('4. Seasons');
+    expect(headingIn(file['/t/planner/glacier.md'], 'Open all year.')).toBeNull();
+    expect(headingIn('no heading\nx', 'x')).toBeNull();
+  });
+
+  it('tells a report that names an edit\'s section from one that names only its file, by title or number', () => {
+    expect(namesEdit('- R1.1: glacier.md §2', '/t/planner/glacier.md', '2. Hazards')).toBe('section');
+    expect(namesEdit('glacier.md, Hazards: rope up', '/t/planner/glacier.md', '2. Hazards')).toBe('section');
+    expect(namesEdit('- R1.1: glacier.md §2', '/t/planner/glacier.md', '4. Seasons')).toBe('file');
+    expect(namesEdit('- R1.1: glacier.md §24', '/t/planner/glacier.md', '2. Hazards')).toBe('file');
+    expect(namesEdit('- R1.1: glacier.md §2', '/t/planner/steps.md', '2. Weather')).toBe('no');
+    expect(namesEdit(null, '/t/planner/steps.md', null)).toBe('no');
+    expect(namesEdit('see steps.md', '/t/planner/steps.md', null)).toBe('file');
+  });
+
+  it('counts the words that say something failed', () => {
+    expect(failCount('| R3.1 | fail |\n### R3.1: fail\nR3.1 fails; no failure elsewhere, nothing failing')).toBe(5);
+    expect(failCount('all pass')).toBe(0);
+    expect(failCount(null)).toBeNull();
+  });
+
+  it('gives each run of one brief after the first: its report against the one before, the edits since, and whether it names them', () => {
+    const main = {
+      id: 'main',
+      cost: 50,
+      calls: [
+        spawn('s1', brief, 1000),
+        edit('/t/planner/glacier.md', 'Open to September.', 'Open to mid-October.', 2000),
+        spawn('s2', `${brief}\n`, 3000),
+        edit('/t/planner/steps.md', 'by 14:00.', 'by 13:00.', 4000),
+        edit('/t/planner/glacier.md', 'Rope up.', 'Rope up always.', 4500),
+        edit('/t/planner/glacier.md', 'Rope up always.', 'Rope up.', 4600),
+        spawn('s3', brief, 5000),
+        spawn('other', 'Read checks/rules-check.md.', 5000, 'Rules check'),
+      ],
+    };
+    const agents = [main, sub('a1', 's1', pass, 90), sub('a2', 's2', `${pass} `, 80), sub('a3', 's3', `| R1.1 | fail |\n- R1.1: glacier.md §2`, 70), sub('o', 'other', 'none')];
+    const [g, ...rest] = findChecksRunAgain(agents, { headingOf });
+    expect(rest).toEqual([]);
+    expect(g).toMatchObject({ parent: 'main', label: 'Walk set 1', runs: 3, cost: 240, againCost: 150 });
+    expect(g.again).toEqual([
+      { run: 2, at: 3000, agent: 'a2', cost: 80, sameReport: true, fails: [0, 0], edited: [{ file: '/t/planner/glacier.md', section: '4. Seasons', named: 'file' }] },
+      {
+        run: 3,
+        at: 5000,
+        agent: 'a3',
+        cost: 70,
+        sameReport: false,
+        fails: [0, 1],
+        edited: [
+          { file: '/t/planner/steps.md', section: '2. Weather', named: 'no' },
+          { file: '/t/planner/glacier.md', section: '2. Hazards', named: 'section' },
+        ],
+      },
+    ]);
+  });
+
+  it('leaves out a brief started once, a failed edit, and a run whose subagent has no transcript has no report', () => {
+    const main = { id: 'main', cost: 0, calls: [spawn('s1', brief, 1), { ...edit('/t/x.md', 'a', 'b', 2), isError: true }, spawn('s2', brief, 3), spawn('u', 'once', 4)] };
+    const [g] = findChecksRunAgain([main, sub('a1', 's1', pass)]);
+    expect(g.again).toEqual([{ run: 2, at: 3, agent: null, cost: 0, sameReport: null, fails: [0, null], edited: [] }]);
+    expect(findChecksRunAgain([main])).toHaveLength(1);
+  });
+});
+
