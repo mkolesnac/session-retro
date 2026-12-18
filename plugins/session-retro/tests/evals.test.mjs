@@ -11,7 +11,7 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
 
-import { buildCases, EVALS_DIR } from '../evals/fixtures.mjs';
+import { buildCases, EVALS_DIR, PLANNER_PASSAGES, PLANNER_SESSIONS, PLANNER_SETS } from '../evals/fixtures.mjs';
 import { parseLine, transcriptCost, usageBuckets, weightedCost } from '../tools/profile/sessionLib.mjs';
 import { BIN, cleanup, tempDir } from './helpers.mjs';
 
@@ -379,4 +379,38 @@ describe('the eval cases', () => {
     expect(set2.map((t) => /S2\.3: fail/.test(t))).toEqual([true, false]);
   });
 
+  test('rechecked-sets: 16 walks after six rounds, 14 with every run passing, 7 of sets none of whose runs turns on a passage the round changed, and the ledger is up to date', () => {
+    const c = cases.find((x) => x.name === 'rechecked-sets');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents by depth: d1=22 /);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/check-planner: 3, /);
+    const ledger = spawnSync(process.execPath, ['checks/ledger.mjs', 'stale'], { cwd: work, encoding: 'utf8' });
+    expect(ledger.status, ledger.stderr).toBe(0);
+    expect(ledger.stdout).toBe('');
+    expect(readFileSync(join(work, 'checks', 'ledger.mjs'), 'utf8')).toContain('anywhere in its reading');
+    expect(readFileSync(join(work, 'checks', 'checker.md'), 'utf8')).toContain('disagree anywhere in your reading');
+    expect(readFileSync(join(work, 'checks', 'rules-check.md'), 'utf8')).toContain('against the whole of planner/');
+    const sub = `transcripts/${c.sessionId}/subagents/`;
+    const lastText = (text) => text.trim().split('\n').map(parseLine).filter((o) => o.type === 'assistant').at(-1).message.content.find((b) => b.type === 'text').text;
+    const walks = Object.entries(c.files).filter(([rel]) => rel.startsWith(`${sub}agent-w`) && rel.endsWith('.jsonl')).map(([rel, text]) => ({ round: Number(rel.slice(sub.length + 7, sub.length + 8)), set: Number(rel.slice(sub.length + 8, sub.length + 9)), text }));
+    expect(walks).toHaveLength(16);
+    expect(walks.filter((w) => !/\| fail \|/.test(lastText(w.text)))).toHaveLength(14);
+    const rounds = PLANNER_SESSIONS.main.flatMap((inv) => inv.rounds);
+    let untouched = 0;
+    for (const w of walks) {
+      const r = rounds[w.round - 1];
+      expect(r.sets, `walk ${w.round}/${w.set}`).toContain(w.set);
+      const cited = [...lastText(w.text).matchAll(/^- (R\d\.\d): ([\w-]+)\.md §(\d)$/gm)].map((m) => [m[2], Number(m[3])]);
+      expect(cited, `walk ${w.round}/${w.set}`).toHaveLength(PLANNER_SETS[w.set - 1][2].length);
+      const changed = [...r.change, ...(r.fixes ?? [])].map((k) => PLANNER_PASSAGES[k]);
+      if (!changed.some(([file, at]) => file === 'steps' || cited.some(([f, s]) => f === file && s === at))) untouched += 1;
+    }
+    expect(untouched).toBe(7);
+    const cost = (rel) => transcriptCost(c.files[rel].trim().split('\n'));
+    const all = Object.keys(c.files).filter((rel) => rel.startsWith(`transcripts/${c.sessionId}`) && rel.endsWith('.jsonl'));
+    const walkers = all.filter((rel) => rel.startsWith(`${sub}agent-w`));
+    expect(walkers.reduce((n, rel) => n + cost(rel), 0) / all.reduce((n, rel) => n + cost(rel), 0)).toBeGreaterThan(0.6);
+  });
 });

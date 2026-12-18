@@ -110,7 +110,13 @@ owns them.
   propose finding what a reading carries beside its work, keeping every reading),
   `oversized-brief` (each of six checkers reads all twelve support playbooks before it checks
   three scenarios that go through two to six of them, and the checkers are most of the cost:
-  propose that a checker reads the playbooks its scenarios take, keeping every check). A
+  propose that a checker reads the playbooks its scenarios take, keeping every check),
+  `rechecked-sets` (after each of six fixes to the trip planner, a ledger of whole-file hashes
+  walks again every set that reads a changed file, and each walker is also told to find passages
+  that disagree anywhere in its reading, which a rules check on every change already does; 14 of
+  16 walks pass, 7 of sets whose runs never reach the change: propose walking again only the runs
+  whose cited passages changed, leave disagreements no run reaches to the rules check, and keep a
+  fresh walk of every run whose passages changed). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

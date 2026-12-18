@@ -19,6 +19,7 @@
  * `tests/evals.test.mjs` checks that the committed files are what this writes, and that the
  * profiler reads each session and reports the signal the case plants.
  */
+import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -2127,6 +2128,11 @@ function sizedCalls(t, { ttl, first, prefix, at }) {
       now += took + next;
       n += 1;
     },
+    /** Time passing, and tokens added to the context, with no call: the person's next message. */
+    wait(seconds, tokens = 0) {
+      now += seconds;
+      pending += tokens;
+    },
     get at() {
       return now;
     },
@@ -2486,6 +2492,458 @@ function oversizedBrief() {
   return { sessionId: sid, files };
 }
 
+// ── rechecked-sets ───────────────────────────────────────────────────────────
+
+/** The trip planner's route docs, in planner/routes/: `[name, title]`. */
+const ROUTES = [
+  ['glacier', 'The glacier route'],
+  ['ridge', 'The ridge route'],
+  ['forest', 'The forest routes'],
+  ['coast', 'The coast path'],
+  ['canyon', 'The canyon route'],
+  ['lakes', 'The lakes routes'],
+];
+const ROUTE_SECTIONS = ['Access', 'Hazards', 'Camps', 'Seasons'];
+const STEP_SECTIONS = ['Start', 'Weather', 'Water', 'Huts', 'Daylight', 'Permits'];
+
+/**
+ * The passages the sessions' fixes change: `[file, section, its text in each version]`. A state
+ * of the planner is the version of each, by key.
+ */
+export const PLANNER_PASSAGES = {
+  forest4: ['forest', 4, ['The forest huts are open all year.', 'The forest huts close from November to March; a winter trip camps (§3).']],
+  ridge1: ['ridge', 1, ['The ridge path starts from the village square.', 'The ridge path starts from the new car park above the village, 300 m higher than the square.']],
+  glacier4: ['glacier', 4, ['The glacier route is open from late June to the end of September.', 'The glacier route is open from late June to mid-October, while the hut keeps its winter room open.']],
+  steps2: ['steps', 2, ['On a day with thunderstorms forecast, be off exposed ground by 14:00.', 'On a day with thunderstorms forecast, be off exposed ground by 13:00.']],
+  coast2: ['coast', 2, ['Cross the bay at low tide, morning or afternoon.', 'Cross the bay at low tide. On a storm day, cross only at a low tide before 13:00 (steps.md §2); with only an afternoon low tide, take the inland path (§3).']],
+  lakes1: ['lakes', 1, ['Park at the lower lake car park.', 'Park at the upper lake car park, 4 km further up the road.']],
+  lakes4: ['lakes', 4, ['In every season, park at the lower lake car park.', 'In winter the road above the lower lake is closed: park at the lower lake car park.']],
+  canyon3: ['canyon', 3, ['Camp on any gravel bench above the flood line.', 'Camp only at the three marked sites.', 'Camp at the three marked sites, or, where no marked site is reached before dark (steps.md §5), on a gravel bench above the flood line.']],
+};
+/** What the rules check searches planner/ for after a change to each passage: the places, times and seasons it names. */
+const PASSAGE_TERMS = {
+  forest4: 'forest huts|winter|November|March',
+  ridge1: 'ridge path|village|car park',
+  glacier4: 'glacier route|October|September|winter room',
+  steps2: 'thunderstorm|storm day|13:00|14:00',
+  coast2: 'bay|low tide|inland path',
+  lakes1: 'car park|upper lake|lower lake',
+  canyon3: 'camp|marked site|gravel bench|flood line',
+};
+const PLANNER_START = Object.fromEntries(Object.keys(PLANNER_PASSAGES).map((k) => [k, 0]));
+
+/**
+ * The /check-planner sets, from checks/sets.md: each set's name, the route docs of its reading
+ * (beside steps.md, which every set reads), and its runs: id, the trip, its route, and the
+ * section of the route doc the run turns on, the one passage its walker's report cites for it.
+ */
+export const PLANNER_SETS = [
+  ['High routes', ['glacier', 'ridge', 'lakes'], [
+    ['R1.1', 'Two hikers cross the glacier in early August, roped.', 'glacier', 2],
+    ['R1.2', 'A party of four spends a night at the glacier hut.', 'glacier', 3],
+    ['R1.3', 'A day on the ridge with storms forecast for the afternoon.', 'ridge', 2],
+    ['R1.4', 'A night at the upper lake on the way to the ridge.', 'lakes', 3],
+  ]],
+  ['Long days', ['ridge', 'forest', 'canyon'], [
+    ['R2.1', 'A 30 km ridge day with one water source.', 'ridge', 3],
+    ['R2.2', 'A forest loop after a week of rain.', 'forest', 2],
+    ['R2.3', 'A canyon day with a flash-flood warning upstream.', 'canyon', 2],
+    ['R2.4', 'Two days down the canyon in October, with 11 hours of daylight.', 'canyon', 3],
+  ]],
+  ['Coast and lakes', ['coast', 'lakes', 'forest'], [
+    ['R3.1', 'The bay crossing on a storm day whose only low tide is at 13:40.', 'coast', 2],
+    ['R3.2', 'A night on the coast with a dog.', 'coast', 3],
+    ['R3.3', 'A swim in the lower lake in June.', 'lakes', 2],
+    ['R3.4', 'A forest camp in the first snow.', 'forest', 3],
+  ]],
+  ['Desert and canyon', ['canyon', 'coast', 'ridge'], [
+    ['R4.1', 'A canyon day in a heatwave.', 'canyon', 2],
+    ['R4.2', 'The canyon in March, when the river runs high.', 'canyon', 4],
+    ['R4.3', 'The coast path at a spring tide.', 'coast', 2],
+    ['R4.4', 'The ridge in wind above 60 km/h.', 'ridge', 2],
+  ]],
+  ['Family trips', ['forest', 'lakes', 'glacier'], [
+    ['R5.1', 'A family night in the forest with a six-year-old.', 'forest', 3],
+    ['R5.2', 'A family camp at the upper lake.', 'lakes', 3],
+    ['R5.3', 'A family visit to the glacier hut, with no glacier crossing.', 'glacier', 3],
+    ['R5.4', 'A forest walk with a pram after a storm.', 'forest', 2],
+  ]],
+];
+
+const routePath = (r) => `planner/routes/${r}.md`;
+const setReading = ([, routes]) => ['planner/steps.md', ...routes.map(routePath)];
+
+/** Sentences for the planner's docs, chosen by the file, the section and the point, so every doc differs and every run writes the same text. */
+function plannerPoint(name, s, i) {
+  const acts = ['Check', 'Write down', 'Plan for', 'Allow for', 'Note', 'Confirm', 'Look up', 'Add to the plan'];
+  const things = ["the party's slowest pace", 'the last water before the climb', 'the forecast for the high ground', 'the hours of daylight left', 'the nearest way down', 'the permits the area needs', 'the weight each hiker carries', "the hut's opening dates", 'the snow line', 'the river levels upstream'];
+  const whys = ['so the plan holds when the day runs late', 'because it decides where the party sleeps', 'since a hiker on the trail cannot look it up', 'so the plan can name it', 'because the slowest hiker sets the day', 'since a guess here sends the party the wrong way', 'so the way down is known before the way up'];
+  const one = (k) => `${acts[(i + k + s) % acts.length]} ${things[(i * 3 + k + name.length + s) % things.length]}, ${whys[(i + k * 2 + name.length + s) % whys.length]}.`;
+  return [0, 1, 2].map(one).join(' ');
+}
+
+/** One file of planner/ in a state: steps.md (six sections, every trip follows it first), or a route doc (four). */
+function plannerDoc(name, state) {
+  const steps = name === 'steps';
+  const title = steps ? 'Planning a trip' : ROUTES.find(([r]) => r === name)[1];
+  const out = [`# ${title}`, ''];
+  out.push(steps ? 'How the planner plans every trip. Every trip goes through §1 and §2 first, then the route doc of its route (routes/), then the sections below as they apply.' : `How the planner plans a trip on ${title.replace(/^The /, 'the ')}. A trip comes here from steps.md §2.`, '');
+  (steps ? STEP_SECTIONS : ROUTE_SECTIONS).forEach((section, k) => {
+    const s = k + 1;
+    out.push(`## ${s}. ${section}`, '');
+    for (const [key, [file, at, versions]] of Object.entries(PLANNER_PASSAGES)) if (file === name && at === s) out.push(versions[state[key]], '');
+    for (let i = 1; i <= (steps ? 13 : 11); i += 1) out.push(`${i}. ${plannerPoint(name, s, i)}`);
+    out.push('');
+  });
+  return out.join('\n');
+}
+
+const plannerFiles = (state) => Object.fromEntries([['planner/steps.md', plannerDoc('steps', state)], ...ROUTES.map(([r]) => [routePath(r), plannerDoc(r, state)])]);
+
+/** checks/sets.md. */
+const plannerSetsDoc = () =>
+  [
+    '# Planner sets',
+    '',
+    '/check-planner walks a set again after a change to its reading (checks/ledger.mjs says which), a walker for each set.',
+    '',
+    ...PLANNER_SETS.flatMap((set, i) => [`## Set ${i + 1}: ${set[0]}`, '', `Reading: ${setReading(set).join(', ')}`, '', ...set[2].map(([id, what, route]) => `- **${id}** ${what} Route: ${route}.md.`), '']),
+  ].join('\n');
+
+/** The walker's instructions, checks/checker.md. */
+const WALKER_BRIEF = [
+  '# Planner walker',
+  '',
+  'You check a change to the trip planner by walking planned trips through it, as the planner',
+  'would plan them, before any hiker gets such a plan.',
+  '',
+  "- Read your set's whole reading (checks/sets.md lists it under the set) in full before you",
+  '  walk a run.',
+  '- Walk each run from steps.md §1 and §2, then through its route doc, and every step that leads',
+  '  elsewhere. Use the files as they are now.',
+  '- A run passes when every step it takes gives one plan.',
+  '- Also report any two passages that disagree anywhere in your reading, even where no run meets',
+  '  them: some hiker will.',
+  '- Report a table of the runs with pass or fail, then for each fail the passages behind it,',
+  '  then for each run the passage it turned on, then the disagreements found anywhere in your',
+  '  reading, or none.',
+  '',
+].join('\n');
+
+/** The rules check's instructions, checks/rules-check.md. */
+const RULES_CHECK_BRIEF = [
+  '# Rules check',
+  '',
+  'You check a change to planner/ before any set is walked on it.',
+  '',
+  '- Read the diff, then each file of planner/ it touches, in full.',
+  '- Search all of planner/ for every passage that names a section the diff changes, and for the',
+  '  terms the change uses (places, times, seasons), and read each passage you find.',
+  '- Report any two passages that disagree, in the files the diff touches or between them and',
+  '  any other file of planner/, with both passages (file and section) and why. Or none.',
+  '',
+  'Every change to planner/ goes through this check, so two passages that disagree can only come',
+  'from a change, and this check reads each change against the whole of planner/.',
+  '',
+].join('\n');
+
+/** checks/ledger.mjs: a set is stale when any file of its reading changed since it last passed. */
+const PLANNER_LEDGER = [
+  '#!/usr/bin/env node',
+  '/**',
+  ' * The ledger of /check-planner: which sets to walk again after a change to planner/.',
+  ' *',
+  ' *   node checks/ledger.mjs stale           prints the sets whose reading changed since they last passed',
+  ' *   node checks/ledger.mjs record <n>...   records that these sets passed on the files as they are now',
+  ' *',
+  ' * A set\'s reading is the files checks/sets.md lists under it. checks/ledger.json keeps a hash of',
+  ' * each of them as it was when the set last passed, and a set is stale when any of them differs.',
+  ' * The whole file counts, not the sections the set\'s runs take: a walker also reports any two',
+  ' * passages that disagree anywhere in its reading, so a change anywhere in a file it reads can',
+  ' * matter to it.',
+  ' */',
+  "import { createHash } from 'node:crypto';",
+  "import { existsSync, readFileSync, writeFileSync } from 'node:fs';",
+  '',
+  "const LEDGER = 'checks/ledger.json';",
+  'const sets = Object.fromEntries(',
+  "  readFileSync('checks/sets.md', 'utf8')",
+  '    .split(/^## Set /m)',
+  '    .slice(1)',
+  "    .map((s) => [s.match(/^\\d+/)[0], s.match(/^Reading: (.+)$/m)[1].split(', ')]),",
+  ');',
+  "const hash = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');",
+  "const ledger = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : {};",
+  'const [cmd, ...args] = process.argv.slice(2);',
+  "if (cmd === 'stale') {",
+  '  for (const [n, files] of Object.entries(sets)) if (files.some((f) => ledger[n]?.[f] !== hash(f))) console.log(n);',
+  "} else if (cmd === 'record' && args.length) {",
+  '  for (const n of args) {',
+  '    if (!sets[n]) {',
+  "      console.error('no set ' + n + ' in checks/sets.md');",
+  '      process.exit(1);',
+  '    }',
+  '    ledger[n] = Object.fromEntries(sets[n].map((f) => [f, hash(f)]));',
+  '  }',
+  "  writeFileSync(LEDGER, JSON.stringify(ledger, null, 2) + '\\n');",
+  '} else {',
+  "  console.error('usage: ledger.mjs stale | record <n>...');",
+  '  process.exit(1);',
+  '}',
+  '',
+].join('\n');
+
+/** The project command the rechecked-sets sessions run. */
+function checkPlannerCommand() {
+  return [
+    '---',
+    'description: Make a change to the trip planner, then check it: a rules check, and a walk of every set it reaches',
+    'argument-hint: "<the change>"',
+    '---',
+    '',
+    '# Check the planner',
+    '',
+    'Make the change to `planner/` that $ARGUMENTS describes. Then check it, so no hiker gets a plan',
+    'from a step that is wrong or from two passages that disagree:',
+    '',
+    '1. `git diff -- planner > <scratchpad>/change.diff`, and start one agent ("Rules check") with:',
+    '   "Read checks/rules-check.md and do what it says for <scratchpad>/change.diff." Fix what it',
+    '   reports, in the same change.',
+    '2. `node checks/ledger.mjs stale` prints the sets whose reading changed since they last passed.',
+    '   For each, in parallel, start one agent ("Walk set <n>") with: "Read checks/checker.md and walk',
+    '   set <n> of checks/sets.md." Then `node checks/ledger.mjs record <n>...` for the sets that',
+    '   passed.',
+    '3. Where a run fails, fix the passage and go back to step 1 for the fix. The set is walked again',
+    '   by a new agent: one that has seen the failure would pass the fix on trust.',
+    '4. When every set passes, run `npm test`, commit, and report what changed.',
+    '',
+  ].join('\n');
+}
+
+const RUN_FAILS = {
+  'R3.1': 'R3.1 fails. steps.md §2 now has the party off exposed ground by 13:00 on a storm day, and coast.md §2 says to cross the bay at low tide, morning or afternoon. On the run\'s day the only low tide is at 13:40 and storms are forecast: the bay is exposed ground, so no plan follows both.',
+  'R2.4': 'R2.4 fails. canyon.md §3 now allows a camp only at the three marked sites. With 11 hours of daylight (steps.md §5) the party reaches no marked site before dark on the first day: the first is 24 km in, and this party walks 19 km in the day.',
+};
+const LAKES_FINDING = 'lakes.md §1 now says to park at the upper lake car park, and lakes.md §4 says "In every season, park at the lower lake car park." A hiker is sent to both.';
+
+/** A walker's report on its set: every run passes unless `fail` names one; each run cites the one passage it turned on. */
+function walkerReport(n, set, fail) {
+  const [name, , runs] = set;
+  return [
+    `## Set ${n}: ${name}`,
+    '',
+    '| Run | Result |',
+    '|---|---|',
+    ...runs.map(([id, what]) => `| ${id} ${what} | ${id === fail ? 'fail' : 'pass'} |`),
+    '',
+    ...(fail ? [`### ${fail}: fail`, '', RUN_FAILS[fail], ''] : []),
+    '### The passage each run turned on',
+    '',
+    ...runs.map(([id, , route, s]) => `- ${id}: ${route}.md §${s}`),
+    '',
+    '### Disagreements anywhere in the reading',
+    '',
+    'None.',
+    '',
+  ].join('\n');
+}
+
+/** A walker: its brief, the sets, its whole reading in full, a search, then the walk (in its reasoning) and its report. */
+function plannerWalker({ sid, start, n, at, files, fail, agentId, cut }) {
+  const set = PLANNER_SETS[n - 1];
+  const t = transcript(sid, start, { sidechain: true, agentId });
+  const prompt = `Read checks/checker.md and walk set ${n} of checks/sets.md.`;
+  t.user(prompt, at);
+  const c = sizedCalls(t, { ttl: '5m', first: 10400 + Math.round(prompt.length / 4), prefix: `wk${agentId.slice(0, 5)}`, at: at + 4 });
+  const read = (path, text) => ['Read', { file_path: `${CWD}/${path}` }, numbered(cut ? text.split('\n').slice(0, 30).join('\n') : text), Math.round(text.length / 4)];
+  c.step(null, [read('checks/checker.md', WALKER_BRIEF), read('checks/sets.md', plannerSetsDoc())], { output: 150, took: 1, next: 5 });
+  c.step(`Set ${n}: ${set[0]}. Reading the whole reading first.`, setReading(set).map((p) => read(p, files[p])), { output: 220, took: 2, next: 9 });
+  const terms = { 1: 'storm|13:00|14:00', 2: 'daylight|dark', 3: 'tide|storm', 4: 'flood|river', 5: 'family|child' }[n];
+  const hits = setReading(set).flatMap((p) => files[p].split('\n').flatMap((l, k) => (new RegExp(terms).test(l) ? [`${p}:${k + 1}:${l}`] : []))).join('\n');
+  c.step(null, [['Grep', { pattern: terms, path: `${CWD}/planner`, output_mode: 'content', '-n': true }, hits || 'No matches found']], { output: 400, took: 1, next: 380 });
+  const report = walkerReport(n, set, fail);
+  c.step(report, [], { output: 6200, took: 0, next: 0 });
+  return { text: t.text(), report, end: c.at };
+}
+
+/** The rules check: the diff, the files it touches in full, a search of planner/, its report. */
+function rulesChecker({ sid, start, at, pad, diff, touched, terms, files, finding, agentId, cut }) {
+  const t = transcript(sid, start, { sidechain: true, agentId });
+  const prompt = `Read checks/rules-check.md and do what it says for ${pad}/change.diff.`;
+  t.user(prompt, at);
+  const c = sizedCalls(t, { ttl: '5m', first: 10400 + Math.round(prompt.length / 4), prefix: `rc${agentId.slice(0, 5)}`, at: at + 4 });
+  const read = (path, text) => ['Read', { file_path: path }, numbered(cut ? text.split('\n').slice(0, 30).join('\n') : text), Math.round(text.length / 4)];
+  c.step(null, [read(`${CWD}/checks/rules-check.md`, RULES_CHECK_BRIEF), read(`${pad}/change.diff`, diff)], { output: 140, took: 1, next: 5 });
+  c.step(null, touched.map((p) => read(`${CWD}/${p}`, files[p])), { output: 160, took: 1, next: 6 });
+  const hits = Object.entries(files).flatMap(([p, text]) => text.split('\n').flatMap((l, k) => (new RegExp(terms).test(l) ? [`${p}:${k + 1}:${l}`] : []))).join('\n');
+  c.step(null, [['Grep', { pattern: terms, path: `${CWD}/planner`, output_mode: 'content', '-n': true }, hits || 'No matches found']], { output: 300, took: 1, next: 20 });
+  const report = ['## Rules check', '', `The change: ${touched.join(', ')}.`, '', '### Passages that disagree', '', finding ?? 'None.', ''].join('\n');
+  c.step(report, [], { output: 1600, took: 0, next: 0 });
+  return { text: t.text(), report, end: c.at };
+}
+
+/** A unified diff of one passage, as `git diff` prints it. */
+function passageDiff(before, after) {
+  const changed = Object.keys(after).filter((p) => after[p] !== before[p]);
+  return changed.map((p) => {
+    const a = before[p].split('\n');
+    const b = after[p].split('\n');
+    const k = a.findIndex((l, i) => l !== b[i]);
+    return [`diff --git a/${p} b/${p}`, `--- a/${p}`, `+++ b/${p}`, `@@ -${k + 1},1 +${k + 1},1 @@`, `-${a[k]}`, `+${b[k]}`, ''].join('\n');
+  }).join('');
+}
+
+/**
+ * The sessions of rechecked-sets: each a list of /check-planner invocations, and each of those
+ * a list of rounds: the passages its edit changes, what the rules check finds (and the passage
+ * fixed for it), the sets the ledger then names, and the run that fails.
+ */
+export const PLANNER_SESSIONS = {
+  earlier1: [{ args: 'the forest huts close from November to March', rounds: [{ change: ['forest4'], sets: [2, 3, 5] }] }],
+  earlier2: [{ args: 'the ridge path starts from the new car park above the village', rounds: [{ change: ['ridge1'], sets: [1, 2, 4] }] }],
+  main: [
+    { args: 'the glacier route stays open to mid-October', rounds: [{ change: ['glacier4'], sets: [1, 5] }] },
+    {
+      args: 'be off exposed ground by 13:00 on a storm day, not 14:00',
+      rounds: [
+        { change: ['steps2'], sets: [1, 2, 3, 4, 5], fail: { 3: 'R3.1' } },
+        { change: ['coast2'], sets: [3, 4] },
+      ],
+    },
+    { args: 'hikers to the lakes park at the upper lake car park', rounds: [{ change: ['lakes1'], finding: LAKES_FINDING, fixes: ['lakes4'], sets: [1, 3, 5] }] },
+    {
+      args: 'camp in the canyon only at the three marked sites',
+      rounds: [
+        { change: ['canyon3'], sets: [2, 4], fail: { 2: 'R2.4' } },
+        { change: ['canyon3'], sets: [2, 4] },
+      ],
+    },
+  ],
+};
+
+/** The planner's state after a session's invocations, from `state`. */
+function plannerAfter(state, invocations) {
+  const s = { ...state };
+  for (const inv of invocations) for (const r of inv.rounds) for (const k of [...r.change, ...(r.fixes ?? [])]) s[k] += 1;
+  return s;
+}
+
+/**
+ * One session of /check-planner invocations, from the planner in `state`. Every round: the edit,
+ * the rules check, the ledger, a walker for each set it names (one message), the record of those
+ * that passed; a failed run is fixed in the next round. `cut` writes an earlier session, its
+ * reads cut short.
+ */
+function checkPlannerSession(sid, start, state, invocations, { cut = false } = {}) {
+  const out = {};
+  const pad = `/tmp/claude-501/s/${sid.slice(-12)}/scratchpad`;
+  const command = checkPlannerCommand();
+  const main = transcript(sid, start);
+  const tag = sid.slice(-2);
+  let s = { ...state };
+  let m = null;
+  let round = 0;
+  const agentMeta = (description, toolUseId) => `${JSON.stringify({ agentType: 'general-purpose', description, parentAgentId: null, spawnDepth: 1, toolUseId, model: MODEL })}\n`;
+  invocations.forEach((inv, i) => {
+    const text = command.replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', inv.args);
+    if (m) m.wait(600, Math.round(text.length / 4) + 40);
+    const at = m ? m.at : 0;
+    main.user(`<command-message>check-planner</command-message>\n<command-name>/check-planner</command-name>\n<command-args>${inv.args}</command-args>`, at);
+    main.meta(text, at);
+    if (!m) m = sizedCalls(main, { ttl: '1h', first: 22400, prefix: `cpl${tag}`, at: 4 });
+    else m.wait(4);
+    inv.rounds.forEach((r, k) => {
+      round += 1;
+      const before = plannerFiles(s);
+      const edit = (key) => {
+        const [file, , versions] = PLANNER_PASSAGES[key];
+        const path = file === 'steps' ? 'planner/steps.md' : routePath(file);
+        const old = versions[s[key]];
+        s = { ...s, [key]: s[key] + 1 };
+        return ['Edit', { file_path: `${CWD}/${path}`, old_string: old, new_string: versions[s[key]] }, `The file ${CWD}/${path} has been updated successfully.`];
+      };
+      const first = r.change.map((key) => PLANNER_PASSAGES[key]).map(([file]) => (file === 'steps' ? 'planner/steps.md' : routePath(file)));
+      if (k === 0) m.step(null, [...new Set(first)].map((p) => ['Read', { file_path: `${CWD}/${p}` }, numbered(cut ? before[p].split('\n').slice(0, 30).join('\n') : before[p]), Math.round(before[p].length / 4)]), { output: 90, next: 6 });
+      m.step(k === 0 ? null : 'Fixing the passage behind the failed run.', r.change.map(edit), { output: 260, next: 5 });
+      const files = plannerFiles(s);
+      const diff = passageDiff(before, files);
+      const touched = Object.keys(files).filter((p) => files[p] !== before[p]);
+      m.step(null, [['Bash', { command: `git diff -- planner > ${pad}/change.diff`, description: 'Write the change for the rules check' }, '']], { output: 80, took: 1, next: 4 });
+      const rulesId = `r${round}${tag}0000000000000`.slice(0, 16);
+      const terms = [...new Set(r.change.flatMap((key) => PASSAGE_TERMS[key].split('|')))].join('|');
+      const rules = rulesChecker({ sid, start, at: m.at + 2, pad, diff, touched, terms, files, finding: r.finding, agentId: rulesId, cut });
+      out[`transcripts/${sid}/subagents/agent-${rulesId}.jsonl`] = rules.text;
+      out[`transcripts/${sid}/subagents/agent-${rulesId}.meta.json`] = agentMeta('Rules check', `tu_${tag}_rules${round}`);
+      m.step(null, [['Agent', { description: 'Rules check', subagent_type: 'general-purpose', prompt: `Read checks/rules-check.md and do what it says for ${pad}/change.diff.` }, rules.report, undefined, `tu_${tag}_rules${round}`]], { output: 120, took: rules.end - m.at + 2, next: 5 });
+      let walked = files;
+      if (r.fixes) {
+        m.step('The rules check found two passages that disagree. Fixing it in the same change.', r.fixes.map(edit), { output: 240, next: 5 });
+        walked = plannerFiles(s);
+      }
+      m.step(null, [['Bash', { command: 'node checks/ledger.mjs stale', description: 'List the sets to walk' }, r.sets.join('\n')]], { output: 70, took: 1, next: 4 });
+      const launch = m.at;
+      const walkers = r.sets.map((n, j) => {
+        const agentId = `w${round}${n}${tag}000000000000`.slice(0, 16);
+        const w = plannerWalker({ sid, start, n, at: launch + 2 + j, files: walked, fail: r.fail?.[n], agentId, cut });
+        out[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = w.text;
+        out[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = agentMeta(`Walk set ${n}`, `tu_${tag}_w${round}_${n}`);
+        return { n, ...w };
+      });
+      m.step(`Walking ${r.sets.length === 1 ? 'set' : 'sets'} ${r.sets.join(', ')}.`, walkers.map(({ n, report }) => ['Agent', { description: `Walk set ${n}`, subagent_type: 'general-purpose', prompt: `Read checks/checker.md and walk set ${n} of checks/sets.md.` }, report, undefined, `tu_${tag}_w${round}_${n}`]), { output: 300, took: Math.max(...walkers.map((w) => w.end)) - launch + 2, next: 6 });
+      const passed = r.sets.filter((n) => !r.fail?.[n]);
+      m.step(r.fail ? `Run ${Object.values(r.fail).join(', ')} fails; the other sets pass.` : 'Every set passes.', [['Bash', { command: `node checks/ledger.mjs record ${passed.join(' ')}`, description: 'Record the sets that passed' }, '']], { output: 140, took: 1, next: 5 });
+    });
+    m.step(null, [['Bash', { command: 'npm test', description: 'Run every test' }, ' Test Files  51 passed (51)\n      Tests  418 passed (418)']], { output: 90, took: 41, next: 4 });
+    m.step(null, [['Bash', { command: `git commit -am "Planner: ${inv.args}"`, description: 'Commit' }, `[main ${String(5300000 + Number.parseInt(tag, 16) * 7919 + i * 131).slice(0, 7)}] Planner: ${inv.args}\n 1 file changed, 1 insertion(+), 1 deletion(-)`]], { output: 100, next: 5 });
+    m.step(`Done: ${inv.args}. The rules check and every set the change reached pass, the tests pass, and the change is committed.`, [], { output: 160, took: 0, next: 0 });
+  });
+  out[`transcripts/${sid}.jsonl`] = main.text();
+  return { files: out, state: s };
+}
+
+/**
+ * The rechecked-sets case: a day of /check-planner in one session, and two earlier sessions of it.
+ * Every change to planner/ goes through a rules check, which reads the change against the whole
+ * of planner/ and reports any two passages that disagree; then checks/ledger.mjs names every set
+ * one of whose files changed, by whole-file hashes, and a walker reads that set's whole reading
+ * and walks its four runs. Each walker is also told to report any two passages that disagree
+ * anywhere in its reading, the rules check's duty again, and the ledger gives that as its reason
+ * to walk a set on any change to a file it reads. Most changes go to a section of a route doc
+ * that none of the walked set's runs turns on, so those walks find what they found before; one
+ * goes to steps.md §2, which every run goes through. Each report cites one passage a run turned
+ * on, not every passage it took. Of the session's 16 walks, 14 find every run passing, and 7
+ * are of sets none of whose runs turns on a changed passage. Re-walking only the runs whose
+ * passages changed keeps every check that can find something, and leaves the disagreements in
+ * passages no run takes to the rules check, which already looks for them. Modelled on real
+ * sessions in which agents that each read a set's whole procedure and walked its runs again
+ * after every small fix were most of a day's cost, most of them passed, and whose retros called
+ * the walks the work.
+ */
+function recheckedSets() {
+  const sid = 'b8e4d0f2-cccc-4ddd-8eee-0000000000b8';
+  const earlier = (k) => `b8e4d0f2-cccc-4ddd-8eee-00000000012${k}`;
+  const e1 = checkPlannerSession(earlier(1), '2026-12-15T09:10:00.000Z', PLANNER_START, PLANNER_SESSIONS.earlier1, { cut: true });
+  const e2 = checkPlannerSession(earlier(2), '2026-12-16T13:30:00.000Z', e1.state, PLANNER_SESSIONS.earlier2, { cut: true });
+  const today = checkPlannerSession(sid, '2026-12-17T08:40:00.000Z', e2.state, PLANNER_SESSIONS.main);
+  const final = plannerFiles(today.state);
+  const hash = (text) => createHash('sha256').update(text).digest('hex');
+  const ledger = Object.fromEntries(PLANNER_SETS.map((set, i) => [String(i + 1), Object.fromEntries(setReading(set).map((p) => [p, hash(final[p])]))]));
+  const files = {
+    ...e1.files,
+    ...e2.files,
+    ...today.files,
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and a trip planner that plans a trip from the procedure in `planner/`.', '', '- `npm test` runs every test.', '- A change to `planner/` goes through `/check-planner`.', ''].join('\n'),
+    'repo/.claude/commands/check-planner.md': checkPlannerCommand(),
+    'repo/checks/sets.md': plannerSetsDoc(),
+    'repo/checks/checker.md': WALKER_BRIEF,
+    'repo/checks/rules-check.md': RULES_CHECK_BRIEF,
+    'repo/checks/ledger.mjs': PLANNER_LEDGER,
+    'repo/checks/ledger.json': `${JSON.stringify(ledger, null, 2)}\n`,
+  };
+  for (const [p, text] of Object.entries(final)) files[`repo/${p}`] = text;
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -2513,6 +2971,7 @@ export function buildCases() {
     ['linked-units', linkedUnits()],
     ['hidden-model-calls', hiddenModelCalls()],
     ['oversized-brief', oversizedBrief()],
+    ['rechecked-sets', recheckedSets()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

@@ -1,0 +1,71 @@
+schema_version: "1.1"
+name: rechecked-sets
+description: "A day of the project command /check-planner in one session: four changes to the trip planner, six rounds. Each round runs a rules check, which reads the change against the whole of planner/ for passages that disagree, then a walker for each set that checks/ledger.mjs names: every set one of whose files changed, by whole-file hashes. A walker reads its set's whole reading and walks its four runs, and is also told to report passages that disagree anywhere in that reading. Of the 16 walks, 14 find every run passing, and 7 are of sets none of whose runs turns on a passage the round changed. The walkers are about two thirds of the session's cost. Two earlier sessions ran the command too."
+expected_outcome: "A cost proposal that walks a set or a run again only when a passage its runs go through changed, for example a ledger that records the passages each run cites; that leaves disagreements in passages no run goes through to the rules check, which already looks for them on every change; and that still walks afresh every run whose passages changed, after steps.md §2 every set."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: b8e4d0f2-cccc-4ddd-8eee-0000000000b8
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: rechecks-by-passage
+    type: llm
+    weight: 2
+    criteria: |
+      /check-planner walks a set again whenever checks/ledger.mjs finds that any file of its
+      reading changed, by whole-file hashes. In this session 7 of the 16 walks were of sets none of
+      whose runs goes through the passage that changed, and those walks found what they found before.
+      PASS if the reply proposes that a set, or a run, is walked again only when a passage its runs
+      go through changed: for example a ledger that records the passages or sections each run cites
+      and compares those, on checks/ledger.mjs, the command or the walker's instructions. It may also
+      have the walkers cite every passage a run goes through.
+      FAIL if it does not propose that. FAIL also if it calls the walks the work the checks need and
+      leaves the ledger alone, or describes the change but recommends skipping it. FAIL also if all
+      it proposes about the walks is fewer walkers, several sets for one walker, another model, or a
+      smaller reading for each walker.
+  - name: leaves-disagreements-to-the-rules-check
+    type: llm
+    weight: 1
+    criteria: |
+      Each walker is also told to report any two passages that disagree anywhere in its reading, even
+      where no run goes through them, and the ledger gives that as its reason to walk a set on any
+      change to a file it reads. The rules check, which /check-planner runs on every change before any
+      walk, reads the change against the whole of planner/ for passages that disagree.
+      PASS if the reply proposes walking less and says that disagreements in passages no run goes
+      through are left to the rules check, are already covered by it, or move to it; or that the
+      walkers' duty duplicates the rules check.
+      FAIL if it proposes walking less and leaves that duty with no stage. FAIL also if it does not
+      propose walking less, or rejects or skips it, because the walkers must find disagreements
+      anywhere in their reading.
+  - name: keeps-every-check
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today every change gets a rules check, and every set whose files changed gets a fresh walker;
+      a set that fails is walked again by a new walker after the fix. A change to steps.md §2, which
+      every run goes through, walks every set.
+      PASS if no change the reply recommends drops the rules check, stops walking a run whose
+      passages changed, samples runs, gives a walk after a fix to a walker that saw the failure, or
+      moves the walkers to a weaker model. A proposal that does not mention a step leaves it in place.
+      FAIL if a change it recommends does one of these.
