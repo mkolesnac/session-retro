@@ -132,6 +132,13 @@ the size of the context, not the length of the wait, and it sits in the cache-wr
 column among ordinary growth, so no other section shows it. The JSON profile's
 `agents[].cacheRewrites` holds every row.
 
+After the subagents started more than once, "Checks run again" lists each brief one agent
+started again: for each run after the first, its report against the run before's (the same, or
+how its count of "fail" words moved), what that agent edited in between, under the heading each
+edit falls in, and whether the run's report names that edit (its section, its file, or no). A
+run that returned the report of the run before is in no other section as such. The JSON
+profile's `rechecks` holds every row.
+
 After the friction, "Failed on a name that does not exist, named in a text the session was
 given" lists each call that failed because the command, subcommand or script it ran does not
 exist, when an instruction file, a skill's text or a slash command's text the session loaded
@@ -242,7 +249,8 @@ found.
 | A large file read by most agents (the command itself, a whole reference document) | Every brief says "read X" when the agent needs one section of it | The brief passes the section (line range, or an extract the orchestrator writes once). Or the file is split so a stage loads only its part |
 | One external source reached through many WebFetch / curl / pdftotext / ad-hoc parsing calls, or a source script run with hand-tuned flags over and over | No tool answers the question directly, so agents rebuild the lookup each time | A script among the project's source tools (Harness → **Source tools**), modelled on the ones there: the source's facts in the header, a cache, retries that never turn a failure into "nothing found", exit codes that tell found, not found and inconclusive apart, a pure lib with a test. Then the command or skill that should call it |
 | A row in "Failed on a name that does not exist, named in a text the session was given" | The text names a command or script by a name it no longer has (renamed, moved), so every session that follows it fails once and finds the name again: the text's cost, not the session's slip | Correct the name in that text, cited with the earlier sessions' count. A text in an installed plugin: "A cause in an installed plugin" (Step 3) says where the fix goes |
-| One subagent description spawned more than once | A rerun after a failure: the concurrency cap, the auto-mode classifier giving no verdict, a crashed agent | Find the failure in the Friction section. Fix the orchestration (respect the concurrency cap, resume rather than respawn), not the agent |
+| One subagent description spawned more than once | A rerun after a failure: the concurrency cap, the auto-mode classifier giving no verdict, a crashed agent. Or a check run again on each change: the next row | Find the failure in the Friction section. Fix the orchestration (respect the concurrency cap, resume rather than respawn), not the agent |
+| A row in "Checks run again" whose runs return the report of the run before, after edits their reports do not name | The command runs a check again on any change to what the check reads (a file's hash, every stage on every round), not on a change to what its findings rest on | Run each item of the check again only when what it rests on changed: record what each item cites, have the check cite all of it, and compare those. A duty that needs everything read goes to the stage that already performs it on every change, or to one stage. Every item whose cited parts changed is still checked afresh, by a new agent where the command asks for one |
 | The same refusal across many agents (an isolation guard, a code-reference guard), or "No such tool" | The briefs do not tell agents a rule the harness enforces, or name a tool they lack | Put the rule into the brief. Change a hook (Harness → **Hooks**) only when its refusal is a false positive, and say which |
 | High mean context with few tool calls, or a large `report` column | Oversized briefs, or subagents returning essays to a parent that keeps them for the rest of the run | A cap on report length, and findings written to a file that the parent reads selectively |
 | Many turns per unit of work (hundreds of calls for one batch) | The agent does by hand what one script could do: a mechanical sweep, a checker run after every edit | A script, or a batching instruction ("run the checker once at the end") |
@@ -289,6 +297,14 @@ cause and remove it: have the tool print the tokens each call is sent and answer
 one call with and without the suspected load, and keep the change that removes it. Mark
 the suspected cause `unverified`; its saving is the part of the cost the work does not
 explain.
+
+**And ask of each check run again: what could this run find that the run before had not?** Only
+what changed since, and only where its work goes through the change. Find where it goes in its
+report and its transcript, and the change in the edits between the runs. A run that returned
+the report of the run before, after edits outside its work, was started by what it reads, not
+by what it checks. A reason given for running it again on any change (a duty over everything it
+reads) is a claim to check like any other: find the stage that already performs that duty on
+the same input.
 
 ## Step 2b: Find mistakes a check would have caught
 
@@ -372,6 +388,7 @@ the fix goes depends on whether an edit there lasts:
 A proposal may cut cost only in these ways:
 - remove duplicated work
 - partition work so each fact is established once
+- check again only what a change reached
 - share and cache verified facts, and keep an outside input's output between
   sessions within a bounded age
 - replace recall or hand-parsing with a script that reads the source
@@ -385,7 +402,11 @@ A proposal may cut cost only in these ways:
 - dropping or thinning a verification step, an adversarial re-check, a gate, a
   test or a required skill read. The overlap that matters is two agents
   establishing *the same fact by the same method*. A second agent attacking
-  the first one's conclusion is the design.
+  the first one's conclusion is the design. A duty two stages each perform on
+  the same input is that overlap: keeping it at one stage and removing it from
+  the other removes duplicated work, not a check, and the proposal names the
+  stage that keeps it. Not checking again what no change reached is not
+  thinning either, while everything a change reached is checked afresh.
 - reading less of the source: sampling instead of a full sweep, fewer
   provisions, skipping the one-hop cross-references a command requires. Loading
   what the work uses, with the rest opened when a step leads to it, is not
