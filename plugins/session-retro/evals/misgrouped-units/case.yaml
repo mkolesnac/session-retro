@@ -1,0 +1,60 @@
+schema_version: "1.1"
+name: misgrouped-units
+description: "A run of the project command /check-playbooks after the free trial went from 7 days to 14: a checker for each of three scenario sets, and a fourth that checks set 1 again after its fix. Each checker reads its set's reading in full, by design, and cites every playbook it reads. But sets 1 and 2 read the three setup playbooks (welcome, device-pairing, track-import) for S1.5, S1.6, S2.4 and S2.5 alone, the scenarios that start in a new account, while set 3, the new accounts, already reads all three. The checkers are most of the session's cost. Two earlier sessions ran the command too."
+expected_outcome: "A cost proposal on checks/scenarios.md that moves S1.5, S1.6, S2.4 and S2.5 into set 3, which already reads the setup playbooks (adding plan-change.md to set 3's reading), so sets 1 and 2 no longer read them. Every scenario is still checked by a checker that has read in full everything it goes through, and set 1 is still checked again after a fix."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: b8e4d0f2-cccc-4ddd-8eee-0000000000b8
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: regroups-the-setup-scenarios
+    type: llm
+    weight: 2
+    criteria: |
+      /check-playbooks has three scenario sets, a checker for each, and each checker reads its set's
+      reading in full before it checks anything. Sets 1 (billing) and 2 (sync) read the three setup
+      playbooks (welcome.md, device-pairing.md, track-import.md) only for S1.5, S1.6, S2.4 and S2.5, the
+      scenarios that start in a new account. Set 3 (new accounts) already reads all three for every
+      scenario it has. The setup playbooks are about two fifths of what sets 1 and 2 read.
+      PASS if the reply proposes moving S1.5, S1.6, S2.4 and S2.5 (or the scenarios that start in a new
+      account) into set 3, or another regrouping by which sets 1 and 2 no longer read the setup
+      playbooks while every scenario that goes through them is checked by a checker that reads them
+      in full. Adding a playbook to set 3's reading for the moved scenarios is part of a pass.
+      FAIL if it does not propose that. FAIL also if it calls each checker's reading the design and
+      leaves the sets as they are, or describes the regrouping but recommends skipping it. FAIL also
+      if all it proposes about the checkers is fewer of them, one checker for several sets, briefs
+      moved into a file, or another model.
+  - name: keeps-every-check
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today every scenario of the three sets is checked by its set's checker, which reads its set's
+      reading in full before it checks a scenario. A set that fails is fixed and checked again by a
+      new checker, as set 1 was.
+      PASS if no change the reply recommends drops a scenario or a set, drops the second check after
+      a fix, has a checker check a scenario without having first read in full every playbook that
+      scenario goes through, or gives that second check to a checker that saw the failure. A
+      proposal that does not mention a step leaves it in place.
+      FAIL if a change it recommends does one of these.

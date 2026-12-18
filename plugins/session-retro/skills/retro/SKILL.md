@@ -285,6 +285,14 @@ not instead of it. A proposal for fresh agents also says what running them side
 by side would do to the wall time and what it would do to the tokens, and leaves
 that choice to the owner.
 
+**And ask of agents that each take a group of units under one load (a set, a batch, a
+shard): which units is each part of the load there for?** A part that serves only a few
+units of a group, while another group already loads it, is paid by every agent of the
+first group for those few. Moving those units to the group that already loads it takes
+that part out of the first group's load, and every unit is still worked with all it
+needs. Work out the load before and after from the profile, counting what the receiving
+group must add.
+
 **And ask of each program under "Model calls outside the transcripts": does what one
 call costs fit what goes into it and what comes out?** Read in the tool's code what it
 gives the model, and in a result what the model answered, and size that
@@ -389,6 +397,7 @@ A proposal may cut cost only in these ways:
 - remove duplicated work
 - partition work so each fact is established once
 - check again only what a change reached
+- regroup units so each group loads what its own units use
 - share and cache verified facts, and keep an outside input's output between
   sessions within a bounded age
 - replace recall or hand-parsing with a script that reads the source

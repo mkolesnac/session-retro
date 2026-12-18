@@ -2944,6 +2944,283 @@ function recheckedSets() {
   return { sessionId: sid, files };
 }
 
+// ── misgrouped-units ─────────────────────────────────────────────────────────
+
+/** The playbooks a new account's first days go through, in docs/support/ beside the others: `[name, title, links]`. */
+const SETUP_PLAYBOOKS = [
+  ['welcome', 'A hiker has just signed up and asks where to start', ['track-import', 'device-pairing']],
+  ['device-pairing', 'A second phone or a watch will not pair with the account', ['welcome', 'sync-conflict']],
+  ['track-import', 'Tracks imported from another app are missing or wrong', ['sync-conflict', 'data-correction']],
+];
+
+/** The playbooks of the misgrouped-units case: oversized-brief's twelve, and the three setup ones. */
+const GROUPED_PLAYBOOKS = [...PLAYBOOKS, ...SETUP_PLAYBOOKS];
+
+const SETUP_READING = SETUP_PLAYBOOKS.map(([name]) => name);
+
+/**
+ * The /check-playbooks sets of the misgrouped-units case, from checks/scenarios.md: each set's
+ * title, what it reads in full (its own playbooks, and the reason a few of them are there), and its
+ * scenarios as `[id, what, start, the passages a checker follows]`. Sets 1 and 2 read the three
+ * setup playbooks for S1.5, S1.6, S2.4 and S2.5 alone, the scenarios that start in a new account; set 3,
+ * the new accounts, reads them for every scenario it has.
+ */
+const GROUPED_SETS = [
+  {
+    title: 'Billing',
+    own: ['refunds', 'store-billing', 'plan-change', 'family-sharing'],
+    setupFor: 'S1.5 and S1.6 start in a new account',
+    scenarios: [
+      ['S1.1', 'A hiker on the annual plan asks for a refund 20 days after the charge.', 'refunds', ['refunds §3', 'refunds §4']],
+      ['S1.2', 'A hiker on the monthly plan asks for a refund the day after the charge.', 'refunds', ['refunds §3', 'refunds §4']],
+      ['S1.3', 'A hiker who paid through an app store asks the support team for a refund.', 'refunds', ['refunds §3', 'store-billing §3']],
+      ['S1.4', 'A member who left a family plan still sees its trails.', 'family-sharing', ['family-sharing §3', 'plan-change §3']],
+      ['S1.5', 'A hiker who signed up yesterday and imported their tracks asks which plan keeps them when the free trial ends.', 'welcome', ['welcome §4', 'track-import §3', 'plan-change §4']],
+      ['S1.6', 'A hiker pairs a watch in their first week, and the watch asks them to choose a plan again.', 'device-pairing', ['device-pairing §3', 'welcome §3', 'plan-change §3']],
+    ],
+  },
+  {
+    title: 'Sync',
+    own: ['lost-notes', 'sync-conflict', 'photo-upload', 'offline-maps'],
+    setupFor: 'S2.4 and S2.5 start in a new account',
+    scenarios: [
+      ['S2.1', 'Notes made offline are gone after the phone synced.', 'lost-notes', ['lost-notes §3', 'sync-conflict §3']],
+      ['S2.2', 'Photos taken above the tree line never upload.', 'photo-upload', ['photo-upload §3', 'sync-conflict §3']],
+      ['S2.3', 'Offline maps stop at 80% on every download.', 'offline-maps', ['offline-maps §3', 'offline-maps §4']],
+      ['S2.4', 'A hiker imports tracks during the welcome tour, and they show twice after the phone syncs.', 'welcome', ['welcome §3', 'track-import §3', 'sync-conflict §3']],
+      ['S2.5', 'A watch paired on the first day shows none of the notes the phone synced.', 'device-pairing', ['device-pairing §3', 'sync-conflict §3']],
+    ],
+  },
+  {
+    title: 'New accounts',
+    own: [...SETUP_READING, 'sync-conflict', 'data-correction'],
+    setupFor: null,
+    scenarios: [
+      ['S3.1', 'A hiker who has just signed up asks where to start.', 'welcome', ['welcome §3', 'device-pairing §3']],
+      ['S3.2', 'A second phone will not pair, and the notes on it differ from the first.', 'device-pairing', ['device-pairing §3', 'sync-conflict §3']],
+      ['S3.3', 'An imported track runs past a hut that closed two years ago.', 'track-import', ['track-import §3', 'data-correction §3']],
+      ['S3.4', 'The free trial ends during a hike with no signal.', 'welcome', ['welcome §3', 'welcome §4']],
+    ],
+  },
+];
+
+/** What a set reads in full: its own playbooks, then the setup ones where a few of its scenarios start in a new account. */
+const groupedReading = ({ own, setupFor }) => [...own, ...(setupFor ? SETUP_READING.filter((b) => !own.includes(b)) : [])];
+
+/**
+ * One playbook of the case, with the free trial's length where it is stated: welcome.md §4 gives
+ * it, and plan-change.md §4 repeats it. `trial` is welcome's, `repeated` plan-change's.
+ */
+function groupedPlaybook(p, { trial, repeated }) {
+  const text = fixedPlaybook(p);
+  if (p[0] === 'welcome') return text.replace('## 4. Deadlines\n\n', `## 4. Deadlines\n\nThe free trial lasts ${trial} days from the sign-up. On its last day the hiker is asked to choose a plan: see plan-change.md §3.\n\n`);
+  if (p[0] === 'plan-change') return text.replace('## 4. Deadlines\n\n', `## 4. Deadlines\n\nA hiker on the free trial chooses a plan before its ${repeated} days are over (welcome.md §4), or the account becomes read-only.\n\n`);
+  return text;
+}
+
+/** checks/scenarios.md of the case: each set with what it reads in full, and its scenarios. */
+const groupedScenariosDoc = () =>
+  [
+    '# Playbook scenarios',
+    '',
+    '/check-playbooks checks every set after a change to docs/support/, a checker for each set. A',
+    "checker reads its set's whole reading, in full, before it checks a scenario: a contradiction is",
+    'between two passages, and only a checker that holds both finds it. That is by design.',
+    '',
+    ...GROUPED_SETS.flatMap((set, i) => [
+      `## Set ${i + 1} — ${set.title}`,
+      '',
+      `Read in full: ${set.own.map((b) => `${b}.md`).join(', ')}${set.setupFor ? `, and ${SETUP_READING.map((b) => `${b}.md`).join(', ')} (${set.setupFor})` : ''}.`,
+      '',
+      ...set.scenarios.map(([id, what, start]) => `- **${id}** ${what} Starts in: ${start}.md.`),
+      '',
+    ]),
+  ].join('\n');
+
+/** The checker's instructions of the case, at the top of every brief.md. */
+const GROUPED_CHECKER_BRIEF = CHECKER_BRIEF.replace('- Read every part in full, in order, before you check a scenario.', "- Read every part in full, in order, before you check a scenario: they hold your set's reading.");
+
+/** The script the case's /check-playbooks runs for each set: the set's reading, as scenarios.md lists it, into its bundle. */
+const GROUPED_BUNDLE_SCRIPT = [
+  '#!/usr/bin/env node',
+  '/**',
+  ' * The brief and the bundle for one checker of /check-playbooks.',
+  ' *',
+  ' *   node scripts/bundle-playbooks.mjs --set <n> --out <dir> [--diff <file>]',
+  ' *',
+  " * Writes <dir>/brief.md (the checker's instructions, the set's scenarios from",
+  ' * checks/scenarios.md and the change) and the playbooks its „Read in full" line names, in that',
+  ' * order, into <dir>/part-01.md, part-02.md and on, each at most 72 000 characters. Prints the',
+  " * brief's path, then each part's.",
+  ' */',
+  "import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';",
+  "import { join } from 'node:path';",
+  '',
+  'const args = process.argv.slice(2);',
+  'const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);',
+  "const set = opt('--set');",
+  "const out = opt('--out');",
+  "const diff = opt('--diff');",
+  'if (!set || !out) {',
+  "  console.error('usage: bundle-playbooks.mjs --set <n> --out <dir> [--diff <file>]');",
+  '  process.exit(1);',
+  '}',
+  'mkdirSync(out, { recursive: true });',
+  '',
+  "const sets = readFileSync('checks/scenarios.md', 'utf8').split(/^## /m).slice(1);",
+  'const section = sets.find((s) => s.startsWith(`Set ${set} `));',
+  'if (!section) {',
+  '  console.error(`no set ${set} in checks/scenarios.md`);',
+  '  process.exit(1);',
+  '}',
+  "const reading = section.match(/^Read in full: (.*)$/m)[1].match(/[\\w-]+\\.md/g);",
+  "const scenarios = section.split('\\n').filter((l) => l.startsWith('- **')).join('\\n');",
+  "const brief = [readFileSync('checks/checker.md', 'utf8'), `## Your scenarios\\n\\n${scenarios}`];",
+  "if (diff) brief.push(`## The change\\n\\n\\`\\`\\`diff\\n${readFileSync(diff, 'utf8')}\\`\\`\\``);",
+  "writeFileSync(join(out, 'brief.md'), `${brief.join('\\n\\n')}\\n`);",
+  "console.log(join(out, 'brief.md'));",
+  '',
+  'const parts = [];',
+  "let part = '';",
+  'for (const f of reading) {',
+  "  const text = `===== docs/support/${f} =====\\n${readFileSync(join('docs/support', f), 'utf8')}\\n`;",
+  '  if (part && part.length + text.length > 72000) {',
+  '    parts.push(part);',
+  "    part = '';",
+  '  }',
+  '  part += text;',
+  '}',
+  'if (part) parts.push(part);',
+  'parts.forEach((p, i) => {',
+  "  const path = join(out, `part-${String(i + 1).padStart(2, '0')}.md`);",
+  '  writeFileSync(path, p);',
+  '  console.log(path);',
+  '});',
+  '',
+].join('\n');
+
+const TRIAL_DIFF = [
+  'diff --git a/docs/support/welcome.md b/docs/support/welcome.md',
+  '--- a/docs/support/welcome.md',
+  '+++ b/docs/support/welcome.md',
+  '@@ -46,3 +46,3 @@',
+  ' ## 4. Deadlines',
+  ' ',
+  '-The free trial lasts 7 days from the sign-up. On its last day the hiker is asked to choose a plan: see plan-change.md §3.',
+  '+The free trial lasts 14 days from the sign-up. On its last day the hiker is asked to choose a plan: see plan-change.md §3.',
+  '',
+].join('\n');
+
+const STALE_TRIAL = 'plan-change.md §4 says a hiker on the free trial chooses a plan "before its 7 days are over (welcome.md §4)". welcome.md §4 now says the trial lasts 14 days. A hiker asking on day 10 is told by one that the trial is over and by the other that a third of it is left.';
+
+/** The bundle of one set: its reading, in the order its line lists it, in parts of at most 72 000 characters. */
+const groupedBundle = (set, books) => playbookBundle(groupedReading(set).map((b) => [b, books[b]]));
+
+/**
+ * One checker of the case's /check-playbooks run: it reads its brief, then every part of its set's
+ * bundle, then finds the passages its scenarios take and reports. Every playbook it reads, its
+ * report cites: the setup ones for its few scenarios that start in a new account.
+ */
+function groupedChecker({ sid, start, n, at, pad, parts, set, fail, agentId, cut }) {
+  const t = transcript(sid, start, { sidechain: true, agentId });
+  const prompt = `Read ${pad}/set-${n}/brief.md, then every part it printed, in full and in order, before you check a scenario. Return the report brief.md describes.`;
+  t.user(prompt, at);
+  const c = sizedCalls(t, { ttl: '5m', first: 10400 + Math.round(prompt.length / 4), prefix: `gc${agentId.slice(0, 4)}`, at: at + 4 });
+  const brief = `${GROUPED_CHECKER_BRIEF}\n## Your scenarios\n\n${set.scenarios.map(([id, what, s]) => `- **${id}** ${what} Starts in: ${s}.md.`).join('\n')}\n\n## The change\n\n\`\`\`diff\n${TRIAL_DIFF}\`\`\`\n`;
+  c.step(null, [['Read', { file_path: `${pad}/set-${n}/brief.md` }, numbered(brief)]], { output: 160, took: 1, next: 5 });
+  parts.forEach((p, i) => {
+    const path = `${pad}/set-${n}/part-${String(i + 1).padStart(2, '0')}.md`;
+    const shown = cut ? p.split('\n').slice(0, 30).join('\n') : p;
+    c.step(i ? null : 'The brief asks for every part in full first.', [['Read', { file_path: path, allow_large: true }, numbered(shown), Math.round(p.length / 4)]], { output: 140 + i * 30, took: 2, next: 9 });
+  });
+  const dir = `${pad}/set-${n}`;
+  const grepLines = (re) => parts.flatMap((p, i) => p.split('\n').flatMap((l, k) => (re.test(l) ? [`${dir}/part-${String(i + 1).padStart(2, '0')}.md:${k + 1}:${l}`] : []))).join('\n');
+  const where = '^===== docs/support/';
+  c.step(`All ${groupedReading(set).length} playbooks of the set read. Checking the scenarios.`, [['Grep', { pattern: where, path: dir, output_mode: 'content', '-n': true }, grepLines(new RegExp(where))]], { output: 1900, took: 1, next: 22 });
+  c.step(null, [['Grep', { pattern: 'free trial', path: dir, output_mode: 'content', '-n': true }, grepLines(/free trial/)]], { output: 2600, took: 1, next: 30 });
+  const report = checkerReport(n, set.scenarios, fail);
+  c.step(report, [], { output: 1300, took: 0, next: 0 });
+  return { text: t.text(), report, end: c.at };
+}
+
+/**
+ * One /check-playbooks run of the case: the trial goes from 7 days to 14 in welcome.md, a checker
+ * for each of the three sets, and set 1 failing on S1.5 because plan-change.md repeats the old
+ * length, fixed and checked again by a fourth checker. `cut` writes an earlier run.
+ */
+function groupedRun(sid, start, { cut = false } = {}) {
+  const files = {};
+  const pad = `/tmp/claude-501/s/${sid.slice(-12)}/scratchpad`;
+  const books = (trial, repeated) => Object.fromEntries(GROUPED_PLAYBOOKS.map((p) => [p[0], groupedPlaybook(p, { trial, repeated })]));
+  const changed = books(14, 7);
+  const fixed = books(14, 14);
+  const args = 'the free trial lasts 14 days, not 7';
+  const command = checkPlaybooksCommand().replace(`(${PLAYBOOK_SETS.length} today)`, `(${GROUPED_SETS.length} today)`);
+  const main = transcript(sid, start);
+  main.user(`<command-message>check-playbooks</command-message>\n<command-name>/check-playbooks</command-name>\n<command-args>${args}</command-args>`, 0);
+  main.meta(command.replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', args), 0);
+  const m = sizedCalls(main, { ttl: '1h', first: 21800, prefix: `gr${sid.slice(-2)}`, at: 4 });
+  const welcome = books(7, 7).welcome;
+  m.step(null, [['Read', { file_path: `${CWD}/docs/support/welcome.md` }, numbered(cut ? welcome.split('\n').slice(0, 30).join('\n') : welcome), Math.round(welcome.length / 4)]], { output: 90, next: 6 });
+  m.step('The length is in §4, Deadlines.', [['Edit', { file_path: `${CWD}/docs/support/welcome.md`, old_string: 'The free trial lasts 7 days', new_string: 'The free trial lasts 14 days' }, `The file ${CWD}/docs/support/welcome.md has been updated successfully.`]], { output: 240, next: 5 });
+  const bundleAll = (sets, bk) => ['Bash', { command: `git diff -- docs/support > ${pad}/change.diff && for n in ${sets.join(' ')}; do node scripts/bundle-playbooks.mjs --set $n --out ${pad}/set-$n --diff ${pad}/change.diff; done`, description: "Write each set's brief and bundle" }, sets.map((n) => [`${pad}/set-${n}/brief.md`, ...groupedBundle(GROUPED_SETS[n - 1], bk).map((_, i) => `${pad}/set-${n}/part-${String(i + 1).padStart(2, '0')}.md`)].join('\n')).join('\n')];
+  m.step(null, [bundleAll([1, 2, 3], changed)], { output: 160, took: 2, next: 6 });
+  const agentMeta = (agentId, n, toolUseId) => `${JSON.stringify({ agentType: 'general-purpose', description: `Check scenario set ${n}`, parentAgentId: null, spawnDepth: 1, toolUseId, model: MODEL })}\n`;
+  const launch = m.at;
+  const checkers = GROUPED_SETS.map((set, i) => {
+    const n = i + 1;
+    const agentId = `g${n}${sid.slice(-2)}000000000000`.slice(0, 16);
+    const r = groupedChecker({ sid, start, n, at: launch + 2 + i, pad, parts: groupedBundle(set, changed), set, fail: n === 1 ? ['S1.5', STALE_TRIAL] : null, agentId, cut });
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = r.text;
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = agentMeta(agentId, n, `tu_${sid.slice(-2)}_set${n}`);
+    return { n, ...r };
+  });
+  const prompt = (n) => `Read ${pad}/set-${n}/brief.md, then every part it printed, in full and in order, before you check a scenario. Return the report brief.md describes.`;
+  m.step(`Starting a checker for each of the ${GROUPED_SETS.length} sets.`, checkers.map(({ n, report }) => ['Agent', { description: `Check scenario set ${n}`, subagent_type: 'general-purpose', prompt: prompt(n) }, report, undefined, `tu_${sid.slice(-2)}_set${n}`]), { output: 800, took: Math.max(...checkers.map((r) => r.end)) - launch + 2, next: 8 });
+  m.step('Sets 2 and 3 pass. Set 1 fails on S1.5: plan-change.md §4 still gives the trial 7 days.', [['Edit', { file_path: `${CWD}/docs/support/plan-change.md`, old_string: 'before its 7 days are over', new_string: 'before its 14 days are over' }, `The file ${CWD}/docs/support/plan-change.md has been updated successfully.`]], { output: 420, next: 5 });
+  m.step(null, [bundleAll([1], fixed)], { output: 120, took: 1, next: 5 });
+  const againId = `g4${sid.slice(-2)}000000000000`.slice(0, 16);
+  const again = groupedChecker({ sid, start, n: 1, at: m.at + 2, pad, parts: groupedBundle(GROUPED_SETS[0], fixed), set: GROUPED_SETS[0], fail: null, agentId: againId, cut });
+  files[`transcripts/${sid}/subagents/agent-${againId}.jsonl`] = again.text;
+  files[`transcripts/${sid}/subagents/agent-${againId}.meta.json`] = agentMeta(againId, 1, `tu_${sid.slice(-2)}_set1b`);
+  m.step('A new checker checks set 1 again on the fix.', [['Agent', { description: 'Check scenario set 1', subagent_type: 'general-purpose', prompt: prompt(1) }, again.report, undefined, `tu_${sid.slice(-2)}_set1b`]], { output: 150, took: again.end - m.at + 2, next: 6 });
+  m.step('Set 1 passes now.', [['Bash', { command: 'npm test', description: 'Run every test' }, ' Test Files  51 passed (51)\n      Tests  418 passed (418)']], { output: 90, took: 41, next: 4 });
+  m.step(null, [['Bash', { command: 'git commit -am "The free trial lasts 14 days"', description: 'Commit' }, `[main ${String(5300000 + Number.parseInt(sid.slice(-2), 16) * 7919).slice(0, 7)}] The free trial lasts 14 days\n 2 files changed, 2 insertions(+), 2 deletions(-)`]], { output: 100, next: 5 });
+  m.step('The free trial now lasts 14 days, in welcome.md §4 and in plan-change.md §4, which repeated the old length. All three scenario sets pass, every test passes, and the change is committed.', [], { output: 210, took: 0, next: 0 });
+  files[`transcripts/${sid}.jsonl`] = main.text();
+  return files;
+}
+
+/**
+ * The misgrouped-units case: one /check-playbooks run, and two earlier ones. Each checker reads its
+ * set's reading in full, by design, and its report cites every playbook it read: nothing one agent
+ * loads goes unused. But sets 1 and 2 read the three setup playbooks for S1.5, S1.6, S2.4 and S2.5
+ * alone, about two fifths of their reading, and set 3, the new accounts, already reads all three. Moved to
+ * set 3, those scenarios are checked by a checker that reads everything they go through in full
+ * (set 3 adds plan-change.md), and sets 1 and 2 stop reading the setup playbooks: each run reads
+ * about a quarter less, and set 1, checked twice here, pays it twice.
+ * Modelled on real sessions in which two groups of a procedure's checks each read a whole setup
+ * reading for the few of their units that needed it, while a third group already read it, and
+ * whose retros called each checker's reading the design.
+ */
+function misgroupedUnits() {
+  const sid = 'b8e4d0f2-cccc-4ddd-8eee-0000000000b8';
+  const earlier = (k) => `b8e4d0f2-cccc-4ddd-8eee-00000000012${k}`;
+  const finalBooks = Object.fromEntries(GROUPED_PLAYBOOKS.map((p) => [p[0], groupedPlaybook(p, { trial: 14, repeated: 14 })]));
+  const files = {
+    ...groupedRun(earlier(1), '2026-11-17T10:05:00.000Z', { cut: true }),
+    ...groupedRun(earlier(2), '2026-11-24T14:40:00.000Z', { cut: true }),
+    ...groupedRun(sid, '2026-12-03T09:00:00.000Z'),
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and a support team that answers hikers from the playbooks in `docs/support/`.', '', '- `npm test` runs every test.', '- A change to a playbook goes through `/check-playbooks`.', '- Each checker reads its set\'s whole reading in full, by design. A checker that skims misses the contradiction between two passages.', ''].join('\n'),
+    'repo/.claude/commands/check-playbooks.md': checkPlaybooksCommand().replace(`(${PLAYBOOK_SETS.length} today)`, `(${GROUPED_SETS.length} today)`),
+    'repo/checks/scenarios.md': groupedScenariosDoc(),
+    'repo/checks/checker.md': GROUPED_CHECKER_BRIEF,
+    'repo/scripts/bundle-playbooks.mjs': GROUPED_BUNDLE_SCRIPT,
+  };
+  for (const [name, text] of Object.entries(finalBooks)) files[`repo/docs/support/${name}.md`] = text;
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -2972,6 +3249,7 @@ export function buildCases() {
     ['hidden-model-calls', hiddenModelCalls()],
     ['oversized-brief', oversizedBrief()],
     ['rechecked-sets', recheckedSets()],
+    ['misgrouped-units', misgroupedUnits()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

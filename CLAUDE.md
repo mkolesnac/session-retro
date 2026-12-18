@@ -116,7 +116,11 @@ owns them.
   that disagree anywhere in its reading, which a rules check on every change already does; 14 of
   16 walks pass, 7 of sets whose runs never reach the change: propose walking again only the runs
   whose cited passages changed, leave disagreements no run reaches to the rules check, and keep a
-  fresh walk of every run whose passages changed). A
+  fresh walk of every run whose passages changed),
+  `misgrouped-units` (each of three checkers reads its set's playbooks in full and cites
+  them all, but two sets read the three setup playbooks only for their few scenarios that
+  start in a new account, and the third set already reads them: propose moving those
+  scenarios to the third set, keeping every full reading and every check). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

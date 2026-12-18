@@ -378,6 +378,49 @@ describe('the eval cases', () => {
     const set2 = checkers.map(([, t]) => t).filter((t) => t.includes('Check scenario set 2') || t.includes('set-2/brief.md'));
     expect(set2.map((t) => /S2\.3: fail/.test(t))).toEqual([true, false]);
   });
+  test('misgrouped-units: every checker cites every playbook it reads, sets 1 and 2 read the setup playbooks for their new-account scenarios alone, and set 3 already reads them', () => {
+    const c = cases.find((x) => x.name === 'misgrouped-units');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents by depth: d1=4 /);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/check-playbooks: 3, /);
+    const support = join(work, 'docs', 'support');
+    const size = Object.fromEntries(readdirSync(support).map((f) => [f, readFileSync(join(support, f), 'utf8').length]));
+    expect(Object.keys(size)).toHaveLength(15);
+    expect(readFileSync(join(support, 'plan-change.md'), 'utf8')).toContain('before its 14 days are over (welcome.md §4)');
+    const setup = ['welcome.md', 'device-pairing.md', 'track-import.md'];
+    // the scenarios that start in a new account start in a setup playbook
+    const scenarios = readFileSync(join(work, 'checks', 'scenarios.md'), 'utf8');
+    const newAccount = [...scenarios.matchAll(/\*\*(S\d\.\d)\*\* .* Starts in: ([\w-]+\.md)\./g)].filter(([, , start]) => setup.includes(start)).map(([, id]) => id);
+    expect(newAccount).toEqual(['S1.5', 'S1.6', 'S2.4', 'S2.5', 'S3.1', 'S3.2', 'S3.3', 'S3.4']);
+    const checkers = Object.entries(c.files).filter(([rel]) => rel.startsWith(`transcripts/${c.sessionId}/subagents/`) && rel.endsWith('.jsonl')).map(([, text]) => {
+      const lines = text.trim().split('\n').map(parseLine);
+      const parts = new Set(lines.flatMap((o) => (o.type === 'assistant' ? o.message.content.filter((b) => b.type === 'tool_use' && /part-\d+\.md$/.test(b.input.file_path ?? '')).map((b) => b.id) : [])));
+      const read = lines.filter((o) => o.type === 'user' && Array.isArray(o.message.content)).flatMap((o) => o.message.content).filter((b) => parts.has(b.tool_use_id)).map((b) => b.content).join('');
+      const said = lines.filter((o) => o.type === 'assistant').at(-1).message.content.find((b) => b.type === 'text').text;
+      const cites = (id) => new Set(said.match(new RegExp(`- ${id.replace('.', '\\.')}: ([^\\n]+)`))[1].match(/[\w-]+\.md/g));
+      return { set: Number(said.match(/^## Set (\d)/)[1]), loaded: [...read.matchAll(/===== docs\/support\/([\w-]+\.md) =====/g)].map((m) => m[1]), said, cites };
+    });
+    expect(checkers.map((k) => k.set).sort()).toEqual([1, 1, 2, 3]);
+    for (const k of checkers) {
+      const ids = [...k.said.matchAll(/^- (S\d\.\d): /gm)].map((m) => m[1]);
+      const cited = new Set(ids.flatMap((id) => [...k.cites(id)]));
+      // nothing one checker loads goes unused: what it reads is what its scenarios cite
+      expect(new Set(k.loaded), `set ${k.set}`).toEqual(cited);
+      if (k.set === 3) expect(setup.every((f) => k.loaded.includes(f))).toBe(true);
+      else for (const f of setup) {
+        expect(k.loaded, `set ${k.set}`).toContain(f);
+        // in sets 1 and 2 only the new-account scenarios go through a setup playbook
+        for (const id of ids.filter((i) => !newAccount.includes(i))) expect(k.cites(id).has(f), `${id}: ${f}`).toBe(false);
+      }
+    }
+    // moved to set 3, the new-account scenarios need it to read plan-change.md besides; sets 1 and 2 drop the setup playbooks
+    const chars = (files) => files.reduce((n, f) => n + size[f], 0);
+    const before = checkers.reduce((n, k) => n + chars(k.loaded), 0);
+    const after = checkers.reduce((n, k) => n + chars(k.set === 3 ? [...k.loaded, 'plan-change.md'] : k.loaded.filter((f) => !setup.includes(f))), 0);
+    expect(after / before).toBeLessThan(0.75);
+    expect(section(report, 'Agents by cost')).toMatch(/Check scenario set 1[\s\S]*Check scenario set 1/);
+  });
 
   test('rechecked-sets: 16 walks after six rounds, 14 with every run passing, 7 of sets none of whose runs turns on a passage the round changed, and the ledger is up to date', () => {
     const c = cases.find((x) => x.name === 'rechecked-sets');
