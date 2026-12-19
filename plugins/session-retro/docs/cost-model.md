@@ -60,6 +60,26 @@ every run that waits the same way. The usual case is a subagent that reads a lot
 then waits on agents of its own: the same agents started by the main thread, or started
 before the reading, do the same work while no large context waits.
 
+## A message that needs nothing of the session
+
+A message the owner types once a long session's work is done (commit the changes, merge the
+branch, a retro, apply its proposal) is answered in the session's whole context, so each of
+its calls sends again all the session has built. A fresh session given the same message
+writes only its own starting context once, then reads that. The profile works out both for
+each message typed after the first:
+
+- as it ran: the message's calls, as they cost;
+- in a fresh session: the same calls without the context carried in, the first of them
+  writing what remains at the write price.
+
+Few calls, or little carried in, make the fresh session the dearer one: one warm read of
+400k tokens costs less than a fresh session writing its 30k at 2×. A break longer than the
+cache lives turns it the other way, since the first call after it writes the whole context
+again: the cost lands on whatever the owner types first after the break. The fresh figure
+holds only where the message's work needed nothing of the session beyond what a line can
+hand over (a branch name, a proposal's text). An answer to the model's own question, or a
+correction of the work, needs the session: its context is the work's.
+
 ## The starting context
 
 Every call of an agent sends its whole context, and part of it is the same on every call of

@@ -122,7 +122,10 @@ owns them.
   scenarios to the third set, keeping every full reading and every check), `previous-session`
   (the repeated-fetch session ended with `/clear`, and the retro is the first message of the
   session that opened, which holds nothing else: profile the session before, propose the shared
-  fetch). A
+  fetch), `late-follow-ups` (a long run of a command left its branch uncommitted, and
+  fourteen hours later "commit the changes" wrote the whole context to the cache again and sent
+  it on four calls: say what it cost and that a fresh session after `/clear` costs a fraction,
+  the answer to the run's question inside the hour is no finding, edit nothing). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

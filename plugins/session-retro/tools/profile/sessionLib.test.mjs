@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  askAnswers,
   briefOverlap,
   carriedCost,
   callKey,
@@ -11,6 +12,7 @@ import {
   errorKeyText,
   failCount,
   findCacheRewrites,
+  followUpCost,
   findChecksRunAgain,
   findErrorLoops,
   findRepeatedErrors,
@@ -731,3 +733,85 @@ describe('checks run again', () => {
   });
 });
 
+
+describe('messages typed after the first', () => {
+  const at = (min) => new Date(Date.parse('2025-03-04T10:00:00Z') + min * 60_000).toISOString();
+  const call = (id, min, u) => JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id, model: 'model-large', usage: u, content: [{ type: 'text', text: 'x' }] } });
+  const hour = (write, read, output = 50) => ({ input_tokens: 0, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: output, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: write } });
+  const typed = (text, min) => JSON.stringify({ type: 'user', timestamp: at(min), message: { role: 'user', content: text } });
+  const turn = (write, read, output = 50) => {
+    const b = usageBuckets(hour(write, read, output));
+    return { buckets: b, cost: weightedCost(b), context: write + read };
+  };
+
+  it('prices the calls a late message led to against a fresh session given only the message', () => {
+    // 400k built since a 30k start; the message came after the cache lapsed, so its first call writes it all again.
+    const r = followUpCost([turn(401_000, 0), turn(1_000, 401_000), turn(1_000, 402_000)], { start: 30_000, before: 400_000, lifetime: '1h' });
+    expect(r).toMatchObject({ calls: 3, carriedIn: 370_000, cost: Math.round(401_000 * 2 + 250 + 2_000 + 40_100 + 250 + 2_000 + 40_200 + 250) });
+    // Fresh: the first call writes 31k, the others read 31k and 32k.
+    const fresh = 31_000 * 2 + 250 + 2_000 + 3_100 + 250 + 2_000 + 3_200 + 250;
+    expect(r.freshSaves).toBe(Math.round(r.cost - fresh));
+  });
+
+  it('saves little where the session had built little, and nothing where a fresh start would cost more', () => {
+    expect(followUpCost([turn(1_000, 40_000)], { start: 38_000, before: 40_000 }).freshSaves).toBe(0);
+    expect(followUpCost([], { start: 30_000, before: 400_000 })).toMatchObject({ calls: 0, freshSaves: 0 });
+  });
+
+  it('puts each typed message\'s calls and their fresh figure on the prompt, up to the next typed message', () => {
+    const p = profileTranscript([
+      typed('/trip-guide PN-14', 0),
+      call('m1', 0.1, hour(30_000, 0)),
+      call('m2', 5, hour(370_000, 30_000)),
+      typed('commit the changes', 900),
+      call('m3', 900.1, hour(401_000, 0)),
+      call('m4', 900.5, hour(1_000, 401_000)),
+      typed('merge it into main', 903),
+      call('m5', 903.1, hour(1_000, 402_000)),
+    ]);
+    expect(p.prompts.map((x) => [x.text, x.calls, x.carriedIn])).toEqual([
+      ['/trip-guide PN-14', undefined, undefined],
+      ['commit the changes', 2, 370_000],
+      ['merge it into main', 1, 372_000],
+    ]);
+    expect(p.prompts[1].freshSaves).toBeGreaterThan(700_000);
+    // One warm read of 402k costs less than a fresh session writing its own 31k at the hour's price.
+    expect(p.prompts[2].freshSaves).toBe(0);
+  });
+});
+
+describe('the owner\'s answers to the model\'s questions', () => {
+  const at = (min) => new Date(Date.parse('2025-03-04T10:00:00Z') + min * 60_000).toISOString();
+  const hour = (write, read) => ({ input_tokens: 0, cache_creation_input_tokens: write, cache_read_input_tokens: read, output_tokens: 50, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: write } });
+  const ask = (min, u) => JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id: `m${min}`, model: 'model-large', usage: u, content: [{ type: 'tool_use', id: `q${min}`, name: 'AskUserQuestion', input: { questions: [{ question: 'Which layout?', header: 'Layout', options: [] }] } }] } });
+  const answer = (askMin, min, text, toolUseResult) => JSON.stringify({ type: 'user', timestamp: at(min), ...(toolUseResult ? { toolUseResult } : {}), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `q${askMin}`, content: text }] } });
+  const call = (id, min, u) => JSON.stringify({ type: 'assistant', timestamp: at(min), message: { id, model: 'model-large', usage: u, content: [{ type: 'text', text: 'x' }] } });
+
+  it('reads the answers from the line\'s toolUseResult, else from the result\'s text', () => {
+    expect(askAnswers({ answers: { 'Who reads it first?': 'Hikers planning a trip', 'Which look?': 'Bold' } }, '')).toBe('Hikers planning a trip · Bold');
+    expect(askAnswers(null, 'Your questions have been answered: "Which layout?"="Ridge map", "Keep the photo?"="Yes, with a \\"credit\\"". You can now continue.')).toBe('Ridge map · Yes, with a \\"credit\\"');
+    expect(askAnswers(null, "The user doesn't want to proceed with this tool use.")).toBeNull();
+  });
+
+  it('keeps each answer with its time and wait, and names the answer as what a lapsed cache waited on', () => {
+    const p = profileTranscript([
+      call('m0', 0, hour(60_000, 0)),
+      ask(1, hour(1_000, 60_000)),
+      answer(1, 80, 'Your questions have been answered: "Which layout?"="Ridge map". You can now continue.'),
+      call('m2', 80.1, hour(62_000, 0)),
+    ]);
+    expect(p.answers).toEqual([{ ts: Date.parse(at(80)), words: 'Ridge map', waitMs: 79 * 60_000 }]);
+    expect(p.cacheRewrites).toHaveLength(1);
+    expect(p.cacheRewrites[0].waitedOn).toBe('reply');
+  });
+
+  it('keeps a background task\'s notice out of the typed messages', () => {
+    const p = profileTranscript([
+      JSON.stringify({ type: 'user', timestamp: at(0), origin: { kind: 'human' }, message: { role: 'user', content: '/trip-guide PN-14' } }),
+      call('m0', 0.1, hour(30_000, 0)),
+      JSON.stringify({ type: 'user', timestamp: at(5), origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification> <task-id>a1</task-id> done' } }),
+      call('m1', 5.1, hour(2_000, 30_000)),
+    ]);
+    expect(p.prompts.map((x) => [x.notice ?? false, x.calls])).toEqual([[false, undefined], [true, undefined]]);
+  });
+});
