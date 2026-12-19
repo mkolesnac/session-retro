@@ -7,6 +7,7 @@ marketplace. `README.md` says how it is installed and developed.
 
 ```
 .claude-plugin/marketplace.json     the marketplace; one plugin, source ./plugins/session-retro
+.github/workflows/checks.yml        CI: the tests on every pull request, then GitHub's auto-merge once they pass
 .claude/commands/commit.md          this repository's own commit gate
 .claude/commands/implement.md       builds agreed or described changes in lanes, lands them
 .claude/commands/land.md            brings a worktree's branch onto main

@@ -1,0 +1,54 @@
+# The check every pull request passes before it merges, and the merge itself.
+#
+# `test` runs the plugin's tests on the pull request merged into main. Branch
+# protection on main requires it, so nothing merges while it fails. `auto-merge` turns
+# on GitHub's auto-merge when a pull request from a branch of this repository is
+# opened, reopened or marked ready, so GitHub merges it by itself once `test` passes.
+# A draft waits until it is marked ready. Turning auto-merge off on the pull request's
+# page holds it, and a later push does not turn it on again. A pull request from a fork
+# gets no write token, so it gets no auto-merge and is merged by hand.
+
+name: checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/session-retro
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: plugins/session-retro/package-lock.json
+      - run: npm ci
+      - run: npm test
+
+  auto-merge:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.action != 'synchronize' &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - run: gh pr merge --auto --merge "$PR"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
