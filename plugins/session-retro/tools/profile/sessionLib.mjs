@@ -111,6 +111,42 @@ export function weightedCost(b) {
 const contextOf = (b) => b.input + b.cacheWrite5m + b.cacheWrite1h + b.cacheRead;
 
 /**
+ * What the model calls that followed one message typed after the first cost, and what the same
+ * calls would have cost in a fresh session given only that message. `turns` are the calls' turn
+ * log entries (`buckets`: their usage), `start` the context of the agent's first call (the
+ * starting context: Claude Code's instructions, the project's files, the first message), `before`
+ * the context of the last call before the message, `lifetime` the agent's cache lifetime.
+ *
+ * The context the session had built by then (`carriedIn`: `before` minus `start`) is sent again
+ * on each of these calls: read from the cache, or written to it again where the message came
+ * after the cache had lapsed. A fresh session sends none of it, but writes its own starting
+ * context on its first call. So the fresh figure is the same calls with `carriedIn` taken out of
+ * what each read, and the first call's whole remaining context written at the lifetime's price.
+ * `freshSaves` is the difference: the most a fresh session could save, and it saves it only where
+ * the message's work needed nothing of the session beyond what a line handed over can say
+ * (docs/cost-model.md, "A message that needs nothing of the session").
+ */
+export function followUpCost(turns, { start, before, lifetime = '1h' }) {
+  const calls = turns.length;
+  const cost = turns.reduce((s, t) => s + t.cost, 0);
+  const carriedIn = Math.max(before - start, 0);
+  const write = lifetime === '1h' ? COST_WEIGHTS.cacheWrite1h : COST_WEIGHTS.cacheWrite5m;
+  let fresh = 0;
+  turns.forEach((t, i) => {
+    const b = t.buckets;
+    if (i === 0) fresh += Math.max(contextOf(b) - carriedIn, 0) * write + b.output * COST_WEIGHTS.output;
+    else fresh += weightedCost({ ...b, cacheRead: Math.max(b.cacheRead - carriedIn, 0) });
+  });
+  return {
+    calls,
+    context: calls ? Math.round(turns.reduce((s, t) => s + t.context, 0) / calls) : 0,
+    carriedIn,
+    cost: Math.round(cost),
+    freshSaves: calls ? Math.max(Math.round(cost - fresh), 0) : 0,
+  };
+}
+
+/**
  * What an agent paid to send again, on each model call, the context it had built since its
  * first call, priced as a cache read: the sum over its calls of (that call's context minus the
  * first call's) × the cache-read weight. An agent that starts fresh for each part of its work
@@ -175,6 +211,8 @@ export function profileTranscript(lines) {
   let lastTs = null;
   let firstPrompt = null;
   const prompts = [];
+  const followUps = [];
+  const answers = []; // the owner's answers to AskUserQuestion: { ts, words, waitMs }
   let hookBlocks = 0;
   const hookBlockSamples = [];
   let compactions = 0;
@@ -191,6 +229,7 @@ export function profileTranscript(lines) {
   const givenTexts = []; // { source, text }: the instruction files, skills' and slash commands' texts
   let cwd = null; // the working folder of the first line that names one
   let finalText = null; // the last text the model wrote: a subagent's report
+  let followUp = null; // the prompt typed after the first whose model calls are being counted, and its calls
 
   for (const line of lines) {
     const o = typeof line === 'string' ? parseLine(line) : line;
@@ -230,7 +269,8 @@ export function profileTranscript(lines) {
         contextSum += ctx;
         contexts.push(ctx);
         if (ctx > maxContext) maxContext = ctx;
-        const turn = { at: Number.isFinite(ts) ? ts : null, requestAt: lastInputTs ?? (Number.isFinite(ts) ? ts : null), cacheWrite5m: b.cacheWrite5m, cacheWrite1h: b.cacheWrite1h, context: ctx, cost: weightedCost(b), tools: [], calls: [], after: pendingAfter };
+        const turn = { at: Number.isFinite(ts) ? ts : null, requestAt: lastInputTs ?? (Number.isFinite(ts) ? ts : null), cacheWrite5m: b.cacheWrite5m, cacheWrite1h: b.cacheWrite1h, context: ctx, cost: weightedCost(b), buckets: b, tools: [], calls: [], after: pendingAfter };
+        if (followUp) followUp.turns.push(turn);
         turnLog.push(turn);
         turnById.set(m.id, turn);
         lastInputTs = null;
@@ -277,7 +317,11 @@ export function profileTranscript(lines) {
           const human = o.origin?.kind ? o.origin.kind === 'human' : !/^\s*<task-notification>/.test(text);
           // The words alone, when an editor or Claude Code wrapped blocks around them: from the whole text, which the clip may cut inside a block.
           const words = typedWords(text);
-          prompts.push({ ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000), ...(words !== text ? { words: words.slice(0, 2000) } : {}), ...(human ? {} : { notice: true }) });
+          const prompt = { ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000), ...(words !== text ? { words: words.slice(0, 2000) } : {}), ...(human ? {} : { notice: true }) };
+          prompts.push(prompt);
+          // A message typed after the first: the calls it led to, up to the next one typed.
+          if (human && turnLog.length) followUp = { prompt, before: turnLog.at(-1).context, turns: [] };
+          if (human && followUp) followUps.push(followUp);
           if (turnLog.length) pendingAfter = human || pendingAfter === 'human' ? 'human' : 'notice';
           if (human && lastAssistantTs !== null && Number.isFinite(ts)) promptWaitMs += Math.max(ts - lastAssistantTs, 0);
           lastAssistantTs = null;
@@ -294,6 +338,11 @@ export function profileTranscript(lines) {
         if (!call) continue;
         call.resultChars = resultText(block.content).length;
         call.isError = Boolean(block.is_error);
+        // The owner's answer to a question the model asked: their words, though not a prompt.
+        if (call.name === 'AskUserQuestion' && !call.isError) {
+          const words = askAnswers(o.toolUseResult, resultText(block.content));
+          if (words) answers.push({ ts: Number.isFinite(ts) ? ts : null, words: words.slice(0, 2000), waitMs: call.startedAt !== null && Number.isFinite(ts) ? Math.max(ts - call.startedAt, 0) : null });
+        }
         if (call.name === 'Bash') {
           const costs = printedModelCosts(resultText(block.content));
           if (costs.length) call.printedCosts = costs;
@@ -315,6 +364,11 @@ export function profileTranscript(lines) {
       call.modelMs = turn.at !== null && turn.requestAt !== null ? Math.max(turn.at - turn.requestAt, 0) / turn.calls.length : 0;
     }
   }
+
+  // What each message typed after the first cost, and what the same calls would have cost in a
+  // fresh session (`followUpCost`): on the prompt itself, for the profile and its JSON.
+  const lifetime = turnLog.reduce((s, t) => s + t.cacheWrite1h, 0) > turnLog.reduce((s, t) => s + t.cacheWrite5m, 0) ? '1h' : '5m';
+  for (const f of followUps) Object.assign(f.prompt, followUpCost(f.turns, { start: contexts[0] ?? 0, before: f.before, lifetime }));
 
   // A Bash call that failed on a name that does not exist, and the texts the session was given
   // that name it: the texts are dropped here, only the sources stay on the call.
@@ -340,6 +394,7 @@ export function profileTranscript(lines) {
     lastTs,
     firstPrompt,
     prompts,
+    answers,
     hookBlocks,
     hookBlockSamples,
     compactions,
@@ -457,11 +512,30 @@ export function findCacheRewrites(turns, { minShare = 0.5, minTokens = 10_000 } 
       lifetime,
       written,
       extra: Math.round(t.cacheWrite5m * (COST_WEIGHTS.cacheWrite5m - COST_WEIGHTS.cacheRead) + t.cacheWrite1h * (COST_WEIGHTS.cacheWrite1h - COST_WEIGHTS.cacheRead)),
-      waitedOn: t.after === 'human' ? 'reply' : t.after === 'notice' ? 'notice' : 'calls',
+      waitedOn: t.after === 'human' || prev.tools.includes('AskUserQuestion') ? 'reply' : t.after === 'notice' ? 'notice' : 'calls',
       tools: prev.tools,
     });
   }
   return out;
+}
+
+/**
+ * The answer an AskUserQuestion call came back with, as the owner's words: the chosen labels
+ * (or what they typed under "Other"), one per question, joined by " · ". Read from the line's
+ * `toolUseResult.answers` (question → answer), else from the result's text, `Your questions have
+ * been answered: "<question>"="<answer>", …`. Null when neither holds an answer.
+ */
+export function askAnswers(toolUseResult, text) {
+  const map = toolUseResult?.answers;
+  if (map && typeof map === 'object') {
+    const values = Object.values(map).map((v) => (Array.isArray(v) ? v.join(', ') : String(v ?? ''))).filter(Boolean);
+    if (values.length) return values.join(' · ');
+  }
+  const body = /^Your questions have been answered:\s*/.exec(String(text ?? ''));
+  if (!body) return null;
+  const rest = String(text).slice(body[0].length);
+  const values = [...rest.matchAll(/"(?:[^"\\]|\\.)*"="((?:[^"\\]|\\.)*)"/g)].map((m) => m[1]);
+  return values.length ? values.join(' · ') : null;
 }
 
 /** The slash command a prompt ran (`/check-feed`, `/session-retro:retro`), or null. */

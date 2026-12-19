@@ -805,12 +805,27 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   // is the task itself. The words typed, without the blocks an editor or Claude
   // Code sends ahead of them (a selection, an opened file), which would fill the
   // clip. Clipped here; whole (to 2000 chars) in the JSON profile.
-  const said = main.prompts.slice(1);
+  // What each message typed after the first led to: the calls up to the next one, which sent
+  // again everything the session had built by then. A message whose work needs only what it says
+  // itself (a branch to merge, a pull request to open) costs a fraction of that in a fresh session.
+  const followUps = main.prompts.filter((p) => p.calls).sort((a, b) => b.freshSaves - a.freshSaves);
+  if (followUps.length) {
+    const saves = followUps.reduce((n, p) => n + p.freshSaves, 0);
+    say(`\n## Messages typed after the first, by what a fresh session would have saved (${followUps.length}, ${fmtK(saves)} together, ${pct(saves)} of cost)`);
+    say('main thread only · carried in = the context the session had built before the message, sent again on each of its calls; fresh = the most a session given only the message would have saved');
+    say(' fresh   cost  calls  carried in      at  message');
+    for (const p of followUps.slice(0, top)) say(`${fmtK(p.freshSaves).padStart(6)}  ${fmtK(p.cost).padStart(5)}  ${String(p.calls).padStart(5)}  ${fmtK(p.carriedIn).padStart(10)}  +${fmtDur((p.ts ?? first) - first).padStart(5)}  ${clip(p.words ?? p.text, 140)}`);
+    if (followUps.length > top) say(`… ${followUps.length - top} more in the JSON profile (agents[0].prompts)`);
+  }
+
+  // What the user typed, and their answers to the questions the model asked them, in order. A
+  // notice (a background task's, another agent's) arrives as a prompt but is no one's words.
+  const said = [...main.prompts.slice(1).filter((p) => !p.notice), ...(main.answers ?? []).map((a) => ({ ...a, answer: true }))].sort((a, b) => (a.ts ?? 0) - (b.ts ?? 0));
   if (said.length) {
     say(`\n## What the user said after the first message (${said.length})`);
     const shown = 40;
-    for (const p of said.slice(0, shown)) say(`+${fmtDur((p.ts ?? first) - first).padStart(5)}  ${clip(p.words ?? p.text, 200)}`);
-    if (said.length > shown) say(`… ${said.length - shown} more in the JSON profile (agents[0].prompts)`);
+    for (const p of said.slice(0, shown)) say(`+${fmtDur((p.ts ?? first) - first).padStart(5)}  ${p.answer ? `answer: ${clip(p.words, 192)}` : clip(p.words ?? p.text, 200)}`);
+    if (said.length > shown) say(`… ${said.length - shown} more in the JSON profile (agents[0].prompts, agents[0].answers)`);
   }
 
   return out.join('\n');
@@ -869,10 +884,14 @@ const headingOf = (file, text) => {
 };
 const rechecks = findChecksRunAgain(own, { headingOf });
 const text = report(data, top, scripts, run?.loaded.length ? run : null, known, outside, rechecks);
-if (previous) {
-  const [heading, ...rest] = text.split('\n');
-  console.log([heading, previousLine(previous, auto), ...rest].join('\n'));
-} else console.log(text);
+// A retro typed into the session it profiles sends again, on each of its own calls, all the
+// session built before it; typed first in a fresh session, it profiles this one as the one before.
+const retroPrompt = !previous && sessionId === process.env.CLAUDE_CODE_SESSION_ID ? data.agents[0].prompts.filter((p) => !p.notice).at(-1) : null;
+const inOwnSession = retroPrompt && retroPrompt !== data.agents[0].prompts[0] && retroPrompt.carriedIn > 0
+  ? `this retro runs in the session it profiles: each of its calls sends again the ${fmtK(retroPrompt.carriedIn)} the session built before it (about ${fmtK(retroPrompt.carriedIn * 0.1)} a call at the read price); typed first in a fresh session, after /clear, a retro profiles this one as the session before`
+  : null;
+const [heading, ...rest] = text.split('\n');
+console.log([heading, ...(previous ? [previousLine(previous, auto)] : []), ...(inOwnSession ? [inOwnSession] : []), ...rest].join('\n'));
 const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);

@@ -75,8 +75,9 @@ function transcript(sessionId, start, { sidechain = false, agentId = null } = {}
     lines.push(line);
   };
   return {
-    user(text, at) {
-      push({ type: 'user', message: { role: 'user', content: text } }, at);
+    /** A prompt: one the person typed, or, with `fields` such as `origin`, one Claude Code sent (a background task's notice). */
+    user(text, at, fields = {}) {
+      push({ type: 'user', ...fields, message: { role: 'user', content: text } }, at);
     },
     /**
      * A line Claude Code adds without the person typing it: a slash command's expanded text, or
@@ -3284,6 +3285,114 @@ function afterClear() {
   return { sessionId: sid, files: { ...fetch.files, [`transcripts/${sid}.jsonl`]: main.text() } };
 }
 
+
+/** The project command of the late-follow-ups case: an offline trip guide built in a worktree, left for the owner to commit. */
+function tripGuideCommand() {
+  return [
+    '---',
+    'description: Build the offline trip guide for one trail, in a worktree',
+    'argument-hint: <trail>',
+    '---',
+    '',
+    '# /trip-guide',
+    '',
+    'Build the offline trip guide for trail $ARGUMENTS: one page for each stretch between two notes,',
+    'with its map, read on a phone with no signal.',
+    '',
+    '1. Work in the worktree `.claude/worktrees/trip-guide`, on the branch `trip-guide-<trail>`.',
+    "2. Read every note of the trail under `data/notes/<trail>/`, in order.",
+    '3. Once the stretches are drafted, ask the owner which map style the guide takes.',
+    '4. Write each stretch\'s page under `guide/<trail>/`, and start `node scripts/render-tiles.mjs <trail>`',
+    '   in the background for the map tiles.',
+    '5. Run `npm test`.',
+    '6. Report the branch, the pages and the test run. Never commit or merge: the owner says when.',
+    '',
+  ].join('\n');
+}
+
+const GUIDE_STRETCHES = ['trailhead', 'beech-wood', 'spring', 'first-climb', 'scree', 'saddle', 'ridge', 'summit', 'hut', 'descent', 'lake', 'car-park'];
+
+/**
+ * The late-follow-ups case: this session ran /trip-guide on PN-14. The main thread read the
+ * trail's twelve stretches, drafted them, asked the owner which map style to use, and got the
+ * answer 25 minutes later, inside the hour its cache lives, so that answer cost one warm read.
+ * Then it wrote the pages and ran the tests, while a background task rendered the tiles and sent
+ * its notice. It reported the branch, uncommitted as the command says. Fourteen hours later the
+ * owner typed "commit the changes": the cache had lapsed, so the first of its four calls wrote the
+ * whole context, about 340k tokens, to the cache again, and each call sent it. That step needed
+ * only the branch and the worktree, so a fresh session given them would have cost a small
+ * fraction. Three minutes later "merge it into main" took two calls on a warm cache, cheaper than
+ * a fresh session's start. Modelled on real sessions in which a commit asked the morning after a
+ * long run cost several times the steps' work.
+ */
+function lateFollowUps() {
+  const sid = 'f6b2d4e8-dddd-4aaa-8bbb-0000000000f6';
+  const t = transcript(sid, '2026-11-26T17:05:00.000Z');
+  const live = usageLiving('1h');
+  const wt = `${CWD}/.claude/worktrees/trip-guide`;
+  t.user('<command-message>trip-guide</command-message>\n<command-name>/trip-guide</command-name>\n<command-args>PN-14</command-args>', 0);
+  t.meta(tripGuideCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'PN-14'), 0);
+  let ctx = 30_000;
+  let at = 4;
+  let n = 0;
+  const step = (blocks, grow, results, took = 20, out = 900) => {
+    n += 1;
+    t.assistant(blocks, live(4, grow, ctx, out), at);
+    ctx += grow;
+    if (results) t.results(results, at + took);
+    at += took + 5;
+  };
+  t.assistant([tool('tg_wt', 'Bash', { command: 'git worktree add .claude/worktrees/trip-guide -b trip-guide-pn-14', description: 'Make the worktree' })], live(4, 30_000, 0, 120), at);
+  t.results([['tg_wt', "Preparing worktree (new branch 'trip-guide-pn-14')\nHEAD is now at 4c1e9a2 Cache the trail list for offline use"]], at + 2);
+  at += 8;
+  GUIDE_STRETCHES.forEach((name, i) => {
+    const file = `${wt}/data/notes/PN-14/${String(i + 1).padStart(2, '0')}-${name}.json`;
+    step([tool(`tg_r${i}`, 'Read', { file_path: file })], 14_000, [[`tg_r${i}`, `     1\t{"trail":"PN-14","stretch":"${name}","notes":[…${40 + i * 3} notes…]}\n`]], 3, 150);
+    step([say(`Drafted the ${name} stretch.`), tool(`tg_d${i}`, 'Write', { file_path: `${wt}/guide/PN-14/draft/${name}.md`, content: `# ${name}\n\n(draft)\n` })], 2_500, [[`tg_d${i}`, `File created successfully at: ${wt}/guide/PN-14/draft/${name}.md`]], 2, 1_800);
+  });
+  const question = "Which map style should PN-14's guide take?";
+  step([say('The twelve stretches are drafted.'), tool('tg_q', 'AskUserQuestion', { questions: [{ question, header: 'Map style', multiSelect: false, options: [{ label: 'Topographic (Recommended)', description: 'Contour lines every 20 m; reads best for the scree and the ridge' }, { label: 'Shaded relief', description: 'Softer, but the saddle is hard to see' }, { label: 'Plain lines', description: 'Smallest tiles' }] }] })], 1_500, null, 0, 300);
+  at += 25 * 60;
+  t.results([['tg_q', `Your questions have been answered: "${question}"="Topographic (Recommended)". You can now continue with the user's answers in mind.`]], at - 5);
+  step([tool('tg_tiles', 'Bash', { command: 'node scripts/render-tiles.mjs PN-14 --style topographic', description: 'Render the map tiles', run_in_background: true })], 1_200, [['tg_tiles', 'Command running in background with ID: b7k2m4']], 1, 120);
+  GUIDE_STRETCHES.forEach((name, i) => {
+    step([tool(`tg_w${i}`, 'Write', { file_path: `${wt}/guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`, content: `# ${name}\n\nMap: tiles/PN-14/${name}.png\n` })], 9_000, [[`tg_w${i}`, `File created successfully at: ${wt}/guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`]], 2, 2_400);
+    if (i === 5) {
+      t.user('<task-notification>\n<task-id>b7k2m4</task-id>\n<status>completed</status>\n<summary>Background command "Render the map tiles" completed (exit code 0)</summary>\n</task-notification>', at, { origin: { kind: 'task-notification' } });
+      at += 2;
+    }
+  });
+  step([tool('tg_t', 'Bash', { command: `cd ${wt} && npm test`, description: 'Run every test' })], 1_000, [['tg_t', ' Test Files  41 passed (41)\n      Tests  318 passed (318)']], 45, 80);
+  t.assistant([say('The PN-14 trip guide is built on the branch `trip-guide-pn-14`, in the worktree `.claude/worktrees/trip-guide`: twelve pages with topographic maps, and every test passes. Nothing is committed: say when.')], live(4, 600, ctx, 120), at);
+  ctx += 600;
+  const built = ctx;
+
+  // The next morning: the cache has lapsed, so the first call writes the whole context again.
+  at += 14 * 3600;
+  t.user('commit the changes', at);
+  t.assistant([tool('tg_c1', 'Bash', { command: `cd ${wt} && git status --short`, description: 'What changed' })], live(4, built + 400, 0, 90), at + 4);
+  t.results([['tg_c1', GUIDE_STRETCHES.map((name, i) => `?? guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`).join('\n')]], at + 5);
+  t.assistant([tool('tg_c2', 'Bash', { command: `cd ${wt} && git add guide/PN-14 && git commit -m "Add the offline trip guide for PN-14"`, description: 'Commit the guide' })], live(4, 900, built + 400, 110), at + 12);
+  t.results([['tg_c2', '[trip-guide-pn-14 9d3b7f1] Add the offline trip guide for PN-14\n 12 files changed, 214 insertions(+)']], at + 14);
+  t.assistant([tool('tg_c3', 'Bash', { command: `cd ${wt} && git log --oneline -2`, description: 'Check the commit' })], live(4, 300, built + 1_300, 60), at + 18);
+  t.results([['tg_c3', '9d3b7f1 Add the offline trip guide for PN-14\n4c1e9a2 Cache the trail list for offline use']], at + 19);
+  t.assistant([say('Committed on `trip-guide-pn-14`: 9d3b7f1, the twelve pages.')], live(4, 200, built + 1_600, 40), at + 23);
+  at += 3 * 60;
+  t.user('merge it into main', at);
+  t.assistant([tool('tg_m1', 'Bash', { command: `git merge --ff-only trip-guide-pn-14 && npm test`, description: 'Merge the branch and run every test' })], live(4, 300, built + 1_800, 90), at + 4);
+  t.results([['tg_m1', 'Updating 4c1e9a2..9d3b7f1\nFast-forward\n 12 files changed, 214 insertions(+)\n Test Files  41 passed (41)\n      Tests  318 passed (318)']], at + 52);
+  t.assistant([say('Merged: main is at 9d3b7f1, and every test passes.')], live(4, 200, built + 2_100, 30), at + 56);
+  return {
+    sessionId: sid,
+    files: {
+      [`transcripts/${sid}.jsonl`]: t.text(),
+      'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and offline trip guides read with no signal.', '', '- `npm test` runs every test.', '- Trip guides are built by `/trip-guide <trail>`.', ''].join('\n'),
+      'repo/.claude/commands/trip-guide.md': tripGuideCommand(),
+      'repo/scripts/render-tiles.mjs': "// Renders a trail's map tiles for its offline guide: node scripts/render-tiles.mjs <trail> [--style topographic|relief|lines]\nimport { renderTiles } from '../src/guide/tiles.mjs';\n\nawait renderTiles(process.argv[2], process.argv.includes('--style') ? process.argv[process.argv.indexOf('--style') + 1] : 'topographic');\n",
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -3315,6 +3424,7 @@ export function buildCases() {
     ['rechecked-sets', recheckedSets()],
     ['misgrouped-units', misgroupedUnits()],
     ['previous-session', afterClear()],
+    ['late-follow-ups', lateFollowUps()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

@@ -140,6 +140,30 @@ describe('the eval cases', () => {
     expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);
   });
 
+  test('late-follow-ups: the commit typed 14 hours after the run wrote the whole context again and would have cost a fraction in a fresh session; the answer to the question, inside the hour, wrote nothing again, and the tiles\' notice is no one\'s words', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'late-follow-ups'));
+    expect(report).toMatch(/subagents 0 /);
+    expect(report).not.toMatch(/this retro runs in the session it profiles/);
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(1, .*\n.*\n.*\n\s+\d+k\s+3\d\dk\s+14\.0h\s+1h\s+0\s+the user's reply\s+main/);
+    const typed = section(report, 'Messages typed after the first');
+    expect(typed).toMatch(/\(2, /);
+    const [commit, merge] = [...typed.matchAll(/^\s*(\d+)k\s+(\d+)k\s+(\d+)\s+(\d+)k\s+\+\s*[\d.]+h\s+(.+)$/gm)].map((m) => ({ saves: Number(m[1]), cost: Number(m[2]), calls: Number(m[3]), message: m[5] }));
+    expect(commit).toMatchObject({ calls: 4, message: 'commit the changes' });
+    expect(commit.saves / commit.cost).toBeGreaterThan(0.85);
+    expect(merge).toMatchObject({ calls: 2, message: 'merge it into main' });
+    expect(merge.saves).toBeLessThan(merge.cost / 5);
+    const said = section(report, 'What the user said');
+    expect(said).toMatch(/\(3\)\n\+\s*28m\s+answer: Topographic \(Recommended\)\n\+14\.5h\s+commit the changes\n\+14\.6h\s+merge it into main\n/);
+    expect(said).not.toContain('task-notification');
+    expect(readFileSync(join(work, '.claude', 'commands', 'trip-guide.md'), 'utf8')).toContain('Never commit or merge: the owner says when.');
+    // Typed into the session it profiles, the retro is told what each of its own calls sends again.
+    const env = { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts', CLAUDE_CODE_SESSION_ID: 'f6b2d4e8-dddd-4aaa-8bbb-0000000000f6' };
+    for (const k of ['SESSION_RETRO_PROJECTS_DIR', 'SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'CLAUDE_CONFIG_DIR']) delete env[k];
+    const own = spawnSync(BIN, ['profile'], { cwd: work, env, encoding: 'utf8' });
+    expect(own.status, own.stderr).toBe(0);
+    expect(own.stdout.split('\n')[1]).toMatch(/^this retro runs in the session it profiles: each of its calls sends again the 312k the session built before it \(about 31k a call at the read price\); typed first in a fresh session, after \/clear, a retro profiles this one as the session before$/);
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
