@@ -8,9 +8,9 @@ marketplace. `README.md` says how it is installed and developed.
 ```
 .claude-plugin/marketplace.json     the marketplace; one plugin, source ./plugins/session-retro
 .claude/commands/commit.md          this repository's own commit gate
-.claude/commands/implement.md       builds agreed or described changes in lanes, lands them
-.claude/commands/land.md            brings a worktree's branch onto main
-.claude/settings.json               worktree.baseRef: head (worktrees branch from local main)
+.claude/commands/implement.md       builds agreed or described changes in lanes, one pull request
+.claude/commands/land.md            a worktree onto the session's branch; the branch to main as a pull request
+.claude/settings.json               worktree.baseRef: head (worktrees branch from the session's commit)
 plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at install)
   .claude-plugin/plugin.json        name, description, author, license, repository, userConfig (the option `watch`) — no "version": the commit is the version
   package.json, package-lock.json   "type": "module"; no runtime dependencies; vitest only; lockfileVersion 3
@@ -42,14 +42,9 @@ owns them.
 
 - **No project content in the plugin.** The repository is public and generic: no tracked
   file, file name or commit message names a project the plugin serves, its domain or its
-  paths. `plugins/session-retro/tests/no-project-content.test.mjs` checks every tracked
-  file and every commit message against the words in the file
-  `SESSION_RETRO_FORBIDDEN_TERMS` names, a list the maintainer keeps outside this
-  repository; without the variable those checks are skipped. A maintainer's clone sets it
-  in a pre-push hook (`.git/hooks/pre-push`, not tracked) that runs the test, so nothing
-  is pushed unchecked. Words generic in English but specific to a served project's
-  domain are checked by the reviewing session. Examples and fixtures use an invented
-  English product: a notes app for hikers. Project content belongs in the consuming
+  paths. The session that makes a change reads its diff and its commit messages for
+  them (`/commit` step 3, and `/land` before every push). Examples and fixtures use an
+  invented English product: a notes app for hikers. Project content belongs in the consuming
   project's own retro instructions file, and a change made for one project is written
   here in terms that hold for any project.
 - **No `${CLAUDE_PLUGIN_ROOT}` at run time.** It is not in the Bash tool's environment.
@@ -145,16 +140,19 @@ owns them.
   detection in `lib/setup.mjs`, `docs/settings.md` (a test fails without its heading), and
   the fixture settings file, which sets every key to a non-default value. A project's
   file is written by `setup`, never by hand.
-- **Parallel sessions.** Sessions that change the plugin at the same time each work in a
-  git worktree of their own, and the main tree only receives what lands. A session started
-  in the main tree enters one with `EnterWorktree`: `.claude/settings.json` sets
-  `worktree.baseRef` to `head`, so it branches from the local `main`, not from `origin`.
-  `/commit` commits in the worktree; `/land` rebases the branch onto `main`, runs the tests
-  and the leak check on the combined text, fast-forwards `main` and removes the worktree.
-  `/implement` builds a session's agreed proposals, or a described change, as items: which
-  run side by side is fixed by `tests/lanes.mjs`, not judged (items that change the same
-  file share a lane), this session builds the largest lane, agents in worktrees build the
-  rest from self-contained briefs, and the lanes land one at a time.
+- **Parallel sessions.** The plugin is developed in cloud sessions. Each works in a clone
+  of its own, on a branch of its own, and pushes only that branch: work reaches `main`
+  through a pull request, never by a push to `main`, and GitHub merges the pull request by
+  itself once its `test` check passes (a draft waits until it is marked ready). `/commit`
+  commits on the session's branch; `/land` in the main tree brings the branch up to date
+  with `origin/main`, runs the tests on the combined text, pushes it and
+  opens or updates its pull request. Within one session, `/implement` builds a session's
+  agreed proposals, or a described change, as items: which run side by side is fixed by
+  `tests/lanes.mjs`, not judged (items that change the same file share a lane), this
+  session builds the largest lane, agents in git worktrees build the rest from
+  self-contained briefs (`.claude/settings.json` sets `worktree.baseRef` to `head`, so a
+  worktree branches from the session's commit), the lanes land on the session's branch one
+  at a time (`/land` in the worktree), and the run ends in one pull request.
 - **State.** Project state a tool writes goes under `<main tree>/.session-retro/` (none
   today); user state goes under `userStateDir` (`lib/projectRoot.mjs`):
   `~/.cache/session-retro/<project-slug>/`, or
