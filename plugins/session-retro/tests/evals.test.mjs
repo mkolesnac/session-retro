@@ -290,6 +290,30 @@ describe('the eval cases', () => {
     expect(split / today).toBeLessThan(0.67);
   });
 
+  test('recurring-serial: three screens in one growing context would cost little less with a fresh agent each, and the five earlier runs of the command, ten screens each, a third less', () => {
+    const c = cases.find((x) => x.name === 'recurring-serial');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents 0 /);
+    expect(report).toMatch(/main thread: 28 turns · mean context 63k · max 87k · carried 103k/);
+    expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
+    expect(section(report, 'Friction')).toBeNull();
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    const runs = section(report, 'Sessions opened by the same command');
+    expect(runs).toMatch(/\(\/contrast-pass: 6, 8\.2M together, 0 stopped by the user\)/);
+    expect(runs.match(/^2026-11-\d\d \d\d:\d\d\s+1\.6M\s+863k\s+1\s+not stopped by the user/gm)).toHaveLength(5);
+    expect(runs).toMatch(/^2026-11-28 09:00\s+342k\s+103k\s+1\s+not stopped by the user  — this session$/m);
+    const command = readFileSync(join(work, '.claude', 'commands', 'contrast-pass.md'), 'utf8');
+    expect(command).toContain('take the screens the arguments name (`$ARGUMENTS`)');
+    expect(command).toContain('three files, which no other screen reads');
+    const unit = (s) => /src\/screens\/(\w+)\/|--screen (\w+)|scratchpad\/(\w+)-/.exec(s)?.slice(1).find(Boolean) ?? null;
+    const now = splitCost(c.files[`transcripts/${c.sessionId}.jsonl`], unit);
+    expect(now.units).toBe(3);
+    const before = splitCost(c.files['transcripts/b8e2c4d6-9999-4ddd-8fff-000000000101.jsonl'], unit);
+    expect(before.units).toBe(10);
+    expect(now.split / now.today).toBeGreaterThan(0.9);
+    expect(before.split / before.today).toBeLessThan(0.67);
+  });
+
   test('linked-units: eight trails in one growing context, each placed by the reports of those before it, would cost more with a fresh agent each', () => {
     const c = cases.find((x) => x.name === 'linked-units');
     const { work, report } = profileCase(c);

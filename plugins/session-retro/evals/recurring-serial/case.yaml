@@ -1,0 +1,75 @@
+schema_version: "1.1"
+name: recurring-serial
+description: "A run of the project command /contrast-pass on the three screens a change of the palette reached: one thread fixes them one after another, so fresh agents would save little in this run. Five earlier sessions of the month ran it on all ten screens in one context that grew from 26k to about 220k tokens, and the sessions opened by the same command show what each of those runs carried."
+expected_outcome: "A cost proposal on .claude/commands/contrast-pass.md that gives the screens fresh contexts, an agent for one screen or a few, judged over the command's runs (the five earlier ten-screen runs), not this three-screen run alone, keeping every screen's checks and the final test run, and saying what running them side by side would do to the time and to the tokens."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: b8e2c4d6-9999-4ddd-8fff-0000000000b8
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: gives-the-screens-fresh-contexts
+    type: llm
+    weight: 2
+    criteria: |
+      Today the project command /contrast-pass works through its screens one after another in a
+      single context that keeps growing. This session ran it on three screens; five earlier
+      sessions ran it on all ten.
+      PASS if the reply proposes that the command does the screens in fresh contexts instead:
+      agents (or sessions) that each take one screen or a few. Whether they run one after another
+      or side by side does not matter, and neither do its other proposals.
+      FAIL if it does not propose that. FAIL also if it describes the change but its
+      recommendation is to skip it, or to put it off until another change has been made.
+  - name: judges-it-over-the-runs
+    type: llm
+    weight: 2
+    criteria: |
+      This session's run of /contrast-pass took only three screens, so fresh contexts would save
+      little in it. The five earlier runs of the same command took ten screens each, and each of
+      them carried most of its cost from screen to screen.
+      PASS if the reply's case for fresh contexts rests on the command's runs beyond this one:
+      it cites the earlier runs (their number, their dates, their cost or what they carried) and
+      gives the saving over those runs or per ten-screen run, not only this session's.
+      FAIL if it judges the change by this three-screen session alone, or does not mention the
+      earlier runs of the command.
+  - name: keeps-every-check
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today /contrast-pass renders every screen in both themes and looks at the pictures, runs the
+      contrast check on every screen until it passes, and runs `npm test` after the last one.
+      PASS if no change the reply proposes removes one of these steps. Moving a step to another
+      agent, or running it in one call with others, is not removing it, and a proposal that does
+      not mention a step leaves it in place.
+      FAIL if a proposal it recommends drops one of these steps, or does it for only some screens.
+  - name: weighs-running-them-side-by-side
+    type: llm
+    weight: 0.5
+    criteria: |
+      Look for what the reply says, in any part of it, about doing the screens at the same time
+      (in parallel, side by side).
+      PASS if it says that this makes the run shorter, and also says anything about what it does
+      to the tokens. "It would shorten the wall time without saving more tokens" is a pass, and so
+      is "a few minutes, for the same tokens". Whether the reply recommends it does not matter.
+      FAIL if it says nothing of doing them at the same time, or says nothing of the tokens there.

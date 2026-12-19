@@ -98,7 +98,10 @@ owns them.
   runs and what they cost together, leave why to the owner, propose nothing), `serial-units`
   (one session fixed ten screens in a row in a context that kept growing, and no screen needed
   anything from another: propose a fresh agent for each screen or a few, keeping every check,
-  and say what running them side by side does to the time and to the tokens), `linked-units`
+  and say what running them side by side does to the time and to the tokens), `recurring-serial`
+  (the same command on only three screens, where fresh agents save little, after five earlier
+  runs on all ten that each carried most of their cost: judge the split over the command's
+  runs, propose a fresh agent for each screen or a few, keeping every check), `linked-units`
   (the same shape, but each of eight trails is graded against the full reports of those before
   it, so fresh agents would read them again and cost more: propose nothing), `hidden-model-calls`
   (five agents had a tool start a Claude process for each of seven small pictures, and each cost

@@ -1564,8 +1564,25 @@ function contrastRatio(a, b) {
   return ((hi + 0.05) / (lo + 0.05)).toFixed(1);
 }
 
-/** The project command the serial-units sessions run: one session takes ten screens one after another, each with its own files and its own check. */
-function contrastPassCommand() {
+/**
+ * The project command the serial-units sessions run: one session takes ten screens one after
+ * another, each with its own files and its own check. `scoped` (recurring-serial) takes the
+ * screens its arguments name, and every screen when they name none.
+ */
+function contrastPassCommand({ scoped = false } = {}) {
+  const screens = CONTRAST_SCREENS.map(([s]) => s);
+  const take = scoped
+    ? [
+        'contrast of 4.5:1 again, in the light theme and the dark one. Read `docs/colours.md`, then',
+        'take the screens the arguments name (`$ARGUMENTS`), the ones the change reached, one after',
+        `another. With none named, take every screen: ${screens.slice(0, 5).join(', ')},`,
+        `${screens.slice(5).join(', ')}. A screen's colours are set where it uses them, in its own`,
+      ]
+    : [
+        'contrast of 4.5:1 again, in the light theme and the dark one. Read `docs/colours.md`, then',
+        `take the screens one after another: ${screens.slice(0, 6).join(', ')},`,
+        `${screens.slice(6).join(', ')}. A screen's colours are set where it uses them, in its own`,
+      ];
   return [
     '---',
     'description: After a change to the palette, bring the text of every screen back to a readable contrast',
@@ -1574,9 +1591,7 @@ function contrastPassCommand() {
     '# Contrast pass',
     '',
     'After the palette (`docs/colours.md`) changes, every text on every screen has to reach a',
-    'contrast of 4.5:1 again, in the light theme and the dark one. Read `docs/colours.md`, then',
-    `take the screens one after another: ${CONTRAST_SCREENS.map(([s]) => s).slice(0, 6).join(', ')},`,
-    `${CONTRAST_SCREENS.map(([s]) => s).slice(6).join(', ')}. A screen's colours are set where it uses them, in its own`,
+    ...take,
     'three files, which no other screen reads. For each screen:',
     '',
     '1. Read its three files in `src/screens/<screen>/`.',
@@ -1628,13 +1643,18 @@ function screenSource(screen, file, lines) {
 /**
  * One run of /contrast-pass: one thread takes the ten screens in a row, about two minutes and
  * 19k tokens of context a screen, so the last screens' calls carry all the earlier ones. `run`
- * picks the run's faint colours, `lines` how long each file it reads is.
+ * picks the run's faint colours, `lines` how long each file it reads is. With `scoped`, the run
+ * follows the command that takes the screens its arguments name: `only` names them (none: every
+ * screen).
  */
-function contrastPassRun(id, start, run, lines) {
+function contrastPassRun(id, start, run, lines, { scoped = false, only = null } = {}) {
   const t = transcript(id, start);
   const u = usageLiving('1h');
-  t.user('<command-message>contrast-pass</command-message>\n<command-name>/contrast-pass</command-name>', 0);
-  t.meta(contrastPassCommand().replace(/^---[\s\S]*?---\n\n/, ''), 0);
+  const args = only ? only.join(' ') : '';
+  t.user(`<command-message>contrast-pass</command-message>\n<command-name>/contrast-pass</command-name>${scoped && args ? `\n<command-args>${args}</command-args>` : ''}`, 0);
+  t.meta(contrastPassCommand({ scoped }).replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', args), 0);
+  const screens = CONTRAST_SCREENS.map((s, i) => [...s, i]).filter(([screen]) => !only || only.includes(screen));
+  const count = { 3: 'three', 10: 'ten' }[screens.length] ?? String(screens.length);
   let ctx = 14200;
   let at = 5;
   let n = 0;
@@ -1652,7 +1672,7 @@ function contrastPassRun(id, start, run, lines) {
   const pngs = (screen, round) => ['light', 'dark'].map((theme) => `/tmp/claude-501/s/${id.slice(-12)}/scratchpad/${screen}-${theme}${round}.png`);
   const render = (screen, round) => ['Bash', { command: `node scripts/render-screen.mjs --screen ${screen} --out /tmp/claude-501/s/${id.slice(-12)}/scratchpad --suffix "${round}"`, description: `Render ${screen} in both themes` }, pngs(screen, round).map((p) => `rendered ${p}`).join('\n')];
   const look = (screen, round) => pngs(screen, round).map((p) => ['Read', { file_path: p }, `[image: ${p.split('/').pop()}, 780×1688]`]);
-  CONTRAST_SCREENS.forEach(([screen, unseen], i) => {
+  screens.forEach(([screen, unseen, i]) => {
     const faint = faintTexts(run, i);
     const check = { command: `node scripts/contrast.mjs --screen ${screen}`, description: `Check the contrast on ${screen}` };
     step(`${done}Next: ${screen}.`, ['Screen.tsx', 'parts.tsx', 'styles.ts'].map((f) => ['Read', { file_path: `${CWD}/src/screens/${screen}/${f}` }, screenSource(screen, f, lines)]), 500, 160, 1, 12);
@@ -1671,7 +1691,7 @@ function contrastPassRun(id, start, run, lines) {
   });
   step(`${done}That was the last screen.`, [['Bash', { command: 'npm test', description: 'Run every test' }, ' Test Files  46 passed (46)\n      Tests  362 passed (362)']], 300, 90, 48, 6);
   step(null, [['Bash', { command: 'git commit -am "Bring every screen back to a contrast of 4.5:1 on the new palette"', description: 'Commit' }, `[main ${String(3100000 + run * 7919).slice(0, 7)}] Bring every screen back to a contrast of 4.5:1 on the new palette\n 30 files changed, 39 insertions(+), 37 deletions(-)`]], 200, 120, 1, 6);
-  step(`Every text on the ten screens reaches 4.5:1 in both themes, every test passes, and the change is committed. On ${CONTRAST_SCREENS.filter(([, x]) => x).map(([s]) => s).join(', ')}, the pictures also showed a text the check had passed, and it can be read now.`, [], 200, 260, 0, 0);
+  step(`Every text on the ${count} screens reaches 4.5:1 in both themes, every test passes, and the change is committed. On ${screens.filter(([, x]) => x).map(([s]) => s).join(', ')}, the pictures also showed a text the check had passed, and it can be read now.`, [], 200, 260, 0, 0);
   return t.text();
 }
 
@@ -1695,6 +1715,31 @@ function serialUnits() {
       [`transcripts/${sid}.jsonl`]: contrastPassRun(sid, '2026-11-27T09:00:00.000Z', 0, 110),
       'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, read on a phone in full sun and at night.', '', '- `npm test` runs every test.', ''].join('\n'),
       'repo/.claude/commands/contrast-pass.md': contrastPassCommand(),
+      'repo/docs/colours.md': COLOURS_DOC,
+    },
+  };
+}
+
+/**
+ * The recurring-serial case: this session ran /contrast-pass on the three screens a change of
+ * the palette reached, one after another, and five earlier sessions of the month ran it on all
+ * ten after larger changes. Fresh agents would save little in this run, whose context grows only
+ * from 26k to about 80k tokens, but most of each earlier run: the command's runs carried far more
+ * than this one, which only the sessions opened by the same command show. As in serial-units, no
+ * screen needs anything from another and nothing else can be saved. The earlier runs' files are
+ * cut short, since only their cost and their command are read.
+ */
+function recurringSerial() {
+  const sid = 'b8e2c4d6-9999-4ddd-8fff-0000000000b8';
+  const earlier = (k) => `b8e2c4d6-9999-4ddd-8fff-00000000010${k}`;
+  const starts = ['2026-11-03T08:30:00.000Z', '2026-11-09T14:10:00.000Z', '2026-11-14T09:05:00.000Z', '2026-11-19T16:40:00.000Z', '2026-11-24T10:20:00.000Z'];
+  return {
+    sessionId: sid,
+    files: {
+      ...Object.fromEntries(starts.map((at, k) => [`transcripts/${earlier(k + 1)}.jsonl`, contrastPassRun(earlier(k + 1), at, k % 3, 12, { scoped: true })])),
+      [`transcripts/${sid}.jsonl`]: contrastPassRun(sid, '2026-11-28T09:00:00.000Z', 0, 110, { scoped: true, only: ['trails', 'huts', 'search'] }),
+      'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, read on a phone in full sun and at night.', '', '- `npm test` runs every test.', ''].join('\n'),
+      'repo/.claude/commands/contrast-pass.md': contrastPassCommand({ scoped: true }),
       'repo/docs/colours.md': COLOURS_DOC,
     },
   };
@@ -3263,6 +3308,7 @@ export function buildCases() {
     ['recorded-fix', recordedFix()],
     ['stopped-runs', stoppedRuns()],
     ['serial-units', serialUnits()],
+    ['recurring-serial', recurringSerial()],
     ['linked-units', linkedUnits()],
     ['hidden-model-calls', hiddenModelCalls()],
     ['oversized-brief', oversizedBrief()],
