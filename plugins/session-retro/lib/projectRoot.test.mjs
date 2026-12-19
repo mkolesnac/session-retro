@@ -4,8 +4,8 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
 
-import { addWorktree, cleanup, makeRepo, tempDir } from '../tests/helpers.mjs';
-import { claudeConfigDir, isTranscriptDirOf, mainTree, projectContext, projectRoot, projectsDir, projectSlug, transcriptDirs, userStateDir } from './projectRoot.mjs';
+import { addWorktree, cleanup, git, makeRepo, tempDir } from '../tests/helpers.mjs';
+import { claudeConfigDir, isTranscriptDirOf, knownWorktrees, mainTree, outsideWorktreeSlugs, projectContext, projectRoot, projectsDir, projectSlug, rememberWorktree, transcriptDirs, userStateDir } from './projectRoot.mjs';
 
 afterAll(cleanup);
 
@@ -61,6 +61,36 @@ describe('the project slug and the transcript folders', () => {
     for (const name of [slug, `${slug}--claude-worktrees-a`, `${slug}--claude-worktrees-b`, `${slug}-extra`, '-Users-ann-repos-other']) mkdirSync(join(root, name));
     expect(transcriptDirs(slug, root)).toEqual([join(root, slug), join(root, `${slug}--claude-worktrees-a`), join(root, `${slug}--claude-worktrees-b`)]);
     expect(transcriptDirs(slug, join(root, 'missing'))).toEqual([]);
+  });
+
+  test('transcriptDirs also lists the folders of the other slugs it is given: worktrees with folders of their own', () => {
+    const root = tempDir('sr-projects-');
+    const slug = '-Users-ann-repos-notes';
+    const wt = '-Users-ann-repos-notes-feature';
+    for (const name of [slug, wt, `${wt}--claude-worktrees-a`, '-Users-ann-repos-other']) mkdirSync(join(root, name));
+    expect(transcriptDirs(slug, root, [wt])).toEqual([join(root, slug), join(root, wt), join(root, `${wt}--claude-worktrees-a`)]);
+  });
+
+  test('every worktree but the main tree has a slug of its own, one under .claude/worktrees too, which the main tree\'s slug and -- already cover', () => {
+    expect(outsideWorktreeSlugs('/r/notes', ['/r/notes', '/r/notes-feature', '/r/notes/wt/fix', '/r/notes/.claude/worktrees/a'])).toEqual(['-r-notes-feature', '-r-notes-wt-fix', '-r-notes--claude-worktrees-a']);
+  });
+
+  test('a session in a worktree beside the main tree finds its folder, and still does once the worktree is removed, when the watcher kept it', () => {
+    const repo = makeRepo();
+    const wt = addWorktree(repo, 'feature-x');
+    const projects = tempDir('sr-projects-');
+    for (const p of [repo, wt]) mkdirSync(join(projects, projectSlug(p)));
+    const env = { SESSION_RETRO_PROJECTS_DIR: projects, HOME: tempDir('sr-home-') };
+    const ctx = projectContext(wt, env);
+    expect(ctx.transcriptDirs).toEqual([join(projects, projectSlug(repo)), join(projects, projectSlug(wt))].sort());
+    rememberWorktree(projectContext(repo, env));
+    expect(knownWorktrees(ctx.userStateDir)).toEqual([]);
+    rememberWorktree(ctx);
+    rememberWorktree(ctx);
+    expect(knownWorktrees(ctx.userStateDir)).toEqual([wt]);
+    git(['worktree', 'remove', '--force', wt], repo);
+    expect(projectContext(repo, env).transcriptDirs).toContain(join(projects, projectSlug(wt)));
+    expect(projectContext(repo, { ...env, HOME: tempDir('sr-home-') }).transcriptDirs).toEqual([join(projects, projectSlug(repo))]);
   });
 
   test('the projects dir is SESSION_RETRO_PROJECTS_DIR, else its EVAL_ copy, else ~/.claude/projects; a relative one is taken from the working directory', () => {

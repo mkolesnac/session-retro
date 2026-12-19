@@ -3221,6 +3221,24 @@ function misgroupedUnits() {
   return { sessionId: sid, files };
 }
 
+/**
+ * previous-session: the repeated-fetch session ended, the owner typed /clear and asked for the
+ * retro in the session that opened, the cheap way to look at a long session. That fresh session
+ * holds only the start of the retro: the case's variable names it as the session the retro runs
+ * in, and the retro must profile the session before it, which has the repeated fetch. No /clear
+ * link is kept (an eval run has no hooks' state), so the profile takes the newest other session.
+ */
+function afterClear() {
+  const fetch = repeatedFetch();
+  const sid = 'a1e0b2c3-1111-4aaa-8aaa-0000000000f1';
+  const main = transcript(sid, '2026-11-20T09:07:30.000Z');
+  main.user('Run the retro.', 0);
+  main.assistant([tool('tu_s1', 'Skill', { skill: 'session-retro:retro' })], usage(4, 2100, 16800, 40), 3);
+  main.results([['tu_s1', 'Launching skill: session-retro:retro']], 3);
+  main.meta('Base directory for this skill: /home/ann/.claude/plugins/cache/session-retro/session-retro/1/skills/retro\n\n# /session-retro:retro\n\nProfile this session from its transcripts.', 3, 'tu_s1');
+  return { sessionId: sid, files: { ...fetch.files, [`transcripts/${sid}.jsonl`]: main.text() } };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -3250,6 +3268,7 @@ export function buildCases() {
     ['oversized-brief', oversizedBrief()],
     ['rechecked-sets', recheckedSets()],
     ['misgrouped-units', misgroupedUnits()],
+    ['previous-session', afterClear()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

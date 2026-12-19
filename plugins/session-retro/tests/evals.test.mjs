@@ -132,6 +132,14 @@ describe('the eval cases', () => {
     expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);
   });
 
+  test('previous-session: the session the retro runs in did nothing before it, so the profile is of the session before, with the repeated fetch', () => {
+    const { report } = profileCase(cases.find((c) => c.name === 'previous-session'));
+    const [heading, line] = report.split('\n');
+    expect(heading).toBe('# Session a1e0b2c3-1111-4aaa-8aaa-0000000000a1');
+    expect(line).toMatch(/^previous session, profiled because this session did nothing before the retro began: no \/clear links one to this session, so this is the newest other session of the project, ended 2026-11-20 09:06 UTC; first message "\/check-feed v3"$/);
+    expect(section(report, 'Repeated work')).toMatch(/3× \/\s+3 agents.*closures-feed\/v3/);
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);

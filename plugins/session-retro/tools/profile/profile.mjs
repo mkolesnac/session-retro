@@ -8,9 +8,11 @@
  * user said along the way, which is where a mistake that reached them shows up.
  *
  * Usage:
- *   session-retro profile [--session <id>] [--top 15] [--history-days 30] [--settings <file>]
+ *   session-retro profile [--session <id> | --previous] [--top 15] [--history-days 30] [--settings <file>]
  *
  *   --session <id>       profile this session of the project instead of the one the command runs in
+ *   --previous           profile the session before the one the command runs in: the one whose
+ *                        `/clear` started it, else the newest other session of the project
  *   --top <n>            rows per section (default 15)
  *   --history-days <n>   days of other sessions the script-history pass reads (default 30)
  *   --settings <file>    read this settings file instead of <main tree>/session-retro.json
@@ -18,6 +20,13 @@
  * The session is the one `--session` names: an earlier session of the project, such as one
  * the session watcher left a note about. Without the flag it is the one Claude Code names in
  * `CLAUDE_CODE_SESSION_ID`, which every Bash call inherits: the session that invoked it.
+ * With `--previous`, it is the session before that one (`previousLib.mjs`): the one the `/clear`
+ * that started it ended, as the session watcher's hooks recorded it, else the newest other
+ * session of the project that ended before it began. With neither flag, a session that did
+ * nothing before the retro began (the owner typed `/clear` and started the retro, the cheap
+ * way to look at a long session) has nothing to profile, so it is the session before it too.
+ * The report's second line says which, and why, and names the sessions that ended within 15
+ * minutes before a session picked as the newest.
  * `SESSION_RETRO_SESSION_ID` (or `EVAL_SESSION_RETRO_SESSION_ID`, in an eval case) names
  * another one when the flag is absent: a test's or an eval case's fixture session. Run it
  * from the project's directory. The transcript on
@@ -84,11 +93,12 @@
  * written to `<os tmpdir>/session-retro/<session>.json` for drilling in; its path is
  * the report's last line.
  *
- * Exit codes: 0 done, 1 the profile could not be made (no session id, no transcript,
- * an invalid settings file), 2 used wrongly (an unknown flag, a `--session` that is not an id).
+ * Exit codes: 0 done, 1 the profile could not be made (no session id, no transcript, no
+ * session before this one, an invalid settings file), 2 used wrongly (an unknown flag, a
+ * `--session` that is not an id, `--session` with `--previous`).
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 
@@ -98,8 +108,10 @@ import { expandGlob } from '../../lib/glob.mjs';
 import { installedDispatchers } from '../../lib/plugins.mjs';
 import { projectRoots } from '../../lib/projectRoot.mjs';
 import { allTranscripts, readLines, sessionFiles as listSessionFiles, subagentFiles } from '../../lib/transcripts.mjs';
+import { parseClears, previousSession, retroFirst, transcriptSpan } from './previousLib.mjs';
 import {
   briefOverlap,
+  commandLine,
   callKey,
   commitsOf,
   findErrorLoops,
@@ -153,9 +165,11 @@ function parseArgs(argv) {
     if (['--session', '--top', '--history-days', '--settings'].includes(t)) {
       if (argv[i + 1] === undefined) die(`${t} needs a value`, 2);
       a[t.slice(2)] = argv[++i];
-    } else die(`unexpected argument: ${t} (takes --session <id>, --top <n>, --history-days <n>, --settings <file>)`, 2);
+    } else if (t === '--previous') a.previous = true;
+    else die(`unexpected argument: ${t} (takes --session <id> or --previous, --top <n>, --history-days <n>, --settings <file>)`, 2);
   }
   if (a.session !== undefined && !isSessionId(a.session)) die(`--session ${a.session}: not a session id (letters, digits and dashes)`, 2);
+  if (a.session !== undefined && a.previous) die('--session and --previous each name the session to profile: give one', 2);
   return a;
 }
 
@@ -175,6 +189,47 @@ const clip = (s, n) => {
   const t = String(s ?? '').replace(/\s+/g, ' ').trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+
+/** The first and last kilobytes of a file: enough for `transcriptSpan`, whatever its size. */
+function headAndTail(path, size) {
+  const fd = openSync(path, 'r');
+  try {
+    const read = (at, n) => {
+      const buf = Buffer.alloc(n);
+      return buf.toString('utf8', 0, readSync(fd, buf, 0, n, at));
+    };
+    const head = read(0, Math.min(size, 256 * 1024));
+    return { head, tail: size <= 256 * 1024 ? head : read(size - 64 * 1024, 64 * 1024) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The session before `current` (`previousSession`), with the project's sessions by id. */
+function findPrevious(current) {
+  const file = join(project.userStateDir, 'watch', 'clears.jsonl');
+  const clears = existsSync(file) ? parseClears(readFileSync(file, 'utf8')) : [];
+  const sessions = sessionFiles().map((f) => {
+    const { head, tail } = headAndTail(f.path, f.stat.size);
+    const span = transcriptSpan(head, tail);
+    return { id: f.id, ...span, lastAt: span.lastAt ?? f.stat.mtimeMs };
+  });
+  const found = previousSession({ current, clears, sessions });
+  return found && { ...found, sessions: new Map(sessions.map((x) => [x.id, x])) };
+}
+
+/** The report's line on which session came before this one, and why it is the one profiled. */
+function previousLine(p, auto) {
+  const when = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const first = (id) => {
+    const t = p.sessions.get(id)?.firstPrompt;
+    return t ? `first message "${clip(commandLine(t) ?? t, 80)}"` : 'no message';
+  };
+  const head = auto ? 'previous session, profiled because this session did nothing before the retro began' : 'previous session';
+  if (p.how === 'clear') return `${head}: the one the /clear that started this session ended, at ${when(p.at)}; ${first(p.session)}`;
+  const close = p.close.map((id) => `${id} (ended ${when(p.sessions.get(id).lastAt)}, ${first(id)})`);
+  return `${head}: no /clear links one to this session, so this is the newest other session of the project, ended ${when(p.at)}; ${first(p.session)}${close.length ? `. Also ended within 15 minutes before it: ${close.join('; ')}` : ''}`;
+}
 
 function loadSession(sessionId) {
   const session = sessionFiles().find((f) => f.id === sessionId);
@@ -758,8 +813,7 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
 }
 
 const args = parseArgs(process.argv.slice(2));
-const sessionId = sessionToProfile(process.env, args.session ?? null);
-if (!sessionId) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session, or name one with --session <id>');
+if (!args.previous && !sessionToProfile(process.env, args.session ?? null)) die('CLAUDE_CODE_SESSION_ID is not set: run this from inside a Claude Code session, or name one with --session <id>');
 try {
   project = loadConfig({ settingsFile: args.settings ?? null });
 } catch (err) {
@@ -768,6 +822,15 @@ try {
   for (const d of err.details) console.error(`  ${d}`);
   process.exit(err.exitCode);
 }
+const invoking = sessionToProfile(process.env, null);
+/** Whether the invoking session did nothing before the retro, so the one before it is the one to profile. */
+const auto = !args.previous && !args.session && (() => {
+  const own = invoking && sessionFiles().find((f) => f.id === invoking);
+  return Boolean(own) && retroFirst(headAndTail(own.path, own.stat.size).head);
+})();
+const previous = args.previous || auto ? findPrevious(invoking) : null;
+if (args.previous && !previous) die(`no session of the project ended before this one, in ${project.transcriptDirs.join(', ') || 'no transcript folder'}`);
+const sessionId = previous?.session ?? sessionToProfile(process.env, args.session ?? null);
 const top = Math.max(Number(args.top ?? 15) || 15, 1);
 const days = Math.max(Number(args['history-days'] ?? 30) || 30, 1);
 const data = loadSession(sessionId);
@@ -801,9 +864,14 @@ const headingOf = (file, text) => {
   return null;
 };
 const rechecks = findChecksRunAgain(own, { headingOf });
-console.log(report(data, top, scripts, run?.loaded.length ? run : null, known, outside, rechecks));
+const text = report(data, top, scripts, run?.loaded.length ? run : null, known, outside, rechecks);
+if (previous) {
+  const [heading, ...rest] = text.split('\n');
+  console.log([heading, previousLine(previous, auto), ...rest].join('\n'));
+} else console.log(text);
 const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);
-writeFileSync(jsonPath, JSON.stringify({ session: sessionId, agents: data.agents, outside, scripts, rechecks }, null, 1));
+const previousOf = previous && { how: previous.how, at: previous.at, close: previous.close, flag: !auto };
+writeFileSync(jsonPath, JSON.stringify({ session: sessionId, ...(previousOf ? { previous: previousOf } : {}), agents: data.agents, outside, scripts, rechecks }, null, 1));
 console.log(`\nfull profile: ${jsonPath}`);

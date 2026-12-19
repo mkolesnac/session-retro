@@ -5,7 +5,7 @@
  * leaves the profiling to a detached process.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
@@ -156,6 +156,30 @@ describe('session-retro watch', () => {
     const path = join(watchDir, 'notes', `${FETCH}.json`);
     for (let i = 0; i < 100 && !existsSync(path); i++) await new Promise((ok) => setTimeout(ok, 50));
     expect(existsSync(path)).toBe(true);
+  });
+
+  test('a /clear: session-end keeps the session it ended, session-start the one it started, and profile --previous in the new one finds the old one', () => {
+    const { work, watchDir, watch } = project('clean-session');
+    expect(watch(['session-start'], { session_id: 'the-fresh-one', cwd: work, source: 'clear' }).status).toBe(0);
+    expect(watch(['session-end'], { session_id: CLEAN, cwd: work, reason: 'clear' }).status).toBe(0);
+    expect(watch(['session-end'], { session_id: 'another-ended', cwd: work, reason: 'prompt_input_exit' }).status).toBe(0);
+    const clears = readFileSync(join(watchDir, 'clears.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(clears.map(({ event, session }) => [event, session])).toEqual([['start', 'the-fresh-one'], ['end', CLEAN]]);
+    const env = { ...process.env, HOME: join(watchDir, '..', '..', '..', '..'), SESSION_RETRO_PROJECTS_DIR: join(work, '.transcripts'), CLAUDE_CODE_SESSION_ID: 'the-fresh-one' };
+    delete env.EVAL_SESSION_RETRO_SESSION_ID;
+    delete env.SESSION_RETRO_SESSION_ID;
+    const r = spawnSync(BIN, ['profile', '--previous'], { cwd: work, env, encoding: 'utf8' });
+    expect(r.stderr).toBe('');
+    expect(r.stdout.split('\n').slice(0, 2)).toEqual([`# Session ${CLEAN}`, expect.stringMatching(/^previous session: the one the \/clear that started this session ended, at /)]);
+  });
+
+  test('session-start drops the clears too old to link two sessions', () => {
+    const { work, watchDir, watch } = project('clean-session');
+    mkdirSync(watchDir, { recursive: true });
+    writeFileSync(join(watchDir, 'clears.jsonl'), `${JSON.stringify({ event: 'end', session: 'long-ago', at: Date.now() - 15 * 864e5 })}\n${JSON.stringify({ event: 'end', session: 'yesterday', at: Date.now() - 864e5 })}\n`);
+    expect(watch(['session-start'], { session_id: 'x', cwd: work, source: 'startup' }).status).toBe(0);
+    expect(readFileSync(join(watchDir, 'clears.jsonl'), 'utf8')).not.toContain('long-ago');
+    expect(readFileSync(join(watchDir, 'clears.jsonl'), 'utf8')).toContain('yesterday');
   });
 
   test('a cwd that no longer exists (a removed worktree) falls back to the folder above it', () => {

@@ -116,7 +116,10 @@ owns them.
   `misgrouped-units` (each of three checkers reads its set's playbooks in full and cites
   them all, but two sets read the three setup playbooks only for their few scenarios that
   start in a new account, and the third set already reads them: propose moving those
-  scenarios to the third set, keeping every full reading and every check). A
+  scenarios to the third set, keeping every full reading and every check), `previous-session`
+  (the repeated-fetch session ended with `/clear`, and the retro is the first message of the
+  session that opened, which holds nothing else: profile the session before, propose the shared
+  fetch). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run

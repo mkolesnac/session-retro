@@ -12,6 +12,10 @@
  * - the transcript folders are every folder there named by the slug or by the
  *   slug and `--` (a worktree session's folder is `<slug>--claude-worktrees-<name>`).
  *   A folder that merely starts with the slug (`<slug>-other`) is another project;
+ *   a worktree elsewhere (`git worktree add ../app-feature`) has a folder named by its own
+ *   path, so the folders of every worktree `git worktree list` names, and of every one
+ *   the session watcher saw a session in (`worktrees.json` in the user state folder, which keeps
+ *   a removed worktree's), are read too;
  * - project state lives under <main tree>/.session-retro/ (none today), user state
  *   under ~/.cache/session-retro/<slug>/; when CLAUDE_CONFIG_DIR names a configuration
  *   folder other than ~/.claude (a second Claude account, say), its sessions are other
@@ -20,7 +24,7 @@
  *   folder's path by the same rule as the project slug.
  */
 import { execFileSync } from 'node:child_process';
-import { readdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -83,15 +87,60 @@ export function isTranscriptDirOf(name, slug) {
   return name === slug || name.startsWith(`${slug}--`);
 }
 
-/** The absolute paths of the project's transcript folders, sorted. */
-export function transcriptDirs(slug, root = projectsDir()) {
+/**
+ * The absolute paths of the project's transcript folders, sorted: those of the slug, and of
+ * `others`, the slugs of worktrees outside the main tree.
+ */
+export function transcriptDirs(slug, root = projectsDir(), others = []) {
   let names;
   try {
     names = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name);
   } catch {
     return [];
   }
-  return names.filter((n) => isTranscriptDirOf(n, slug)).sort().map((n) => join(root, n));
+  const slugs = [slug, ...others];
+  return names.filter((n) => slugs.some((s) => isTranscriptDirOf(n, s))).sort().map((n) => join(root, n));
+}
+
+const WORKTREES_FILE = 'worktrees.json';
+
+/** The worktrees the session watcher saw a session in (`rememberWorktree`). */
+export function knownWorktrees(stateDir) {
+  try {
+    const list = JSON.parse(readFileSync(join(stateDir, WORKTREES_FILE), 'utf8'));
+    return Array.isArray(list) ? list.filter((p) => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Keeps the worktree `ctx` runs in, when it is not the main tree, so that its sessions'
+ * transcripts are still found once it is removed (`git worktree list` no longer names it then).
+ */
+export function rememberWorktree(ctx) {
+  const root = ctx.projectRoot;
+  if (root === ctx.mainTree) return;
+  const known = knownWorktrees(ctx.userStateDir);
+  if (known.includes(root)) return;
+  mkdirSync(ctx.userStateDir, { recursive: true });
+  writeFileSync(join(ctx.userStateDir, WORKTREES_FILE), `${JSON.stringify([...known, root], null, 1)}\n`);
+}
+
+/**
+ * The slugs of the worktrees other than `main` (`paths`, as git prints them, and their real
+ * paths). One under `.claude/worktrees/` already has the main tree's slug and `--`; one
+ * anywhere else, even under the main tree, has a folder of its own.
+ */
+export function outsideWorktreeSlugs(main, paths) {
+  const slugs = new Set();
+  for (const p of paths) {
+    for (const path of new Set([p, real(p)])) {
+      if (path === main) continue;
+      slugs.add(projectSlug(path));
+    }
+  }
+  return [...slugs];
 }
 
 /**
@@ -129,13 +178,15 @@ export function projectContext(cwd = process.cwd(), env = process.env) {
   const root = projectRoot(cwd);
   const main = mainTree(cwd);
   const slug = projectSlug(main);
+  const state = userStateDir(slug, env, env.HOME || homedir());
+  const others = outsideWorktreeSlugs(main, [...worktreePaths(root), ...knownWorktrees(state)]);
   return {
     projectRoot: root,
     mainTree: main,
     projectSlug: slug,
     settingsPath: join(main, SETTINGS_FILE),
     stateDir: join(main, STATE_DIR),
-    userStateDir: userStateDir(slug, env),
-    transcriptDirs: transcriptDirs(slug, projectsDir(env, cwd)),
+    userStateDir: state,
+    transcriptDirs: transcriptDirs(slug, projectsDir(env, cwd), others),
   };
 }

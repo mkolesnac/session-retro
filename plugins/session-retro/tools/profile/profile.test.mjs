@@ -7,7 +7,7 @@
  * project's slug.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -209,6 +209,53 @@ describe('session-retro profile', () => {
     expect(flagged.out).toContain(`# Session ${EARLIER}`);
   });
 
+  test('--previous profiles the session the /clear that started this one ended, as the watcher recorded it', () => {
+    const own = tempDir('sr-home-');
+    const watch = join(own, '.cache', 'session-retro', slug, 'watch');
+    mkdirSync(watch, { recursive: true });
+    const at = Date.parse('2025-03-04T10:00:20Z');
+    writeFileSync(join(watch, 'clears.jsonl'), `${JSON.stringify({ event: 'start', session: 'just-cleared', at: at + 300 })}\n${JSON.stringify({ event: 'end', session: EARLIER, at })}\n`);
+    const r = profile(['--previous'], { session: 'just-cleared', env: { HOME: own } });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    const [heading, line] = r.out.split('\n');
+    expect(heading).toBe(`# Session ${EARLIER}`);
+    expect(line).toBe('previous session: the one the /clear that started this session ended, at 2025-03-04 10:00 UTC; first message "build the notes export"');
+    expect(JSON.parse(readFileSync(join(tmp, 'session-retro', `${EARLIER}.json`), 'utf8')).previous).toEqual({ how: 'clear', at, close: [], flag: true });
+  });
+
+  test('with neither flag, a session that did nothing before the retro began profiles the session before it', () => {
+    const fresh = '55555555-eeee-4eee-8eee-000000000005';
+    const lines = [
+      { type: 'user', timestamp: '2025-03-04T10:30:00Z', message: { role: 'user', content: '<command-message>session-retro:retro</command-message>\n<command-name>/session-retro:retro</command-name>' } },
+      { type: 'assistant', timestamp: '2025-03-04T10:30:04Z', message: { id: 'm1', model: 'model-large', usage: { input_tokens: 4, cache_creation_input_tokens: 900, cache_read_input_tokens: 15000, output_tokens: 60 }, content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'session-retro config show --json' } }] } },
+    ];
+    const dir = join(projects, slug);
+    writeFileSync(join(dir, `${fresh}.jsonl`), `${lines.map((l) => JSON.stringify(l)).join('\n')}\n`);
+    try {
+      const r = profile([], { session: fresh });
+      expect(r.err).toBe('');
+      const [heading, line] = r.out.split('\n');
+      expect(heading).toBe(`# Session ${MAIN}`);
+      expect(line).toMatch(/^previous session, profiled because this session did nothing before the retro began: no \/clear links one/);
+      // named by --session, or a session that did work first, it is the session itself
+      expect(profile(['--session', fresh]).out.split('\n')[0]).toBe(`# Session ${fresh}`);
+      expect(profile([]).out.split('\n')[1]).not.toMatch(/^previous session/);
+    } finally {
+      rmSync(join(dir, `${fresh}.jsonl`));
+    }
+  });
+
+  test('--previous with no /clear link profiles the newest other session, and names those that ended within 15 minutes before it', () => {
+    const r = profile(['--previous'], { session: 'opened-afresh' });
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    const [heading, line] = r.out.split('\n');
+    expect(heading).toBe(`# Session ${MAIN}`);
+    expect(line).toMatch(/^previous session: no \/clear links one to this session, so this is the newest other session of the project, ended 2025-03-04 10:06 UTC; first message ".+"\. Also ended within 15 minutes before it: /);
+    for (const id of [EARLIER, '33333333-cccc-4ccc-8ccc-000000000003']) expect(line).toContain(`${id} (ended 2025-03-04 10:00 UTC, `);
+  });
+
   test('an invalid settings file exits 1 naming the key; a wrong flag exits 2', () => {
     const bad = join(tempDir('sr-bad-'), 'bad.json');
     spawnSync('sh', ['-c', `printf '{"version":1,"scriptDirs":"scripts"}' > '${bad}'`]);
@@ -218,6 +265,7 @@ describe('session-retro profile', () => {
     expect(profile(['--bogus', 'x']).code).toBe(2);
     expect(profile(['--session', '../x']).code).toBe(2);
     expect(profile(['--session']).code).toBe(2);
+    expect(profile(['--session', EARLIER, '--previous']).code).toBe(2);
     expect(profile(['--top']).code).toBe(2);
     expect(profile(['--settings', join(tmp, 'nope.json')]).code).toBe(1);
   });
@@ -225,6 +273,6 @@ describe('session-retro profile', () => {
   test('--help prints the usage from the header and names the flags', () => {
     const r = spawnSync(BIN, ['profile', '--help'], { encoding: 'utf8' });
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('session-retro profile [--session <id>] [--top 15] [--history-days 30] [--settings <file>]');
+    expect(r.stdout).toContain('session-retro profile [--session <id> | --previous] [--top 15] [--history-days 30] [--settings <file>]');
   });
 });
