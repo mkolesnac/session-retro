@@ -137,6 +137,17 @@ git ls-remote --heads origin <branch>
 A conflict is resolved as in W1, with `origin/main` as the other side. Where the right
 merge is not clear, stop and ask.
 
+`main` takes only rebase merges: GitHub copies the pull request's own commits onto `main`
+and leaves out the merge commit. So where `git merge origin/main` had a conflict to
+resolve, the pull request can no longer merge: rebasing its commits would meet the same
+conflict, and GitHub refuses it. Then abort the merge (`git merge --abort`) and ask the
+owner (`AskUserQuestion`): **A new branch** (recommended: `git switch -c <new branch>`,
+named as the session's instructions allow, then `git rebase origin/main` there, resolving
+the conflict in the commit that causes it, and M2 to M4 on it; the old pull request is
+closed with `gh api -X PATCH repos/<owner>/<repo>/pulls/<number> -f state=closed`), or
+**Rewrite this branch** (`git rebase origin/main`, then M3 with
+`git push --force-with-lease`, the one forced push this command makes).
+
 ### M2: The tests and project content, on the combined text
 
 ```
@@ -161,7 +172,8 @@ git push -u origin <branch>
 
 Where it is refused because `origin` holds commits on this branch that this clone lacks
 (another session's earlier work on the same branch), `git fetch origin <branch>`, then
-`git merge FETCH_HEAD`, and go back to M2. Never force a push.
+`git merge FETCH_HEAD`, and go back to M2. Never force a push, except where the owner chose
+to rewrite this branch in M1.
 
 ### M4: The pull request
 
@@ -184,9 +196,9 @@ gh api "repos/<owner>/<repo>/pulls?head=<owner>:<branch>&state=open"
 - **One:** the push has updated it. Where the new commits change what its body says, write
   the body again in full and `gh api -X PATCH repos/<owner>/<repo>/pulls/<number> -F body=@<file>`.
 
-GitHub merges a pull request that is not a draft once its `test` check passes; a push to it
-runs the check again. This step can run again after more commits, while the pull request is
-open: it updates the same pull request. Once it has merged, new work goes on a new pull
+GitHub merges a pull request that is not a draft once its `test` check passes, by rebasing
+its commits onto `main`; a push to it runs the check again. This step can run again after
+more commits, while the pull request is open: it updates the same pull request. Once it has merged, new work goes on a new pull
 request.
 
 ## Report
