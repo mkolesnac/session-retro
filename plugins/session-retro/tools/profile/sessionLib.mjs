@@ -107,24 +107,48 @@ export function weightedCost(b) {
   return Object.entries(COST_WEIGHTS).reduce((sum, [k, w]) => sum + (b[k] ?? 0) * w, 0);
 }
 
+/** The context one model call sent: every input token, cached or not. */
+const contextOf = (b) => b.input + b.cacheWrite5m + b.cacheWrite1h + b.cacheRead;
+
 /**
- * What a transcript's model calls cost, in input-token equivalents: `profileTranscript`'s
- * `cost` without the rest of its work, for reading many transcripts. Lines that carry no usage
- * are not parsed.
+ * What an agent paid to send again, on each model call, the context it had built since its
+ * first call, priced as a cache read: the sum over its calls of (that call's context minus the
+ * first call's) × the cache-read weight. An agent that starts fresh for each part of its work
+ * would not carry the earlier parts, so this is the most that fresh contexts could save, and
+ * they save it only where the later work did not need the earlier (docs/cost-model.md, "Sizing
+ * long agent runs"). `contexts` are the calls' context sizes, in order.
  */
-export function transcriptCost(lines) {
+export function carriedCost(contexts) {
+  if (!contexts.length) return 0;
+  const start = contexts[0];
+  return contexts.reduce((sum, c) => sum + Math.max(c - start, 0), 0) * COST_WEIGHTS.cacheRead;
+}
+
+/**
+ * What a transcript's model calls cost, in input-token equivalents, and the part of it that
+ * sent again the context built since its first call (`carriedCost`): `profileTranscript`'s
+ * `cost` and `carried` without the rest of its work, for reading many transcripts. Lines that
+ * carry no usage are not parsed.
+ */
+export function transcriptUsage(lines) {
   const seen = new Set();
   let cost = 0;
+  const contexts = [];
   for (const line of lines) {
     if (typeof line === 'string' && !line.includes('"usage"')) continue;
     const o = typeof line === 'string' ? parseLine(line) : line;
     const m = o?.type === 'assistant' ? o.message : null;
     if (!m?.id || !m.usage || seen.has(m.id)) continue;
     seen.add(m.id);
-    cost += weightedCost(usageBuckets(m.usage));
+    const b = usageBuckets(m.usage);
+    cost += weightedCost(b);
+    contexts.push(contextOf(b));
   }
-  return cost;
+  return { cost, carried: carriedCost(contexts) };
 }
+
+/** What a transcript's model calls cost, in input-token equivalents (`transcriptUsage`). */
+export const transcriptCost = (lines) => transcriptUsage(lines).cost;
 
 function addBuckets(into, b) {
   for (const k of Object.keys(COST_WEIGHTS)) into[k] = (into[k] ?? 0) + (b[k] ?? 0);
@@ -144,6 +168,7 @@ export function profileTranscript(lines) {
   let turns = 0;
   let maxContext = 0;
   let contextSum = 0;
+  const contexts = [];
   const models = new Set();
   const calls = new Map(); // tool_use id → call
   let firstTs = null;
@@ -201,8 +226,9 @@ export function profileTranscript(lines) {
         const b = usageBuckets(m.usage);
         addBuckets(usage, b);
         turns++;
-        const ctx = b.input + b.cacheWrite5m + b.cacheWrite1h + b.cacheRead;
+        const ctx = contextOf(b);
         contextSum += ctx;
+        contexts.push(ctx);
         if (ctx > maxContext) maxContext = ctx;
         const turn = { at: Number.isFinite(ts) ? ts : null, requestAt: lastInputTs ?? (Number.isFinite(ts) ? ts : null), cacheWrite5m: b.cacheWrite5m, cacheWrite1h: b.cacheWrite1h, context: ctx, cost: weightedCost(b), tools: [], calls: [], after: pendingAfter };
         turnLog.push(turn);
@@ -306,6 +332,7 @@ export function profileTranscript(lines) {
     turns,
     maxContext,
     meanContext: turns ? Math.round(contextSum / turns) : 0,
+    carried: Math.round(carriedCost(contexts)),
     models: [...models],
     calls: [...calls.values()],
     wallMs: firstTs !== null && lastTs !== null ? lastTs - firstTs : 0,

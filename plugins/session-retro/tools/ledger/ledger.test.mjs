@@ -50,7 +50,8 @@ function project(entries) {
 }
 
 const ENTRIES = [
-  ...[100e3, 110e3, 90e3, 100e3, 60e3, 50e3].map((c, i) => entry('/check-feed', 20 - i, c)),
+  // The last two lines record what was carried, the first four were written before the ledger kept it.
+  ...[100e3, 110e3, 90e3, 100e3, 60e3, 50e3].map((c, i) => entry('/check-feed', 20 - i, c, i > 3 ? { carried: c * 0.4 } : {})),
   entry('/trail-summary', 3, 40e3, { signals: [{ kind: 'repeated-fetch', text: 'x' }] }),
   entry(null, 2, 500e3),
 ];
@@ -69,7 +70,7 @@ describe('session-retro ledger', () => {
     expect(r.stdout).toContain('# Session ledger: 8 session(s)');
     const lines = r.stdout.split('\n');
     const feed = lines.find((l) => l.endsWith('/check-feed'));
-    expect(feed).toMatch(/^\s+6\s+95k\s+20m\s+10m\s+-48%\s+0%/);
+    expect(feed).toMatch(/^\s+6\s+95k\s+20m\s+10m\s+40%\s+-48%\s+0%/);
     expect(lines.find((l) => l.endsWith('/trail-summary'))).toMatch(/^\s+1\s+40k .* - /);
     expect(lines.at(-2)).toContain('(opened by a plain message)');
   });
@@ -78,7 +79,7 @@ describe('session-retro ledger', () => {
     const r = project(ENTRIES)(['--command', 'trail-summary']);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('# /trail-summary: 1 session(s), oldest first');
-    expect(r.stdout).toMatch(/40k\s+20m\s+10m\s+9k\s+repeated-fetch\s+-\s+s-\/trail-summary-3\s+-$/m);
+    expect(r.stdout).toMatch(/40k\s+-\s+20m\s+10m\s+9k\s+repeated-fetch\s+-\s+s-\/trail-summary-3\s+-$/m);
     expect(project(ENTRIES)(['--command', 'none']).stdout).toContain('(opened by a plain message): 1 session(s)');
   });
 

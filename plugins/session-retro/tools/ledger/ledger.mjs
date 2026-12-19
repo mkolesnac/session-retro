@@ -72,6 +72,7 @@ const fmtDur = (ms) => {
   const m = Math.round(s / 60);
   return m < 90 ? `${m}m` : `${(m / 60).toFixed(1)}h`;
 };
+const fmtShare = (r) => (r === null || r === undefined ? '-' : `${Math.round(r * 100)}%`);
 const fmtPct = (r) => (r === null || r === undefined ? '-' : `${r > 0 ? '+' : ''}${Math.round(r * 100)}%`);
 const day = (iso) => iso.slice(0, 10);
 
@@ -156,13 +157,14 @@ if (opts.command !== undefined) {
   } else {
     console.log(`# ${opts.command ?? PLAIN}: ${sessions.length} session(s), oldest first`);
     if (sessions.length) {
+      console.log('carried = the part of the cost that sent again the context each agent had built since its first call (- for a line written before the ledger kept it)');
       console.log('commits = git commits made during the run of the command; stopped = the call you stopped, how far into the run (- for a line written before the ledger kept them)');
-      console.log('ended       cost    active  wait    instructions  signals  commits  session  stopped');
+      console.log('ended       cost    carried  active  wait    instructions  signals  commits  session  stopped');
       for (const e of sessions) {
         const signals = [...new Set(e.signals.map((s) => s.kind))].join(',') || '-';
         const stopped = !('stop' in e) ? '-' : e.stop ? `at +${fmtDur(e.stop.afterMs ?? 0)}: ${e.stop.tool ?? 'a reply'}${e.stop.question ? ` "${e.stop.question.length > 70 ? `${e.stop.question.slice(0, 69)}…` : e.stop.question}"` : ''}` : 'not stopped';
         console.log(
-          `${day(e.endedAt)}  ${fmtK(e.cost).padStart(6)}  ${fmtDur(e.activeMs).padStart(6)}  ${fmtDur(e.userWaitMs).padStart(6)}  ${fmtK(e.instructionChars).padStart(12)}  ${signals.padEnd(7)}  ${String(e.commits ?? '-').padStart(7)}  ${e.session}  ${stopped}`,
+          `${day(e.endedAt)}  ${fmtK(e.cost).padStart(6)}  ${(Number.isFinite(e.carried) ? fmtK(e.carried) : '-').padStart(7)}  ${fmtDur(e.activeMs).padStart(6)}  ${fmtDur(e.userWaitMs).padStart(6)}  ${fmtK(e.instructionChars).padStart(12)}  ${signals.padEnd(7)}  ${String(e.commits ?? '-').padStart(7)}  ${e.session}  ${stopped}`,
         );
       }
     }
@@ -194,12 +196,13 @@ if (!entries.length) {
 }
 console.log(`# Session ledger: ${entries.length} session(s), ${day(entries[0].endedAt)} to ${day(entries.at(-1).endedAt)}`);
 console.log('Sessions grouped by the slash command that opened them, most costly in total first. Cost in input-token');
-console.log('equivalents; active = wall time minus waiting on you; change = median of the latest third of sessions against the earliest.');
+console.log('equivalents; active = wall time minus waiting on you; carried = the share of the cost that sent again the context');
+console.log('each agent had built since its first call; change = median of the latest third of sessions against the earliest.');
 console.log('');
-console.log('sessions  med.cost  med.active  med.wait  change cost  change active  first       last        command');
+console.log('sessions  med.cost  med.active  med.wait  carried  change cost  change active  first       last        command');
 for (const c of commands) {
   console.log(
-    `${String(c.sessions).padStart(8)}  ${fmtK(c.medianCost).padStart(8)}  ${fmtDur(c.medianActiveMs).padStart(10)}  ${fmtDur(c.medianWaitMs).padStart(8)}  ` +
+    `${String(c.sessions).padStart(8)}  ${fmtK(c.medianCost).padStart(8)}  ${fmtDur(c.medianActiveMs).padStart(10)}  ${fmtDur(c.medianWaitMs).padStart(8)}  ${fmtShare(c.carriedShare).padStart(7)}  ` +
       `${fmtPct(c.trend?.cost).padStart(11)}  ${fmtPct(c.trend?.active).padStart(13)}  ${day(c.first)}  ${day(c.last)}  ${c.command ?? PLAIN}`,
   );
 }

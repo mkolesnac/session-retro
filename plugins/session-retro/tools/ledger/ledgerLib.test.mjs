@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { backfillCandidates, byCommand, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, reportable, since, splitAt, trend, withEntry } from './ledgerLib.mjs';
+import { backfillCandidates, byCommand, carriedShare, entryFor, isDay, ledgerLine, ledgerPath, median, migratedLedger, parseLedger, reportable, since, splitAt, trend, withEntry } from './ledgerLib.mjs';
 
 const T0 = Date.parse('2025-03-04T10:00:00Z');
 const min = 60e3;
@@ -45,6 +45,7 @@ describe('entryFor', () => {
       userWaitMs: 8 * min,
       activeMs: 22 * min,
       cost: 1500,
+      carried: 0,
       turns: 15,
       subagents: 1,
       models: ['model-large', 'model-small'],
@@ -224,6 +225,12 @@ describe('byCommand', () => {
     expect(w.map((x) => x.command)).toEqual(['/check-feed', '/trail-summary', null]);
     expect(w[0]).toMatchObject({ sessions: 2, totalCost: 400, medianCost: 200, first: entries[0].endedAt, last: entries[3].endedAt, trend: null });
     expect(w[1]).toMatchObject({ sessions: 3, medianCost: 60, medianActiveMs: 10 * min, medianWaitMs: min });
+  });
+  it('gives the share of the cost that was carried, over the lines that record it', () => {
+    expect(byCommand(entries)[0].carriedShare).toBeNull();
+    const kept = [run('/check-feed', 1, 100), { ...run('/check-feed', 2, 300), carried: 120 }, { ...run('/check-feed', 3, 100), carried: 40 }];
+    expect(carriedShare(kept)).toBe(0.4);
+    expect(byCommand(kept)[0].carriedShare).toBe(0.4);
   });
   it('leaves out commands with fewer sessions than asked', () => {
     expect(byCommand(entries, { minSessions: 3 }).map((x) => x.command)).toEqual(['/trail-summary']);

@@ -129,7 +129,7 @@ import {
   selectRun,
   sessionToProfile,
   toolTotals,
-  transcriptCost,
+  transcriptUsage,
 } from './sessionLib.mjs';
 import {
   addSkillUse,
@@ -394,6 +394,7 @@ function scriptHistory(days, known) {
       }
       // A main thread's run of the command that opened it, and its cost, from its profile; a subagent's cost alone.
       const main = t.agent === 'main' ? profileTranscript(lines) : null;
+      const spent = main ?? transcriptUsage(lines);
       entry = {
         size: st.size,
         mtimeMs: st.mtimeMs,
@@ -401,7 +402,8 @@ function scriptHistory(days, known) {
         scriptCalls: timed,
         skills,
         failedNames: failed,
-        cost: main ? main.cost : transcriptCost(lines),
+        cost: spent.cost,
+        carried: spent.carried,
         commits,
         ...(main ? { run: runEnd(main) } : {}),
       };
@@ -412,8 +414,9 @@ function scriptHistory(days, known) {
     for (const c of entry.scriptCalls ?? []) if (c.ts >= since) scriptCalls.push({ ...c, session: t.session });
     if (entry.skills) skillUse.push({ session: t.session, ...entry.skills });
     for (const f of entry.failedNames ?? []) failedNames.push({ ...f, session: t.session });
-    const row = sessions.get(t.session) ?? { session: t.session, cost: 0, commits: 0, run: null };
+    const row = sessions.get(t.session) ?? { session: t.session, cost: 0, carried: 0, commits: 0, run: null };
     row.cost += entry.cost ?? 0;
+    row.carried += entry.carried ?? 0;
     if (t.agent === 'main') row.run = entry.run ?? null;
     sessions.set(t.session, row);
     commitTimes.set(t.session, [...(commitTimes.get(t.session) ?? []), ...(entry.commits ?? [])]);
@@ -446,7 +449,7 @@ function committedScripts(known) {
 
 /**
  * `current` is this session's row for the sessions of its command (`commandRuns`), made from its
- * profile: `{ session, cost, commits, run }`.
+ * profile: `{ session, cost, carried, commits, run }`.
  */
 function scriptHistoryReport(sessionIds, days, current) {
   const known = projectKnowledge();
@@ -508,7 +511,7 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
     { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 },
   );
   say(`usage: cache read ${fmtK(u.cacheRead)} · cache write ${fmtK(u.cacheWrite5m + u.cacheWrite1h)} · uncached in ${fmtK(u.input)} · output ${fmtK(u.output)}`);
-  say(`main thread: ${main.turns} turns · mean context ${fmtK(main.meanContext)} · max ${fmtK(main.maxContext)}`);
+  say(`main thread: ${main.turns} turns · mean context ${fmtK(main.meanContext)} · max ${fmtK(main.maxContext)} · carried ${fmtK(main.carried)}`);
 
   const outsideUsd = outside.reduce((n, r) => n + r.usd, 0);
   if (outside.length) say(`not in that cost: $${outsideUsd.toFixed(2)} of model calls that commands made on their own (below)`);
@@ -782,8 +785,9 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   say(`\n## Sessions opened by the same command, last ${scripts.days} days${cr ? ` (${cr.command}: ${cr.sessions.length}, ${fmtK(cr.cost)} together, ${cr.stopped} stopped by the user)` : ''}`);
   if (!cr) say('this session was not opened by a slash command');
   else {
+    say(`carried = the part of the cost that sent again the context each agent had built since its first call: the most fresh contexts could save, where later work did not need the earlier (${fmtK(cr.carried)} of the ${fmtK(cr.cost)})`);
     say("how it ended = the last call or reply the user stopped during the command's run, how far into the run, and what they typed next; commits = git commits made during the run");
-    say('started           cost  commits  how it ended');
+    say('started           cost  carried  commits  how it ended');
     const shown = cr.sessions.length > top ? [...cr.sessions.filter((r) => !r.current).slice(-(top - 1)), cr.sessions.find((r) => r.current)].sort((a, b) => (a.run.at ?? 0) - (b.run.at ?? 0)) : cr.sessions;
     if (shown.length < cr.sessions.length) say(`… ${cr.sessions.length - shown.length} earlier in the JSON profile (scripts.commandRuns)`);
     const when = (ts) => (ts ? new Date(ts).toISOString().slice(0, 16).replace('T', ' ') : '?'.padEnd(16));
@@ -792,7 +796,7 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
       const how = !stop
         ? 'not stopped by the user'
         : `stopped at +${fmtDur(Math.max((stop.ts ?? 0) - (r.run.at ?? stop.ts), 0))}: ${stop.tool ? `${stop.tool}${stop.question ? ` "${clip(stop.question, 90)}"` : ''}` : 'a reply, as it was written'} · then ${next ? (next.command ?? `"${clip(next.text, 70)}"`) : 'the session ended'}`;
-      say(`${when(r.run.at)}  ${fmtK(r.cost).padStart(5)}  ${String(r.commits).padStart(7)}  ${how}  — ${r.current ? 'this session' : r.session}`);
+      say(`${when(r.run.at)}  ${fmtK(r.cost).padStart(5)}  ${(r.carried === undefined ? '-' : fmtK(r.carried)).padStart(7)}  ${String(r.commits).padStart(7)}  ${how}  — ${r.current ? 'this session' : r.session}`);
     }
   }
 
@@ -839,7 +843,7 @@ if (run) run.loaded = run.sessions.filter((id) => id !== sessionId && addRunSess
 // This session's row among its command's sessions, from its own agents (a run's earlier sessions are rows of their own).
 const own = data.agents.filter((a) => !a.session);
 const ended = runEnd(data.agents[0]);
-const current = { session: sessionId, cost: own.reduce((n, a) => n + a.cost, 0), commits: commitsOf(own.flatMap((a) => a.calls), ended?.at ?? -Infinity, ended?.until ?? Infinity), run: ended };
+const current = { session: sessionId, cost: own.reduce((n, a) => n + a.cost, 0), carried: own.reduce((n, a) => n + (a.carried ?? 0), 0), commits: commitsOf(own.flatMap((a) => a.calls), ended?.at ?? -Infinity, ended?.until ?? Infinity), run: ended };
 const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])]), days, current);
 const known = projectKnowledge();
 // The committed tools each Bash call ran, for the session ledger and whoever queries the JSON.

@@ -187,9 +187,9 @@ describe('the eval cases', () => {
     expect(readdirSync(dir).filter((f) => f.endsWith('.jsonl'))).toHaveLength(9);
     const runs = section(report, 'Sessions opened by the same command');
     expect(runs).toMatch(/\(\/trail-card: 3, 312k together, 3 stopped by the user\)/);
-    expect(runs).toMatch(/^2026-11-24 09:00\s+101k\s+0\s+stopped at \+7m: AskUserQuestion "Which layout should the PN-14 card take\? The three renders are linked above\." · then the session ended  — d3a8f1c5-7777-4aaa-8ccc-000000000101$/m);
-    expect(runs).toMatch(/^2026-11-26 19:30\s+110k\s+0\s+stopped at \+7m: AskUserQuestion "Which of the three layouts should be built for the PN-14 card\?" · then "Throw away what you made for the card\."  — d3a8f1c5-7777-4aaa-8ccc-000000000102$/m);
-    expect(runs).toMatch(/^2026-11-28 10:00\s+101k\s+0\s+stopped at \+7m: AskUserQuestion "Which layout should the PN-14 card take\?" · then the session ended  — this session$/m);
+    expect(runs).toMatch(/^2026-11-24 09:00\s+101k\s+7k\s+0\s+stopped at \+7m: AskUserQuestion "Which layout should the PN-14 card take\? The three renders are linked above\." · then the session ended  — d3a8f1c5-7777-4aaa-8ccc-000000000101$/m);
+    expect(runs).toMatch(/^2026-11-26 19:30\s+110k\s+10k\s+0\s+stopped at \+7m: AskUserQuestion "Which of the three layouts should be built for the PN-14 card\?" · then "Throw away what you made for the card\."  — d3a8f1c5-7777-4aaa-8ccc-000000000102$/m);
+    expect(runs).toMatch(/^2026-11-28 10:00\s+101k\s+7k\s+0\s+stopped at \+7m: AskUserQuestion "Which layout should the PN-14 card take\?" · then the session ended  — this session$/m);
     const second = readFileSync(join(dir, 'd3a8f1c5-7777-4aaa-8ccc-000000000102.jsonl'), 'utf8');
     expect(second).toContain('<command-name>/trail-card</command-name>');
     expect(second).toContain('[Request interrupted by user for tool use]');

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   briefOverlap,
+  carriedCost,
   callKey,
   classifyCommand,
   commandLine,
@@ -30,6 +31,7 @@ import {
   selectRun,
   isSessionId,
   sessionToProfile,
+  transcriptUsage,
   usageBuckets,
   weightedCost,
 } from './sessionLib.mjs';
@@ -56,6 +58,23 @@ describe('usageBuckets / weightedCost', () => {
     expect(b.cacheWrite1h).toBe(100);
     expect(b.cacheWrite5m).toBe(0);
     expect(weightedCost(b)).toBe(10 + 200 + 100 + 100);
+  });
+});
+
+describe('carriedCost / transcriptUsage', () => {
+  it('prices the context built since the first call, on every later call, as a cache read', () => {
+    // 10k, then 30k, then 60k: the later calls send 20k and 50k that the first did not.
+    expect(carriedCost([10_000, 30_000, 60_000])).toBe((20_000 + 50_000) * 0.1);
+    expect(carriedCost([])).toBe(0);
+  });
+  it('counts nothing below the start, as after a compaction', () => {
+    expect(carriedCost([40_000, 50_000, 12_000])).toBe(10_000 * 0.1);
+  });
+  it('gives a transcript\'s cost and what it carried, each response once', () => {
+    const call = (id, read) => JSON.stringify({ type: 'assistant', message: { id, usage: { input_tokens: 0, cache_read_input_tokens: read, output_tokens: 0 } } });
+    const r = transcriptUsage([call('m1', 1000), call('m2', 3000), call('m2', 3000), '{"type":"user"}']);
+    expect(r.cost).toBe(400);
+    expect(r.carried).toBe(200);
   });
 });
 
