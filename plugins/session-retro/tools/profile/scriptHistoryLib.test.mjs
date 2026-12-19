@@ -506,7 +506,13 @@ describe('commandRuns', () => {
     expect(r.sessions.map((x) => x.session)).toEqual(['s-1', 's-2', 's-now']);
     expect(r.sessions.map((x) => Boolean(x.current))).toEqual([false, false, true]);
     expect(r.cost).toBe(300);
+    expect(r.carried).toBe(0);
     expect(r.stopped).toBe(2);
+  });
+
+  it('adds up what the sessions of the command carried', () => {
+    const earlier = [{ session: 's-1', cost: 90, carried: 50, commits: 2, run: run('/trail-card', 10) }];
+    expect(commandRuns({ ...current, carried: 60 }, earlier).carried).toBe(110);
   });
 
   it('is this session alone when no other session ran its command, and null when no command opened it', () => {

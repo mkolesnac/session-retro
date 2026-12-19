@@ -105,6 +105,8 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
     userWaitMs,
     activeMs: wallMs - userWaitMs,
     cost: Math.round(sumBy(agents, (a) => a.cost)),
+    // The part of the cost that sent again the context each agent had built since its first call.
+    carried: Math.round(sumBy(agents, (a) => a.carried ?? 0)),
     usage,
     turns: sumBy(agents, (a) => a.turns),
     subagents: agents.filter((a) => a.depth > 0).length,
@@ -158,6 +160,17 @@ export function trend(sessions) {
 }
 
 /**
+ * The share of the sessions' cost that sent again the context their agents had built since
+ * their first call (an entry's `carried`), counted over the sessions whose line records it: null
+ * when none does, as a line written before the ledger kept it does not.
+ */
+export function carriedShare(sessions) {
+  const kept = sessions.filter((e) => Number.isFinite(e.carried));
+  const cost = sumBy(kept, (e) => e.cost);
+  return kept.length && cost > 0 ? sumBy(kept, (e) => e.carried) / cost : null;
+}
+
+/**
  * The ledger's sessions grouped by the slash command that opened them (its arguments aside):
  * each command's sessions, medians and change over time, the most costly in total first.
  * Sessions opened by a plain message are one group, `command: null`, listed last, with no
@@ -181,6 +194,7 @@ export function byCommand(entries, { minSessions = 1 } = {}) {
       medianCost: median(sessions.map((e) => e.cost)),
       medianActiveMs: median(sessions.map((e) => e.activeMs)),
       medianWaitMs: median(sessions.map((e) => e.userWaitMs)),
+      carriedShare: carriedShare(sessions),
       first: sessions[0].endedAt,
       last: sessions.at(-1).endedAt,
       // Sessions opened by a plain message do no one job, so their change says nothing.

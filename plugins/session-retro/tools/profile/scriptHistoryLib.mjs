@@ -884,16 +884,18 @@ export function failedNameHistory(failures, currentSessions = new Set()) {
 /**
  * The sessions opened by the slash command that opened this one, this one among them, oldest
  * first, or null when no command opened this one. `current` and each of `earlier` are
- * `{ session, cost, commits, run }`: `run` as sessionLib's `runEnd` (null for a session no
- * command opened), `commits` the git commits it made. `earlier` holds the other sessions, of any
- * command. Returns `{ command, sessions, cost, stopped }`: the rows, this one marked `current`,
- * what they cost together and how many the person stopped.
+ * `{ session, cost, carried, commits, run }`: `run` as sessionLib's `runEnd` (null for a session
+ * no command opened), `carried` the part of its cost that sent again the context its agents had
+ * built (sessionLib's `carriedCost`), `commits` the git commits it made. `earlier` holds the
+ * other sessions, of any command. Returns `{ command, sessions, cost, carried, stopped }`: the
+ * rows, this one marked `current`, what they cost together, how much of it was carried, and how
+ * many the person stopped.
  */
 export function commandRuns(current, earlier) {
   const command = current?.run?.command;
   if (!command) return null;
   const rows = [...earlier.filter((s) => s.session !== current.session && s.run?.command === command), { ...current, current: true }].sort((a, b) => (a.run.at ?? 0) - (b.run.at ?? 0));
-  return { command, sessions: rows, cost: rows.reduce((n, r) => n + (r.cost ?? 0), 0), stopped: rows.filter((r) => r.run.stop).length };
+  return { command, sessions: rows, cost: rows.reduce((n, r) => n + (r.cost ?? 0), 0), carried: rows.reduce((n, r) => n + (r.carried ?? 0), 0), stopped: rows.filter((r) => r.run.stop).length };
 }
 
 // ── The cache of what each transcript wrote ──────────────────────────────────
@@ -902,9 +904,10 @@ export function commandRuns(current, earlier) {
  * Bump when the cached entries change shape. 4: each entry holds its failed names
  * (`failedNames`). 5: its cost, when each of its commits was made (`commits`), and a main
  * thread's `run` (sessionLib's `runEnd`). 6: its failed names leave out a chained call whose
- * error is about another command (`errorNamesCall`).
+ * error is about another command (`errorNamesCall`). 7: the part of its cost that sent again
+ * the context it had built (`carried`).
  */
-export const CACHE_FORMAT = 6;
+export const CACHE_FORMAT = 7;
 
 /**
  * The key a cache of per-transcript results is valid for: the fingerprint code
