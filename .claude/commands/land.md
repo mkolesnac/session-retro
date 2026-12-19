@@ -6,7 +6,8 @@ argument-hint: "[commit message for uncommitted work]"
 # Land
 
 Work reaches `main` only through a pull request: a session pushes the one branch it works
-on, never `main`, and the owner merges (`CLAUDE.md` → "Parallel sessions"). This command
+on, never `main`, and GitHub merges the pull request by itself once its `test` check passes
+(`CLAUDE.md` → "Parallel sessions"). This command
 does one of two things, by where it is run:
 
 - **In a git worktree** (a lane of `/implement`): it brings the worktree's branch onto the
@@ -14,7 +15,7 @@ does one of two things, by where it is run:
   the worktree. Nothing is pushed.
 - **In the main tree**: it brings the session's branch up to date with `main` on `origin`,
   checks the combined text, pushes the branch and opens its pull request, or updates the
-  one already open. It never merges.
+  one already open. It never merges: GitHub does, once the `test` check passes.
 
 ## Step 0: Where this is
 
@@ -178,11 +179,15 @@ gh api "repos/<owner>/<repo>/pulls?head=<owner>:<branch>&state=open"
   instructions require of a pull request. The title is one sentence for the whole change,
   in the plugin's terms. Then
   `gh api repos/<owner>/<repo>/pulls -f title=<title> -f head=<branch> -f base=main -F body=@<file>`.
+  Where the owner asked to read the change before it merges, add `-F draft=true`: a draft
+  does not merge until the owner marks it ready.
 - **One:** the push has updated it. Where the new commits change what its body says, write
   the body again in full and `gh api -X PATCH repos/<owner>/<repo>/pulls/<number> -F body=@<file>`.
 
-The merge is the owner's. This step can run again after more commits: it updates the same
-pull request.
+GitHub merges a pull request that is not a draft once its `test` check passes; a push to it
+runs the check again. This step can run again after more commits, while the pull request is
+open: it updates the same pull request. Once it has merged, new work goes on a new pull
+request.
 
 ## Report
 

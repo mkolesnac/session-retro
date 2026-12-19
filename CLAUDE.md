@@ -142,7 +142,8 @@ owns them.
   file is written by `setup`, never by hand.
 - **Parallel sessions.** The plugin is developed in cloud sessions. Each works in a clone
   of its own, on a branch of its own, and pushes only that branch: work reaches `main`
-  through a pull request, which the owner merges, never by a push to `main`. `/commit`
+  through a pull request, never by a push to `main`, and GitHub merges the pull request by
+  itself once its `test` check passes (a draft waits until it is marked ready). `/commit`
   commits on the session's branch; `/land` in the main tree brings the branch up to date
   with `origin/main`, runs the tests on the combined text, pushes it and
   opens or updates its pull request. Within one session, `/implement` builds a session's

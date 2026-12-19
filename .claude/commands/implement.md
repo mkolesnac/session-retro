@@ -6,7 +6,8 @@ argument-hint: "[item numbers from this session, or a description of the change]
 # Implement
 
 This command builds changes to the plugin, lands them on the session's branch and brings
-that branch to `main` as one pull request, which the owner merges. The owner answers
+that branch to `main` as one pull request, which GitHub merges once its `test` check passes.
+The owner answers
 questions and approves once, at the checkpoint (step 3), and types nothing else.
 `$ARGUMENTS` says what to build:
 
@@ -20,7 +21,7 @@ the same file share a lane, an item goes after the item it builds on, every othe
 a lane of its own. This session builds the largest lane; agents build the others, each in a
 worktree of its own; the lanes land on the session's branch one at a time, through `/land`,
 which tests each on the combined text; then `/land` in the main tree pushes the branch and
-opens its pull request (`CLAUDE.md` → "Parallel sessions"). Nothing is merged here.
+opens its pull request (`CLAUDE.md` → "Parallel sessions"). Nothing is merged by hand.
 
 ## Step 0: A clean start
 
@@ -193,8 +194,8 @@ test) is reported with the lanes already on the session's branch.
 The pull request, by its link, first. Then a short table: each lane, its items, who built
 it, its commits on the session's branch. Then the items
 held back as waiting, each with what it waits on and the `/implement` that builds it once
-that is in; and anything an agent found that the brief did not foresee. The merge is the
-owner's.
+that is in; and anything an agent found that the brief did not foresee. GitHub merges the
+pull request once its `test` check passes.
 
 Then the follow-ups: this session's, those of every commit and landing in the run, and
 whatever the agents found that would be done next, judged here, together, by `/commit`'s
