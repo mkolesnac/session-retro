@@ -3,14 +3,18 @@
  * tracked in this repository — no file, no file name, no commit message — names a
  * project the plugin serves, its domain or its paths.
  *
- * The words are the maintainer's and are kept outside the repository, in a file named
- * by the SESSION_RETRO_FORBIDDEN_TERMS environment variable: one term per line,
- * matched case-sensitively as written, or /pattern/flags for a regular expression;
- * blank lines and lines starting with # are ignored. Without the variable the
- * repository checks are skipped and say so; with it set to a file that does not exist
- * they fail. A maintainer's clone sets it in its pre-push hook, so nothing is pushed
- * unchecked. Words that are generic in English but were a served project's subject are
- * checked by the reviewing session, not here.
+ * The words are the maintainer's and are kept outside the repository: in a file named
+ * by the SESSION_RETRO_FORBIDDEN_TERMS environment variable, or in the value of
+ * SESSION_RETRO_FORBIDDEN_TERMS_LIST (the words themselves, which a cloud environment
+ * can hold where it holds no file). In a file, one term per line; in the list, one term
+ * per line or terms separated by ";". Each is matched case-sensitively as written, or is
+ * /pattern/flags for a regular expression; blank lines and lines starting with # are
+ * ignored. The file wins where both are set. Without either the repository checks are
+ * skipped and say so, unless SESSION_RETRO_LEAK_CHECK is "required" (`npm run
+ * leak-check`), where they fail; with the file variable naming a file that does not
+ * exist they fail. The push gate (`/land`) runs `npm run leak-check`, so nothing is
+ * pushed unchecked. Words that are generic in English but were a served project's
+ * subject are checked by the reviewing session, not here.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -21,6 +25,8 @@ import { describe, expect, test } from 'vitest';
 import { PLUGIN_ROOT } from './helpers.mjs';
 
 const TERMS_FILE = process.env.SESSION_RETRO_FORBIDDEN_TERMS || null;
+const TERMS_LIST = process.env.SESSION_RETRO_FORBIDDEN_TERMS_LIST || null;
+const REQUIRED = process.env.SESSION_RETRO_LEAK_CHECK === 'required';
 
 /** The terms file's text as [label, regex] pairs. */
 export function parseTerms(text) {
@@ -44,7 +50,17 @@ export function findForbidden(text, terms) {
   return hits;
 }
 
+/** The list variable's value as a terms file's text: ";" separates terms as a line break does. */
+export function listToTermsText(value) {
+  return value.split(/\r?\n|;/).join('\n');
+}
+
 function loadTerms() {
+  if (!TERMS_FILE) {
+    const terms = parseTerms(listToTermsText(TERMS_LIST));
+    if (!terms.length) throw new Error('SESSION_RETRO_FORBIDDEN_TERMS_LIST holds no term');
+    return terms;
+  }
   if (!existsSync(TERMS_FILE)) throw new Error(`SESSION_RETRO_FORBIDDEN_TERMS names ${TERMS_FILE}, which does not exist`);
   const terms = parseTerms(readFileSync(TERMS_FILE, 'utf8'));
   if (!terms.length) throw new Error(`${TERMS_FILE} holds no term`);
@@ -96,8 +112,19 @@ describe('no project content in the repository', () => {
     expect(findForbidden('a notes app for hikers; sha512-abcXQZxyz; Ærøskøbing', SAMPLE)).toEqual([]);
   });
 
-  if (!TERMS_FILE) {
-    test.skip('tracked files and commit messages (set SESSION_RETRO_FORBIDDEN_TERMS to run)', () => {});
+  test('the list variable separates terms by line breaks and by ";"', () => {
+    const terms = parseTerms(listToTermsText('Acme Widgets;/\\bXQZ\\b/\npath/to.thing; ;# a comment'));
+    expect(terms.map(([label]) => label)).toEqual(['Acme Widgets', '/\\bXQZ\\b/', 'path/to.thing']);
+  });
+
+  if (!TERMS_FILE && !TERMS_LIST) {
+    if (REQUIRED) {
+      test('the word list is set (SESSION_RETRO_FORBIDDEN_TERMS or SESSION_RETRO_FORBIDDEN_TERMS_LIST)', () => {
+        throw new Error('the leak check is required, and neither SESSION_RETRO_FORBIDDEN_TERMS nor SESSION_RETRO_FORBIDDEN_TERMS_LIST is set');
+      });
+    } else {
+      test.skip('tracked files and commit messages (set SESSION_RETRO_FORBIDDEN_TERMS or SESSION_RETRO_FORBIDDEN_TERMS_LIST to run)', () => {});
+    }
     return;
   }
 

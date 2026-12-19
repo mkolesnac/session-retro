@@ -1,11 +1,12 @@
 ---
-description: Build a change to the plugin and land it on main. The change is what this session proposed and the owner agreed to, or a change described in the arguments, which it plans first. The items are sorted into lanes by fixed rules, approved once at a checkpoint, built side by side (this session one lane, agents the rest, each in a worktree) and landed one at a time
+description: Build a change to the plugin and bring it to main as one pull request. The change is what this session proposed and the owner agreed to, or a change described in the arguments, which it plans first. The items are sorted into lanes by fixed rules, approved once at a checkpoint, built side by side (this session one lane, agents the rest, each in a worktree), landed on the session's branch one at a time, and pushed as one pull request
 argument-hint: "[item numbers from this session, or a description of the change]"
 ---
 
 # Implement
 
-This command builds changes to the plugin and lands them on `main`. The owner answers
+This command builds changes to the plugin, lands them on the session's branch and brings
+that branch to `main` as one pull request, which the owner merges. The owner answers
 questions and approves once, at the checkpoint (step 3), and types nothing else.
 `$ARGUMENTS` says what to build:
 
@@ -17,22 +18,31 @@ questions and approves once, at the checkpoint (step 3), and types nothing else.
 What runs side by side is decided by `tests/lanes.mjs`, not by judgement: items that change
 the same file share a lane, an item goes after the item it builds on, every other item gets
 a lane of its own. This session builds the largest lane; agents build the others, each in a
-worktree of its own; the lanes land one at a time, through `/land`, which checks each on the
-text that reaches `main` (`CLAUDE.md` → "Parallel sessions"). This command never pushes.
+worktree of its own; the lanes land on the session's branch one at a time, through `/land`,
+which checks each on the combined text; then `/land` in the main tree pushes the branch and
+opens its pull request (`CLAUDE.md` → "Parallel sessions"). Nothing is merged here.
 
 ## Step 0: A clean start
 
 The agents' worktrees branch from this session's current commit
-(`.claude/settings.json` → `worktree.baseRef`), which must be `main` itself. Check:
+(`.claude/settings.json` → `worktree.baseRef`), on the session's branch. Check:
 
 ```
+git rev-parse --git-dir --git-common-dir --abbrev-ref HEAD
 git status --porcelain
-git log --oneline main..HEAD
 ```
 
-If either lists anything, this session holds work not yet on `main`: ask the owner whether
-to land it first (`/land` from a worktree, `/commit` in the main tree; Skill tool), and go
-on once it is on `main`. `/land` leaves the session in the main tree.
+- **In a worktree** (the first two differ): land it first (`/land`, Skill tool), which
+  leaves the session in the main tree.
+- **On `main`:** switch to the branch the session was given to work on
+  (`git switch -c <branch>`; a cloud session's instructions name it). Nothing is built on
+  `main`.
+- **Uncommitted changes:** ask the owner whether they belong to this change, and commit
+  them first (`/commit`, Skill tool) or leave them out of the build.
+
+Commits already on the session's branch are where every lane starts, and go into the same
+pull request. Note the session's branch and its commit (`git rev-parse HEAD`): the briefs
+name them.
 
 ## Step 1: The items
 
@@ -102,8 +112,8 @@ so there is no "as discussed", and every reason is restated.
 You are building one lane of changes to the session-retro plugin, in the git worktree you
 were started in. Never leave it, and never touch the main tree or another worktree.
 
-Before anything: `git log --oneline main..HEAD` must list nothing (your branch starts at
-main); if it lists anything, stop and say so. Run `npm ci` in `plugins/session-retro/`.
+Before anything: `git rev-parse HEAD` must print <the session's commit> (your branch starts
+there); if it prints anything else, stop and say so. Run `npm ci` in `plugins/session-retro/`.
 Read `CLAUDE.md`.
 
 Build the items below in order, one commit per item, each following
@@ -158,25 +168,35 @@ printed. Never two at a time.
    says it is done.
 2. Enter its worktree (`EnterWorktree` with its path; where it refuses the path, stop and
    report the lane's branch and worktree, for the owner to land) and read the lane's diff
-   (`git diff main...HEAD`) against its brief. Whatever falls short of the brief, or goes
+   (`git diff <the session's branch>...HEAD`) against its brief. Whatever falls short of the brief, or goes
    beyond it, is fixed here, in its worktree, as one more commit through `/commit`.
 3. Where the lane changed `README.md`, run `/commit`'s step 4 (the fresh reader) on it: the
    agent could not. Its fixes are one more commit through `/commit`.
 
-**Then `/land`** (Skill tool), in the lane's worktree. It rebases onto `main`, which now
-holds the lanes landed before; runs the tests and the leak check on the combined text;
-fast-forwards `main`; removes the worktree; and leaves this session in the main tree. A
-stop in `/land` stops this command: report what has landed and what has not.
+**Then `/land`** (Skill tool), in the lane's worktree. It rebases onto the session's
+branch, which now holds the lanes landed before; runs the tests and the leak check on the
+combined text; fast-forwards the session's branch; removes the worktree; and leaves this
+session in the main tree. A stop in `/land` stops this command: report what has landed and
+what has not.
 
 After each landing, while this session's own lane is not finished, enter its worktree again
 (`EnterWorktree` with its path) and go on with it. Go on until every lane has landed.
 
-## Step 7: Report
+## Step 7: The pull request
 
-A short table: each lane, its items, who built it, its commits on `main`. Then the items
+With every lane landed, run `/land` (Skill tool) once more, in the main tree. It brings the
+session's branch up to date with `main`, runs the tests and the leak check on the whole
+change, pushes the branch, and opens its pull request or updates the one open. A stop there
+(a conflict, a red test, the leak check without its word list) is reported with the lanes
+already on the session's branch.
+
+## Step 8: Report
+
+The pull request, by its link, first. Then a short table: each lane, its items, who built
+it, its commits on the session's branch. Then the items
 held back as waiting, each with what it waits on and the `/implement` that builds it once
-that is in; anything an agent found that the brief did not foresee; and that `main` is not
-pushed.
+that is in; and anything an agent found that the brief did not foresee. The merge is the
+owner's.
 
 Then the follow-ups: this session's, those of every commit and landing in the run, and
 whatever the agents found that would be done next, judged here, together, by `/commit`'s

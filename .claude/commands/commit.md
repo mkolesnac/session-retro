@@ -6,16 +6,17 @@ argument-hint: "[commit message]"
 # Commit
 
 Commit the work of this session on the branch that is checked out, after the checks
-`CLAUDE.md` asks of every commit. This command never pushes: the pre-push hook guards the
-push. `$ARGUMENTS`, if present, is the commit message.
+`CLAUDE.md` asks of every commit. This command never pushes: `/land` pushes, after the leak
+check has passed on what it pushes. `$ARGUMENTS`, if present, is the commit message.
 
-The leak check is the main tree's hook, `"$(git rev-parse --git-common-dir)/hooks/pre-push"`,
-in the main tree and in a git worktree alike (a worktree is where `git rev-parse --git-dir`
-differs from `git rev-parse --git-common-dir`); below it is called `<hook>`. In a worktree,
-resolve it once and call it by its absolute path, and run git as plain, separate commands:
-an isolated session refuses a chain, a heredoc or a command substitution around a git
-command. A worktree starts without `node_modules`: run `npm ci` in `plugins/session-retro/`
-first if it is missing.
+The leak check is `npm run leak-check` in `plugins/session-retro/`, in the main tree and in
+a git worktree alike (a worktree is where `git rev-parse --git-dir` differs from
+`git rev-parse --git-common-dir`). It reads the maintainer's word list from the environment
+(`SESSION_RETRO_FORBIDDEN_TERMS_LIST`, which the cloud environment sets, or
+`SESSION_RETRO_FORBIDDEN_TERMS`, a file's path) and fails where neither is set. In a
+worktree, run git as plain, separate commands: an isolated session refuses a chain, a
+heredoc or a command substitution around a git command. A fresh clone and a worktree start
+without `node_modules`: run `npm ci` in `plugins/session-retro/` first if it is missing.
 
 ## Step 1: What is being committed
 
@@ -51,13 +52,13 @@ asked before committing past it. Never commit past a red test because it "looks 
 The repository is public. With the files staged, run the maintainer's leak check:
 
 ```
-<hook>
+cd plugins/session-retro && npm run leak-check
 ```
 
-It runs `tests/no-project-content.test.mjs` with the word list it names, over every tracked
-file and every commit message. A hit is removed from the file and the check run again. If
-the hook is not there (a clone without it), say in the report that the leak check did not
-run, and run the test by hand with `SESSION_RETRO_FORBIDDEN_TERMS` set to the word list.
+It runs `tests/no-project-content.test.mjs` with the word list, over every tracked file
+and every commit message. A hit is removed from the file and the check run again. Where it
+fails only because the word list is not set, say in the report that the leak check did not
+run: the commit goes on, and `/land` stops before any push until it runs.
 
 The word list cannot know words that are generic in English but are a served project's
 subject. Read the staged diff (`git diff --cached`) for them: an example, a fixture, a
@@ -90,7 +91,7 @@ The message, unless `$ARGUMENTS` gives one, follows this repository's history
 Pass the message through a file (`git commit -F <file in the scratchpad>`) so its quotes and
 line breaks survive.
 
-Then run `<hook>` again: it now reads the new message. A hit is fixed with
+Then run the leak check again: it now reads the new message. A hit is fixed with
 `git commit --amend`; the commit is not pushed yet.
 
 ## Step 6: The follow-ups

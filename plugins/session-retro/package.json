@@ -8,7 +8,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "test": "vitest run"
+    "test": "vitest run",
+    "leak-check": "SESSION_RETRO_LEAK_CHECK=required vitest run tests/no-project-content.test.mjs"
   },
   "devDependencies": {
     "vitest": "^4"
