@@ -3,7 +3,9 @@
 # `test` runs the plugin's tests on the pull request merged into main. Branch
 # protection on main requires it, so nothing merges while it fails. `auto-merge` turns
 # on GitHub's auto-merge when a pull request from a branch of this repository is
-# opened, reopened or marked ready, so GitHub merges it by itself once `test` passes.
+# opened, reopened or marked ready, so GitHub merges it by itself once `test` passes,
+# by rebasing its commits onto main: the ruleset on main allows only rebase merges and
+# requires a linear history, so a merge commit from the branch is left out.
 # A draft waits until it is marked ready. Turning auto-merge off on the pull request's
 # page holds it, and a later push does not turn it on again. A pull request from a fork
 # gets no write token, so it gets no auto-merge and is merged by hand.
@@ -47,7 +49,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - run: gh pr merge --auto --merge "$PR"
+      - run: gh pr merge --auto --rebase "$PR"
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
