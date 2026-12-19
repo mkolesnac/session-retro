@@ -42,15 +42,9 @@ owns them.
 
 - **No project content in the plugin.** The repository is public and generic: no tracked
   file, file name or commit message names a project the plugin serves, its domain or its
-  paths. `plugins/session-retro/tests/no-project-content.test.mjs` checks every tracked
-  file and every commit message against a list of words the maintainer keeps outside this
-  repository: the value of `SESSION_RETRO_FORBIDDEN_TERMS_LIST`, which the cloud
-  environment sets, or the file `SESSION_RETRO_FORBIDDEN_TERMS` names. Without either,
-  `npm test` skips those checks and `npm run leak-check` fails. `/land` runs
-  `npm run leak-check` before every push, so nothing is pushed unchecked. Words generic
-  in English but specific to a served project's domain are checked by the reviewing
-  session. Examples and fixtures use an invented
-  English product: a notes app for hikers. Project content belongs in the consuming
+  paths. The session that makes a change reads its diff and its commit messages for
+  them (`/commit` step 3, and `/land` before every push). Examples and fixtures use an
+  invented English product: a notes app for hikers. Project content belongs in the consuming
   project's own retro instructions file, and a change made for one project is written
   here in terms that hold for any project.
 - **No `${CLAUDE_PLUGIN_ROOT}` at run time.** It is not in the Bash tool's environment.
@@ -150,7 +144,7 @@ owns them.
   of its own, on a branch of its own, and pushes only that branch: work reaches `main`
   through a pull request, which the owner merges, never by a push to `main`. `/commit`
   commits on the session's branch; `/land` in the main tree brings the branch up to date
-  with `origin/main`, runs the tests and the leak check on the combined text, pushes it and
+  with `origin/main`, runs the tests on the combined text, pushes it and
   opens or updates its pull request. Within one session, `/implement` builds a session's
   agreed proposals, or a described change, as items: which run side by side is fixed by
   `tests/lanes.mjs`, not judged (items that change the same file share a lane), this

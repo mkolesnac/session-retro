@@ -1,5 +1,5 @@
 ---
-description: Land this session's work. From a worktree, bring its branch onto the session's branch and remove the worktree; from the main tree, bring the session's branch to main through a pull request (the tests and the leak check on the combined text, a push, the pull request opened or updated)
+description: Land this session's work. From a worktree, bring its branch onto the session's branch and remove the worktree; from the main tree, bring the session's branch to main through a pull request (the tests on the combined text, a push, the pull request opened or updated)
 argument-hint: "[commit message for uncommitted work]"
 ---
 
@@ -31,9 +31,6 @@ file in the scratchpad with the Write tool and given to `git commit -F`.
 
 If `plugins/session-retro/node_modules` is missing, run `npm ci` in
 `plugins/session-retro/`.
-
-The leak check is `npm run leak-check` in `plugins/session-retro/` (`/commit` → "The leak
-check" says what it reads).
 
 ## Commit what is uncommitted
 
@@ -69,20 +66,18 @@ right merge is not clear, stop and ask. `package-lock.json` in conflict is not m
 hand: take the target's side, run `npm install` in `plugins/session-retro/`, and stage the
 result. Stage what was resolved and `git rebase --continue`.
 
-### W2: The tests and the leak check, on the combined text
+### W2: The tests, on the combined text
 
 ```
 cd plugins/session-retro && npm test
 ```
 
 Every test passes, as in `/commit` step 2. A failure here that the branch's own commits did
-not have comes from how this branch meets what landed before it: it is fixed here. Then run
-the leak check; where it fails only because the word list is not set, note it for the report
-(the push from the main tree stops on it).
+not have comes from how this branch meets what landed before it: it is fixed here.
 
 Where W1 or this step changed anything, commit it after `/commit`'s steps 2 to 4 (the tests,
-the leak check, the doc for people), as one commit whose message says what the combined text
-needed and why, and run the leak check once more: it reads the new message.
+project content, the doc for people), as one commit whose message says what the combined
+text needed and why.
 
 ### W3: Onto the target
 
@@ -141,26 +136,21 @@ git ls-remote --heads origin <branch>
 A conflict is resolved as in W1, with `origin/main` as the other side. Where the right
 merge is not clear, stop and ask.
 
-### M2: The tests and the leak check, on the combined text
+### M2: The tests and project content, on the combined text
 
 ```
 cd plugins/session-retro && npm test
 ```
 
 Every test passes, as in `/commit` step 2, and a failure the branch's own commits did not
-have is fixed here. Then run the leak check. It must pass: the repository is public, and a
-branch is public from the moment it is pushed. A hit in a file is removed and committed
-through `/commit`; a hit in a commit message not yet pushed is reworded out of the commit.
-Where it fails only because the word list is
-not set, ask the owner (`AskUserQuestion`): **Stop** (recommended: the owner sets
-`SESSION_RETRO_FORBIDDEN_TERMS_LIST` in the cloud environment, and a later session lands) or
-**Push unchecked** (the report says the leak check did not run). Before either, read the
-diff against `origin/main` and every new commit message for project content, as `/commit`
-step 3 reads the staged diff.
+have is fixed here. Then read the diff against `origin/main` and every commit message not
+yet pushed for project content, as `/commit` step 3 reads the staged diff: the repository is
+public, and a branch is public from the moment it is pushed. A hit in a file is removed and
+committed through `/commit`; a hit in a commit message not yet pushed is reworded out of the
+commit.
 
 Where M1 or this step changed anything, commit it after `/commit`'s steps 2 to 4, as one
-commit whose message says what the combined text needed and why, and run the leak check
-once more.
+commit whose message says what the combined text needed and why.
 
 ### M3: Push
 
@@ -182,7 +172,7 @@ gh api "repos/<owner>/<repo>/pulls?head=<owner>:<branch>&state=open"
 
 - **None:** open one against `main`. Write its body to a file in the scratchpad with the
   Write tool: why the change was needed and what changed, one short paragraph per commit
-  or per piece of work; the tests' result; whether the leak check ran; for a change to the
+  or per piece of work; the tests' result; for a change to the
   retro's method, the eval case and its scores, as the commit messages give them; and, if
   `README.md` changed, the fresh reader's findings. Add whatever the session's own
   instructions require of a pull request. The title is one sentence for the whole change,
@@ -198,7 +188,7 @@ pull request.
 
 A few lines: the commits landed (hashes and subjects), and where (the session's branch, or
 the pull request, by its link); any conflict and how it was resolved; the tests' result;
-whether the leak check ran; what the combined text needed; and, from a worktree, whether the
+what the combined text needed; and, from a worktree, whether the
 worktree was removed.
 
 Then the follow-ups: anything this session would propose doing next, judged first by

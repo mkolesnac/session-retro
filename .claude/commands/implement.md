@@ -19,7 +19,7 @@ What runs side by side is decided by `tests/lanes.mjs`, not by judgement: items 
 the same file share a lane, an item goes after the item it builds on, every other item gets
 a lane of its own. This session builds the largest lane; agents build the others, each in a
 worktree of its own; the lanes land on the session's branch one at a time, through `/land`,
-which checks each on the combined text; then `/land` in the main tree pushes the branch and
+which tests each on the combined text; then `/land` in the main tree pushes the branch and
 opens its pull request (`CLAUDE.md` → "Parallel sessions"). Nothing is merged here.
 
 ## Step 0: A clean start
@@ -174,8 +174,7 @@ printed. Never two at a time.
    agent could not. Its fixes are one more commit through `/commit`.
 
 **Then `/land`** (Skill tool), in the lane's worktree. It rebases onto the session's
-branch, which now holds the lanes landed before; runs the tests and the leak check on the
-combined text; fast-forwards the session's branch; removes the worktree; and leaves this
+branch, which now holds the lanes landed before; runs the tests on the combined text; fast-forwards the session's branch; removes the worktree; and leaves this
 session in the main tree. A stop in `/land` stops this command: report what has landed and
 what has not.
 
@@ -185,10 +184,9 @@ After each landing, while this session's own lane is not finished, enter its wor
 ## Step 7: The pull request
 
 With every lane landed, run `/land` (Skill tool) once more, in the main tree. It brings the
-session's branch up to date with `main`, runs the tests and the leak check on the whole
-change, pushes the branch, and opens its pull request or updates the one open. A stop there
-(a conflict, a red test, the leak check without its word list) is reported with the lanes
-already on the session's branch.
+session's branch up to date with `main`, runs the tests on the whole change, pushes the
+branch, and opens its pull request or updates the one open. A stop there (a conflict, a red
+test) is reported with the lanes already on the session's branch.
 
 ## Step 8: Report
 

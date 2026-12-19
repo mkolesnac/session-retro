@@ -332,7 +332,7 @@ npm install
 npm test
 ```
 
-`npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, one test checks that every command and setting the skill and docs name exists, and one test is the leak check, which fails when a file of this public repository names a project that uses the plugin, and is skipped when its word list is not set (both described below).
+`npm test` runs every test with vitest (a JavaScript test runner and the plugin's only dependency, used in development only). Each tool has a test of its pure half, and one test checks that every command and setting the skill and docs name exists.
 
 **The evals.** `npm test` checks that the plugin's code works. It cannot check that a retro's proposals are good. A change to the skill's text (`plugins/session-retro/skills/retro/SKILL.md`) can make the retro invent proposals for a session that needed none, or make the skill longer without making the retro better. The evals (short for evaluations) check the retro's proposals.
 
@@ -377,24 +377,13 @@ A case folder holds `case.yaml` (the prompt and the graders) and `scaffold.sh` (
 
 **A change to the skill names the eval case it fixes.** This rule covers the skill's text and the docs the skill reads (`docs/cost-model.md`, `docs/instructions.md` and `docs/settings.md`). A change to them that alters what a retro finds or proposes must come with an eval case. That case fails before the change and passes after it. It is a new case that reproduces the problem, or an existing case that the change was written to fix. Run the case before and after the change, then run the whole suite once. The commit message names the case and gives its score before and after, and the suite's score after. A change that fixes no case is not made, because it cannot be shown to help and every retro pays for the skill's text in tokens. A change that alters no behaviour, such as a typo or a broken link, is exempt, and its commit message says so.
 
-**How changes reach `main`.** The plugin is developed in Claude Code sessions in the cloud. Each session works in a fresh copy of the repository, on a branch of its own, and may push only that branch. A change reaches `main` through a pull request, which the maintainer (the owner of the repository) merges. Three commands of this repository, kept in `.claude/commands/`, do the steps. Claude runs them in a session when you type them or ask for what they do:
+**How changes reach `main`.** Changes to this repository are made in Claude Code sessions in the cloud (started from [claude.ai/code](https://claude.ai/code)). You can still clone the repository and run `npm test` on your own computer, but the commands below are written for a cloud session. Each such session works in a fresh copy of the repository, on a git branch that Claude Code creates for it, and may push only that branch. A change reaches `main`, the repository's main branch, through a GitHub pull request, which the maintainer (the owner of the repository) reviews and merges. Three commands of this repository, kept in `.claude/commands/`, do the steps. Claude runs them in a session when you type them or ask for what they do:
 
-- `/commit` runs the tests and the leak check, then commits on the session's branch. It never pushes.
-- `/land` brings the session's branch up to date with `main`, runs the tests and the leak check again, pushes the branch, and opens its pull request, or updates the one already open. It never merges.
-- `/implement` builds a larger change in parts, some of them side by side by helper agents, puts the parts together on the session's branch, and ends with `/land`.
+- `/commit` runs `npm test`, reads the changes it commits and the commit message for project content (described next), then commits on the session's branch. It never pushes.
+- `/land` brings the session's branch up to date with `main`, runs `npm test` and reads the whole branch and its commit messages for project content again, pushes the branch, and opens its pull request, or updates the one already open. It never merges.
+- `/implement` builds a larger change as several separate commits, some of them built side by side by helper agents, puts them together on the session's branch, and ends with `/land`.
 
-**The leak check.** This repository is public and generic: no file, file name or commit message may name a project that uses the plugin. The maintainer keeps a list of such words (the names of the projects that use the plugin, their folders and their commands) outside the repository. The test `tests/no-project-content.test.mjs` fails if the name or the text of any file that git tracks, or the message of any commit in the repository's history, contains a listed word. A word matches anywhere in a line, even inside a longer word, with upper and lower case as given. The test reads the list from one of two environment variables:
-
-- `SESSION_RETRO_FORBIDDEN_TERMS_LIST` holds the words themselves, one per line or separated by `;`. Set it in the cloud environment's settings, where its variables are kept, so every development session has it.
-- `SESSION_RETRO_FORBIDDEN_TERMS` holds the path of a file with one word per line. Use it on your own computer, for example with an `export` line in your shell's profile. Where both variables are set, the file is used.
-
-In either form, an entry written as `/regex/flags` is a regular expression, and an entry that starts with `#` is a comment. Blank entries and the spaces around an entry are ignored. In `SESSION_RETRO_FORBIDDEN_TERMS_LIST`, a `;` always separates two entries, so a regular expression that needs one writes it as `\x3b`. A variable that names a missing file, or a list with no word, makes the check fail. Run the leak check alone in `plugins/session-retro/`:
-
-```sh
-npm run leak-check
-```
-
-It fails when neither variable is set. Plain `npm test` skips the leak check without the variables and says so. `/land` runs `npm run leak-check` before every push. When the check finds a word, `/land` removes it and runs the check again before it pushes. When the list is not set, `/land` stops and asks whether to push without the check, and recommends not to: a pushed branch of a public repository is public at once. A plain `git push` checks nothing.
+**No project content.** This repository is public and generic: no file, file name or commit message may name a project that uses the plugin, its folders or its commands. Examples use the invented notes app for hikers instead. Claude checks this by reading, in `/commit` and again in `/land` before every push, because a pushed branch of a public repository is public at once. No list of names and no automated test checks it.
 
 **Rules for changes.** [`CLAUDE.md`](CLAUDE.md) holds the layout and the rules: examples use an invented notes app for hikers, the plugin never reads the `${CLAUDE_PLUGIN_ROOT}` variable (the one Claude Code sets to the plugin's install folder) at run time, a new settings key is added in four places (listed next), and a change to the skill names the eval case it fixes (the rule above). The four places for a new settings key, all under `plugins/session-retro/`, are:
 

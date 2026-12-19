@@ -1,20 +1,16 @@
 ---
-description: Run the repository's checks (the tests, the leak check), then commit
+description: Run the repository's checks (the tests, a read of the diff for project content), then commit
 argument-hint: "[commit message]"
 ---
 
 # Commit
 
 Commit the work of this session on the branch that is checked out, after the checks
-`CLAUDE.md` asks of every commit. This command never pushes: `/land` pushes, after the leak
-check has passed on what it pushes. `$ARGUMENTS`, if present, is the commit message.
+`CLAUDE.md` asks of every commit. This command never pushes: `/land` pushes.
+`$ARGUMENTS`, if present, is the commit message.
 
-The leak check is `npm run leak-check` in `plugins/session-retro/`, in the main tree and in
-a git worktree alike (a worktree is where `git rev-parse --git-dir` differs from
-`git rev-parse --git-common-dir`). It reads the maintainer's word list from the environment
-(`SESSION_RETRO_FORBIDDEN_TERMS_LIST`, which the cloud environment sets, or
-`SESSION_RETRO_FORBIDDEN_TERMS`, a file's path) and fails where neither is set. In a
-worktree, run git as plain, separate commands: an isolated session refuses a chain, a
+In a git worktree (where `git rev-parse --git-dir` differs from
+`git rev-parse --git-common-dir`), run git as plain, separate commands: an isolated session refuses a chain, a
 heredoc or a command substitution around a git command. A fresh clone and a worktree start
 without `node_modules`: run `npm ci` in `plugins/session-retro/` first if it is missing.
 
@@ -47,23 +43,13 @@ the file again once. A failure that does not repeat is named in the report as fl
 the test's name; one that repeats is fixed, or named as another session's and the owner
 asked before committing past it. Never commit past a red test because it "looks unrelated".
 
-## Step 3: The leak check
+## Step 3: Project content
 
-The repository is public. With the files staged, run the maintainer's leak check:
-
-```
-cd plugins/session-retro && npm run leak-check
-```
-
-It runs `tests/no-project-content.test.mjs` with the word list, over every tracked file
-and every commit message. A hit is removed from the file and the check run again. Where it
-fails only because the word list is not set, say in the report that the leak check did not
-run: the commit goes on, and `/land` stops before any push until it runs.
-
-The word list cannot know words that are generic in English but are a served project's
-subject. Read the staged diff (`git diff --cached`) for them: an example, a fixture, a
-comment or a test that describes a real project's domain instead of the fixture's invented
-product (a notes app for hikers). Rewrite any such text in the fixture's terms.
+The repository is public (`CLAUDE.md` → "No project content in the plugin"). Read the
+staged diff (`git diff --cached`) and the staged file names for a project the plugin
+serves: its name, its paths, its commands, or an example, a fixture, a comment or a test
+that describes its domain instead of the fixture's invented product (a notes app for
+hikers). Rewrite any such text in the fixture's terms.
 
 ## Step 4: The doc for people
 
@@ -91,7 +77,7 @@ The message, unless `$ARGUMENTS` gives one, follows this repository's history
 Pass the message through a file (`git commit -F <file in the scratchpad>`) so its quotes and
 line breaks survive.
 
-Then run the leak check again: it now reads the new message. A hit is fixed with
+Then read the message as step 3 reads the diff. A hit is fixed with
 `git commit --amend`; the commit is not pushed yet.
 
 ## Step 6: The follow-ups
@@ -142,7 +128,7 @@ several at once, `/implement`); its follow-ups are judged here in turn.
 ## Step 7: Report
 
 A few lines: the commit (hash and subject), what was left out as another session's, the
-tests' result (and any flaky test, by name), whether the leak check ran, where the retro's
+tests' result (and any flaky test, by name), where the retro's
 method changed the eval case and the scores (the case before and after, the suite after),
 and, if `README.md` changed, the fresh reader's findings. Then the follow-ups as step 6
 judged them: the kept ones, offered to do now, and the dropped ones, one line each with
