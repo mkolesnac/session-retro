@@ -31,7 +31,9 @@ command (instructions, Harness → **Knowledge command**) and do not propose it
 here. The same goes for any domain or design learning found along the way.
 
 The owner runs this to find out whether the session's cost was avoidable, so
-the skill always profiles the session it runs in. It takes no arguments.
+the skill profiles the session it runs in. It takes no arguments. Started first
+thing in a fresh session (after `/clear`, the cheap way to look at a long
+session), it is about the session before: Step 1's profile takes that one.
 
 **One kind of waste is invisible inside a single session: the script every
 session writes again.** A screenshot loop, an image crop or a PDF fetcher
@@ -108,6 +110,13 @@ item (the instructions' Harness → **Agent naming** says how this project does 
 so compare stages and items, not one agent against another. The report runs to a
 few hundred lines. The last line is the path of the full JSON profile.
 `session-retro profile --help` prints the flags and where the transcripts live.
+
+A session that did nothing before the retro began has nothing of its own to
+profile, so the profile is of the session before it, and the report's second
+line, "previous session, profiled because...", says which and how it was found.
+That session is the one this run is about. Where that line also names sessions
+that ended close before it, ask the owner which one they meant
+(`AskUserQuestion`) and profile it with `--session <id>`.
 
 **Never `cat` a raw transcript.** A session with a hundred subagents holds
 hundreds of megabytes. To drill in, query the JSON profile with `node -e` or `jq`

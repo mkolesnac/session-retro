@@ -32,6 +32,12 @@
  * cost, how long it took and waited on the user, the command that opened it, the instruction
  * files it loaded and what the watcher found.
  *
+ * `/clear` ends one session and starts another: `session-end` keeps a line for the session it
+ * ended, and `session-start` one for the session it started, in `watch/clears.jsonl`, so that
+ * `session-retro profile --previous` in the new session finds the old one
+ * (tools/profile/previousLib.mjs). Both hooks also keep the worktree they run in, when it is
+ * not the main tree, so its sessions are still found once it is removed (lib/projectRoot.mjs).
+ *
  * Notes are user state, under `~/.cache/session-retro/<project slug>/watch/` (under
  * `~/.cache/session-retro/configs/<config slug>/<project slug>/watch/` for a CLAUDE_CONFIG_DIR
  * other than ~/.claude: lib/projectRoot.mjs):
@@ -56,10 +62,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { projectContext, projectRoots } from '../../lib/projectRoot.mjs';
+import { projectContext, projectRoots, rememberWorktree } from '../../lib/projectRoot.mjs';
 import { hasTranscript } from '../../lib/transcripts.mjs';
 import { addToLedger, ledgerFile } from '../ledger/ledgerFile.mjs';
 import { entryFor } from '../ledger/ledgerLib.mjs';
+import { clearLine, keptClears, parseClears } from '../profile/previousLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
 import { isUnattended, noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
@@ -88,6 +95,21 @@ function readStdin() {
 }
 
 const watchDir = (ctx) => join(ctx.userStateDir, 'watch');
+const clearsFile = (ctx) => join(watchDir(ctx), 'clears.jsonl');
+
+/** One line of `clears.jsonl`: `session` ended by a /clear, or started by one. */
+function recordClear(ctx, event, session) {
+  mkdirSync(watchDir(ctx), { recursive: true });
+  appendFileSync(clearsFile(ctx), clearLine(event, session, Date.now()));
+}
+
+/** Drops the lines of `clears.jsonl` too old to link two sessions. */
+function pruneClears(ctx) {
+  if (!existsSync(clearsFile(ctx))) return;
+  const all = parseClears(readFileSync(clearsFile(ctx), 'utf8'));
+  const kept = keptClears(all, Date.now());
+  if (kept.length < all.length) writeFileSync(clearsFile(ctx), kept.map((c) => clearLine(c.event, c.session, c.at)).join(''));
+}
 
 function log(ctx, line) {
   try {
@@ -103,6 +125,10 @@ function sessionEnd() {
   const input = readStdin();
   if (!isSessionId(input.session_id)) return;
   const cwd = existingDir(input.cwd ?? process.cwd());
+  // Written here, not by `check`: the session the /clear starts may look for it at once.
+  const ctx = projectContext(cwd, process.env);
+  rememberWorktree(ctx);
+  if (input.reason === 'clear') recordClear(ctx, 'end', input.session_id);
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'check', '--session', input.session_id], {
     cwd,
     detached: true,
@@ -135,9 +161,13 @@ function check(args) {
 }
 
 function sessionStart() {
-  if (watchIsOff(process.env) || isUnattended(process.env)) return;
+  if (watchIsOff(process.env)) return;
   const input = readStdin();
   const ctx = projectContext(existingDir(input.cwd ?? process.cwd()), process.env);
+  rememberWorktree(ctx);
+  if (input.source === 'clear' && isSessionId(input.session_id)) recordClear(ctx, 'start', input.session_id);
+  pruneClears(ctx);
+  if (isUnattended(process.env)) return;
   const dir = join(watchDir(ctx), 'notes');
   if (!existsSync(dir)) return;
   const notes = [];
