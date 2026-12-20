@@ -18,8 +18,9 @@
  *   path, link       a file or folder the text names that git's history renamed (the new name
  *                    is given) or deleted, unless the line is about that change or git ignores
  *                    the path
- *   package script   `npm run x`, `npm test` and the like, where the package.json it runs in, or
- *                    every one in the project, has no such script
+ *   package script   `npm run x`, `npm test` and the like, where the package.json it runs in (a
+ *                    `cd` or a flag names it) has no such script, or no package.json in the
+ *                    project has it and one has a close name
  *   import           a CLAUDE.md `@path` import whose file does not exist
  *   hook             a hook in .claude/settings.json whose project script is missing or not
  *                    executable

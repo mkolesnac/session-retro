@@ -79,7 +79,9 @@ export function pathWord(word, { bare = false } = {}) {
     .replace(/^["'(]+/, '')
     .replace(/["'),.;:!?]+$/, '');
   t = t.replace(/^"?\$\{?CLAUDE_PROJECT_DIR\}?"?\//, '');
-  if (!t || /[<>{}$*?[\]|\\=@:~`#%^]/.test(t) || t.startsWith('/') || t.startsWith('-')) return null;
+  if (!t || /[<>{}$*?[\]|\\=@:~`#%^()'"…]/.test(t) || t.startsWith('/') || t.startsWith('-')) return null;
+  // a web address without its scheme (`example.org/a.pdf`), or a range (`v1..v5/`)
+  if (/^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\//.test(t) || /[^/]\.\.|\.\.[^/]/.test(t)) return null;
   t = t.replace(/^(?:\.\/)+/, '');
   const last = t.replace(/\/$/, '').split('/').pop();
   if (!t.includes('/') && !bare) return null;
@@ -307,8 +309,10 @@ export function brokenNames(texts, project) {
       const pool = named ?? packages.get('') ?? new Set([...packages.values()].flatMap((s) => [...s]));
       const near = nearest(c.name, [...pool]);
       const where = named ? `${strip(dir) ? `${strip(dir)}/` : ''}package.json has no script` : 'no package.json in the project has a script';
+      // A renamed script leaves a near name behind; a name with none that no line ties to a
+      // package (an example, another project's script) is unsure.
       add({
-        certain: !ABOUT_THE_CHANGE.test(lineText),
+        certain: (named !== null || near.length > 0) && !ABOUT_THE_CHANGE.test(lineText),
         kind: 'package script',
         file: text.path,
         line,
@@ -351,7 +355,7 @@ export function brokenNames(texts, project) {
           file: text.path,
           line: part.line,
           name: `/${name}`,
-          reason: to && commands.has(to) ? `renamed to /${to} in ${event.commit} (${event.date})` : `deleted in ${event.commit} (${event.date})`,
+          reason: to && commands.has(to) ? `renamed to /${to} in ${event.commit} (${event.date})` : event.to ? `moved to ${event.to} in ${event.commit} (${event.date}), which is not a command` : `deleted in ${event.commit} (${event.date})`,
           ...(to && commands.has(to) ? { to: `/${to}` } : {}),
         });
       }
