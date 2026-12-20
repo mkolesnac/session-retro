@@ -56,7 +56,7 @@ describe('pathWord', () => {
   });
 
   test('globs, placeholders, variables, URLs, packages, modules, home and absolute paths are not paths', () => {
-    for (const w of ['src/**/*.ts', 'notes/<id>.md', '$OUT/x.json', 'https://example.com/a.html', '@types/node', 'node:fs/promises', '~/.claude/x.md', '/usr/bin/env', '--out=x/y.json']) {
+    for (const w of ["download.saveAs('./file.pdf", 'example.org/files/a.pdf', 'Controllers/V1..V5/', 'apps/crm/…/Page.tsx', 'src/**/*.ts', 'notes/<id>.md', '$OUT/x.json', 'https://example.com/a.html', '@types/node', 'node:fs/promises', '~/.claude/x.md', '/usr/bin/env', '--out=x/y.json']) {
       expect(pathWord(w), w).toBeNull();
     }
   });
@@ -156,6 +156,8 @@ describe('brokenNames', () => {
       { certain: true, kind: 'package script', file: 'CLAUDE.md', line: 2, name: 'npm run test:trails', reason: 'no package.json in the project has a script "test:trails" (closest: test:routes, test)' },
     ]);
     expect(lint('`npm test` and `cd app && npm run build`')).toEqual([]);
+    // a name with nothing near it in any package file: an example, or another project's
+    expect(lint('`npm run special-test-command`').map((f) => f.certain)).toEqual([false]);
     expect(lint('`cd app && npm run lint`')).toEqual([expect.objectContaining({ certain: true, reason: 'app/package.json has no script "lint"' })]);
   });
 
@@ -176,6 +178,8 @@ describe('brokenNames', () => {
       { certain: true, kind: 'slash command', file: 'CLAUDE.md', line: 1, name: '/capture-learnings', reason: 'renamed to /learn in c3 (2026-12-18)', to: '/learn' },
     ]);
     expect(lint('Then /commit, /learn and /nothing.')).toEqual([]);
+    const moved = brokenNames([{ path: 'CLAUDE.md', kind: 'claude-md', content: 'Run /audit-trails.' }], { ...PROJECT, hooks: [], history: new Map([['.claude/commands/audit-trails.md', { to: '.claude/audits/trails.md', commit: 'd4', date: '2026-12-19' }]]) });
+    expect(moved).toEqual([expect.objectContaining({ certain: true, reason: 'moved to .claude/audits/trails.md in d4 (2026-12-19), which is not a command' })]);
   });
 
   test('a hook whose script is missing or not executable is certain; a plugin path is skipped', () => {

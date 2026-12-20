@@ -162,7 +162,7 @@ When a session ends, the watcher also checks the project's own texts for Claude 
 A broken name is shown only when the evidence leaves no doubt. Five kinds of name are checked:
 
 - **A file or folder** that a line names, in backticks or in a command, and that git's history renamed or deleted. The note gives the new name and the commit. A line that itself talks about the change ("was renamed to ...") is left alone, and so is a path that git ignores, such as a run's output.
-- **A package script**, as in `npm run test:trails`, that the `package.json` it runs in does not have, or that no `package.json` in the project has. The note names the closest scripts there are.
+- **A package script**, as in `npm run test:trails`, that the `package.json` it runs in does not have, or that no `package.json` in the project has. The note names the closest scripts there are. A script that no line ties to one `package.json` and that has no close name in any of them, such as an example in a document, is left alone.
 - **An import** in a `CLAUDE.md` (a line `@docs/trail-format.md`) whose file does not exist. Claude Code then loads nothing for it.
 - **A hook** whose project script is missing or cannot be run.
 - **A slash command** that a line names, as in "run /capture-learnings", whose command or skill file the project renamed or deleted.
