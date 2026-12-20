@@ -40,4 +40,10 @@ export const TOOLS = [
     path: 'tools/savings/savings.mjs',
     summary: 'what the fixes a retro made have saved since, estimated from the session ledger; `savings add` records a fix',
   },
+  {
+    name: 'lint',
+    run: 'node',
+    path: 'tools/lint/lint.mjs',
+    summary: 'names in the project\'s instructions, commands, skills and hooks that point at nothing, and the load every session carries',
+  },
 ];

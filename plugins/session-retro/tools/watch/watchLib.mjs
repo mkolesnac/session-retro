@@ -1,6 +1,7 @@
 /**
  * The pure half of `session-retro watch`: from a finished session's profile, whether it is
- * worth a retro and why; the note the watcher keeps; the message the next session shows.
+ * worth a retro and why; the note the watcher keeps; which of the lint's broken names are new;
+ * the message the next session shows.
  *
  * A session is worth a retro only on a signal of avoidable work, the kind the retro itself
  * looks for (skills/retro/SKILL.md, Step 4: "a cost driver earns a proposal only when the
@@ -153,29 +154,61 @@ export function notesToShow(notes, { now = Date.now(), current = null, visible =
   return { show: [...findings.values()].slice(0, NOTES_SHOWN), drop };
 }
 
+/** At most this many broken names are shown when a session starts; the lint lists the rest. */
+export const BROKEN_NAMES_SHOWN = 5;
+
+/** What makes a broken name the same one again: its kind, its file and the name, not its line, which moves. */
+export const brokenKey = (f) => `${f.kind} ${f.file} ${f.name}`;
+
+/**
+ * Which of the lint's broken names (`session-retro lint`, tools/lint/lintLib.mjs) to show at the
+ * next start: the certain ones not shown before. `shown` are the keys shown already; `keep` is
+ * the part of them still broken, so a name fixed and broken again later is shown again.
+ */
+export function newBrokenNames(broken, shown = []) {
+  const certain = broken.filter((f) => f.certain);
+  const now = new Set(certain.map(brokenKey));
+  const before = new Set(shown);
+  return { fresh: certain.filter((f) => !before.has(brokenKey(f))), keep: shown.filter((k) => now.has(k)) };
+}
+
 const day = (ts) => new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
 
 /**
  * What a session start shows: `systemMessage` for the person, `additionalContext` for Claude,
- * the SessionStart hook's JSON output. Null when there is nothing to show.
+ * the SessionStart hook's JSON output. `shown` are the notes about earlier sessions, `broken`
+ * the lint's new broken names. Null when there is nothing to show.
  */
-export function startMessage(shown) {
-  if (!shown.length) return null;
-  const lines = shown.map(
-    (n) => `- ${n.session} (ended ${day(n.endedAt)} UTC${n.firstPrompt ? `, first message "${n.firstPrompt}"` : ''}${n.older?.length ? `; the newest of ${n.older.length + 1} sessions with this first message and the same findings` : ''}): ${n.signals.slice(0, 3).map((s) => s.text).join('; ')}`,
-  );
-  const head = shown.length === 1 ? 'session-retro: an earlier session looks worth a retro.' : `session-retro: ${shown.length} earlier sessions look worth a retro.`;
-  const how = 'To look, ask Claude for a retro of that session (by its id). Or ignore this: the note is not shown again.';
+export function startMessage(shown, broken = []) {
+  if (!shown.length && !broken.length) return null;
+  const person = [];
+  const claude = [];
+  if (shown.length) {
+    const lines = shown.map(
+      (n) => `- ${n.session} (ended ${day(n.endedAt)} UTC${n.firstPrompt ? `, first message "${n.firstPrompt}"` : ''}${n.older?.length ? `; the newest of ${n.older.length + 1} sessions with this first message and the same findings` : ''}): ${n.signals.slice(0, 3).map((s) => s.text).join('; ')}`,
+    );
+    const head = shown.length === 1 ? 'session-retro: an earlier session looks worth a retro.' : `session-retro: ${shown.length} earlier sessions look worth a retro.`;
+    person.push(head, ...lines, 'To look, ask Claude for a retro of that session (by its id). Or ignore this: the note is not shown again.');
+    claude.push(
+      `${head} The session-retro watcher profiled it when it ended and found avoidable work:`,
+      ...lines,
+      'Do not run the retro on your own. If the user asks for it, start the skill session-retro:retro for that session: it profiles an earlier session with `session-retro profile --session <id>`.',
+    );
+  }
+  if (broken.length) {
+    const lines = broken.slice(0, BROKEN_NAMES_SHOWN).map((f) => `- ${f.line ? `${f.file}:${f.line}` : f.file} names ${f.name}: ${f.reason}`);
+    if (broken.length > BROKEN_NAMES_SHOWN) lines.push(`- and ${broken.length - BROKEN_NAMES_SHOWN} more, which \`session-retro lint\` lists`);
+    const head = broken.length === 1 ? "session-retro: a line in the project's instructions names something that is not there." : `session-retro: ${broken.length} lines in the project's instructions name something that is not there.`;
+    person.push(head, ...lines, 'Every session that follows such a line fails on it. Ask Claude to correct it, or ignore this: it is not shown again.');
+    claude.push(
+      `${head} The session-retro lint found it when the last session ended:`,
+      ...lines,
+      'Do not edit these on your own. If the user asks, correct each line to the name the project uses now; `session-retro lint` lists them all.',
+    );
+  }
   return {
-    systemMessage: [head, ...lines, how].join('\n'),
-    hookSpecificOutput: {
-      hookEventName: 'SessionStart',
-      additionalContext: [
-        `${head} The session-retro watcher profiled it when it ended and found avoidable work:`,
-        ...lines,
-        'Do not run the retro on your own. If the user asks for it, start the skill session-retro:retro for that session: it profiles an earlier session with `session-retro profile --session <id>`.',
-      ].join('\n'),
-    },
+    systemMessage: person.join('\n'),
+    hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: claude.join('\n') },
   };
 }
 

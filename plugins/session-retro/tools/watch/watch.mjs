@@ -26,6 +26,11 @@
  * the retro is skipped. The SessionEnd hook has 1.5 seconds before
  * Claude Code stops waiting, so the profile runs in a process of its own, detached.
  *
+ * When a session ends, `check` also runs the lint (`session-retro lint`, tools/lint/): a
+ * certain broken name in the project's instructions, commands, skills or hooks that was not
+ * shown before is shown at the next start, once, beside the notes. One that is fixed is
+ * forgotten, so it is shown again if it breaks again. Unsure names are never shown.
+ *
  * Every profiled session, noted or not, gets one line in the session ledger (a session that
  * ends again, resumed, has its line replaced),
  * `~/.cache/session-retro/<project slug>/ledger.jsonl` (tools/ledger/ledgerLib.mjs): what it
@@ -42,6 +47,8 @@
  * `~/.cache/session-retro/configs/<config slug>/<project slug>/watch/` for a CLAUDE_CONFIG_DIR
  * other than ~/.claude: lib/projectRoot.mjs):
  *   notes/<session>.json   a session worth a retro, not yet shown
+ *   broken.json            the lint's certain broken names not yet shown
+ *   broken-shown.json      the broken names shown already, still broken
  *   log                    what `check` did, one line per session, and any failure
  * A session that starts with no person to read it (`claude -p`, a scheduled job) shows no
  * note and leaves them all in place: shown there, a note would be used up unseen.
@@ -68,7 +75,8 @@ import { addToLedger, ledgerFile } from '../ledger/ledgerFile.mjs';
 import { entryFor } from '../ledger/ledgerLib.mjs';
 import { clearLine, keptClears, parseClears } from '../profile/previousLib.mjs';
 import { isSessionId } from '../profile/sessionLib.mjs';
-import { isUnattended, noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
+import { lintProject } from '../lint/lintProject.mjs';
+import { brokenKey, isUnattended, newBrokenNames, noteFor, notesToShow, startMessage, watchIsOff } from './watchLib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PROFILE = join(HERE, '..', 'profile', 'profile.mjs');
@@ -96,6 +104,46 @@ function readStdin() {
 
 const watchDir = (ctx) => join(ctx.userStateDir, 'watch');
 const clearsFile = (ctx) => join(watchDir(ctx), 'clears.jsonl');
+const brokenFile = (ctx) => join(watchDir(ctx), 'broken.json');
+const brokenShownFile = (ctx) => join(watchDir(ctx), 'broken-shown.json');
+
+function readJson(path, fallback) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Lints the project (`session-retro lint`) and keeps its certain broken names not shown before
+ * in `broken.json`, for the next start; the names shown before that are fixed now are
+ * forgotten, so they are shown again if they break again. A failure goes to the log.
+ */
+function lintForNextStart(ctx) {
+  try {
+    const { broken } = lintProject(process.cwd(), process.env);
+    const shown = readJson(brokenShownFile(ctx), []);
+    const { fresh, keep } = newBrokenNames(broken, Array.isArray(shown) ? shown : []);
+    mkdirSync(watchDir(ctx), { recursive: true });
+    if (keep.length !== shown.length) writeFileSync(brokenShownFile(ctx), `${JSON.stringify(keep)}\n`);
+    if (fresh.length) writeFileSync(brokenFile(ctx), `${JSON.stringify(fresh, null, 1)}\n`);
+    else rmSync(brokenFile(ctx), { force: true });
+    log(ctx, `lint: ${fresh.length ? `${fresh.length} new broken name(s)` : 'no new broken name'}`);
+  } catch (err) {
+    log(ctx, `lint failed: ${String(err?.message ?? err).split('\n')[0]}`);
+  }
+}
+
+/** The broken names kept for this start, marked shown and taken out of `broken.json`. */
+function takeBrokenNames(ctx) {
+  const broken = readJson(brokenFile(ctx), []);
+  if (!Array.isArray(broken) || !broken.length) return [];
+  const shown = readJson(brokenShownFile(ctx), []);
+  writeFileSync(brokenShownFile(ctx), `${JSON.stringify([...new Set([...(Array.isArray(shown) ? shown : []), ...broken.map(brokenKey)])])}\n`);
+  rmSync(brokenFile(ctx), { force: true });
+  return broken;
+}
 
 /** One line of `clears.jsonl`: `session` ended by a /clear, or started by one. */
 function recordClear(ctx, event, session) {
@@ -142,6 +190,7 @@ function check(args) {
   if (args[0] !== '--session' || !isSessionId(args[1]) || args.length !== 2) die('usage: session-retro watch check --session <id>');
   const session = args[1];
   const ctx = projectContext(process.cwd(), process.env);
+  lintForNextStart(ctx);
   const env = { ...process.env };
   delete env.SESSION_RETRO_SESSION_ID;
   delete env.EVAL_SESSION_RETRO_SESSION_ID;
@@ -169,9 +218,8 @@ function sessionStart() {
   pruneClears(ctx);
   if (isUnattended(process.env)) return;
   const dir = join(watchDir(ctx), 'notes');
-  if (!existsSync(dir)) return;
   const notes = [];
-  for (const f of readdirSync(dir)) {
+  for (const f of existsSync(dir) ? readdirSync(dir) : []) {
     if (!f.endsWith('.json')) continue;
     try {
       notes.push({ ...JSON.parse(readFileSync(join(dir, f), 'utf8')), file: join(dir, f) });
@@ -181,7 +229,7 @@ function sessionStart() {
   }
   const { show, drop } = notesToShow(notes, { current: input.session_id ?? null, visible: (id) => hasTranscript(ctx.transcriptDirs, id) });
   for (const n of [...show.flatMap((s) => [s, ...s.older]), ...drop]) rmSync(n.file, { force: true });
-  const message = startMessage(show);
+  const message = startMessage(show, takeBrokenNames(ctx));
   if (message) process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 

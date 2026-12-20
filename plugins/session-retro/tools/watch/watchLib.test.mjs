@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildCases } from '../../evals/fixtures.mjs';
 import { findChecksRunAgain, headingIn, profileTranscript } from '../profile/sessionLib.mjs';
-import { isUnattended, NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage, watchIsOff } from './watchLib.mjs';
+import { BROKEN_NAMES_SHOWN, brokenKey, isUnattended, newBrokenNames, NOTE_MAX_AGE_DAYS, noteFor, notesToShow, ranTheRetro, signalsOf, startMessage, watchIsOff } from './watchLib.mjs';
 
 describe('the plugin option watch', () => {
   it('is on unless set to a false value', () => {
@@ -236,3 +236,34 @@ describe('the notes shown at a session start', () => {
     expect(m.hookSpecificOutput.additionalContext).toContain('Do not run the retro on your own.');
   });
 });
+
+describe('broken names at the next start', () => {
+  const renamed = { certain: true, kind: 'path', file: 'CLAUDE.md', line: 3, name: 'scripts/check-offline.sh', reason: 'renamed to tools/checks/offline.sh in b2 (2026-12-10)' };
+  const hook = { certain: true, kind: 'hook', file: '.claude/settings.json', line: null, name: '.claude/hooks/prod-guard.sh', reason: 'the PreToolUse hook runs it, and it does not exist' };
+  const unsure = { certain: false, kind: 'path', file: 'CLAUDE.md', line: 9, name: 'out/report.md', reason: 'not found' };
+
+  it('shows only certain names not shown before, and forgets a fixed one so it shows again if it breaks again', () => {
+    expect(newBrokenNames([renamed, hook, unsure], [])).toEqual({ fresh: [renamed, hook], keep: [] });
+    const moved = { ...renamed, line: 30 };
+    expect(newBrokenNames([moved, hook], [brokenKey(renamed)])).toEqual({ fresh: [hook], keep: [brokenKey(renamed)] });
+    expect(newBrokenNames([hook], [brokenKey(renamed), brokenKey(hook)])).toEqual({ fresh: [], keep: [brokenKey(hook)] });
+  });
+
+  it('tell the person and Claude, beside the notes or alone, and tell Claude not to edit unasked', () => {
+    const alone = startMessage([], [renamed, hook]);
+    expect(alone.systemMessage.split('\n')).toEqual([
+      "session-retro: 2 lines in the project's instructions name something that is not there.",
+      '- CLAUDE.md:3 names scripts/check-offline.sh: renamed to tools/checks/offline.sh in b2 (2026-12-10)',
+      '- .claude/settings.json names .claude/hooks/prod-guard.sh: the PreToolUse hook runs it, and it does not exist',
+      'Every session that follows such a line fails on it. Ask Claude to correct it, or ignore this: it is not shown again.',
+    ]);
+    expect(alone.hookSpecificOutput.additionalContext).toContain('Do not edit these on your own.');
+    const note = { session: 'a1e0b2c3-1111-4aaa-8aaa-0000000000a1', endedAt: Date.UTC(2027, 0, 5, 9, 30), firstPrompt: 'Add a GPX export', signals: [{ kind: 'repeated-fetch', text: '3 agents fetched the same source (x)' }] };
+    const both = startMessage([note], [renamed]);
+    expect(both.systemMessage).toContain('an earlier session looks worth a retro');
+    expect(both.systemMessage).toContain("a line in the project's instructions names something that is not there");
+    const many = Array.from({ length: BROKEN_NAMES_SHOWN + 2 }, (_, i) => ({ ...renamed, name: `scripts/s${i}.sh` }));
+    expect(startMessage([], many).systemMessage).toContain('- and 2 more, which `session-retro lint` lists');
+  });
+});
+
