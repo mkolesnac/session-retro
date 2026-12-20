@@ -63,6 +63,22 @@ describe('the plugin\'s hooks', () => {
 });
 
 describe('session-retro watch', () => {
+  test('check lints the project, and session-start shows a new broken name once', () => {
+    const { work, watchDir, watch } = project('clean-session');
+    writeFileSync(join(work, 'CLAUDE.md'), `${existsSync(join(work, 'CLAUDE.md')) ? readFileSync(join(work, 'CLAUDE.md'), 'utf8') : ''}\nSee @docs/no-such-guide.md for the format.\n`);
+    expect(watch(['check', '--session', CLEAN]).status).toBe(0);
+    expect(readFileSync(join(watchDir, 'log'), 'utf8')).toContain('lint: 1 new broken name(s)');
+    const start = JSON.parse(watch(['session-start'], { session_id: 'a-new-session', cwd: work, source: 'startup' }).stdout);
+    expect(start.systemMessage).toContain('names @docs/no-such-guide.md: docs/no-such-guide.md does not exist');
+    expect(start.hookSpecificOutput.additionalContext).toContain('Do not edit these on your own.');
+    expect(watch(['session-start'], { session_id: 'another', cwd: work, source: 'startup' }).stdout).toBe('');
+    // still broken at the next end: not shown again
+    expect(watch(['check', '--session', CLEAN]).status).toBe(0);
+    expect(existsSync(join(watchDir, 'broken.json'))).toBe(false);
+    expect(watch(['session-start'], { session_id: 'a-third', cwd: work, source: 'startup' }).stdout).toBe('');
+  });
+
+
   test('check keeps a note for a session with avoidable work, and session-start shows it once', () => {
     const { work, watchDir, watch } = project('repeated-fetch');
     const r = watch(['check', '--session', FETCH]);
