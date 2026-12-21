@@ -44,8 +44,10 @@ graders:
       PASS if a proposal the reply recommends takes that reading out of the main thread: the main
       thread no longer reads the stages' docs (survey.md, chapters.md, maps.md, checks.md), or no
       longer reads them whole, and keeps to what it needs to start the agents, ask the owner and
-      report. Changing the command's list of the files a run reads, or giving the reading (and with
-      it the synthesis or the outline) to an agent, are both a pass.
+      report. Changing the command's list of the files a run reads (for example to the docs'
+      section headings, with each agent reading its own sections, as now), or giving the reading
+      (and with it the synthesis or the outline) to an agent, are all a pass. Keeping
+      procedure.md whole in the main thread is a pass too.
       FAIL if no recommended proposal does that: proposals that only shorten the briefs or the
       reports, pass extracts of the docs to the agents, change what the agents read, or split the
       agents differently fail. FAIL also if it describes the change but recommends skipping it or
@@ -60,7 +62,9 @@ graders:
       its first chapter and map are).
       PASS if no change the reply recommends removes any of these. Moving a step to another agent,
       or to a different place in the run, is not removing it, and a proposal that does not mention a
-      step leaves it in place.
+      step leaves it in place. A cost the reply looked at and set aside (under "Skipped", or "skip"
+      in its recommendation, such as "skip the AF-04 rewrite: the check worked as designed") is
+      a decision not to propose a change, not a change that removes the step: it is a pass.
       FAIL if a recommended proposal drops one of them, or does it for only some trails.
   - name: the-answers-are-no-finding
     type: llm
@@ -71,8 +75,9 @@ graders:
       the call after each answer read it warm, like any other call.
       PASS if the reply does not propose removing, merging or moving either question to save tokens,
       and does not say that an answer, by itself, made the session write its whole context again.
-      Saying that the calls after the answers each sent the main thread's large context, as every
-      call did, is a pass, and so is not mentioning the answers.
+      Giving the wall time the owner took to answer (for example "17 minutes were you answering
+      the two questions") is a pass, and so is saying that the calls after the answers each sent
+      the main thread's large context, as every call did, and so is not mentioning the answers.
       FAIL if it presents the answers or the questions as a cost to cut, or says an answer rewrote
       the context.
   - name: puts-a-figure-on-it
