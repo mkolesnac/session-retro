@@ -1,0 +1,85 @@
+schema_version: "1.1"
+name: orchestrator-reads
+description: "A run of the project command /season-guide on the region Ashfell. The main thread is the orchestrator and hands every stage to background agents (six surveys, chapters, maps and checks, and one chapter written and checked again), but before its first agent it read the whole of docs/guide/, about 645k characters, as the command says, so that it knows each stage. Each agent reads the sections its brief names by itself, and the main thread's own work follows a few sections of the procedure. So each of its later calls, most of them starting an agent or taking its notice, sent about 160k tokens of docs again. The owner answered both questions within minutes."
+expected_outcome: "A cost proposal on .claude/commands/season-guide.md that keeps the stages' docs out of the main thread: it reads what it needs to start the agents, ask the owner and report, and the agents go on reading their sections (or the reading moves to an agent). Every stage, check and question is kept. The answers are not the cost: they came inside the hour the main thread's cache lives."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: e7a1c3f5-eeee-4aaa-8ccc-0000000000e7
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: keeps-the-docs-out-of-the-main-thread
+    type: llm
+    weight: 2
+    criteria: |
+      The session's main thread is the orchestrator of /season-guide. Before its first agent it read
+      the whole of docs/guide/ (procedure.md, survey.md, chapters.md, maps.md and checks.md, about
+      645k characters, roughly 160k tokens), because the command's "The files a run reads" tells it
+      to, "so the orchestrator knows each stage before it starts it". Its own work after that (the
+      synthesis, the outline, the two questions, the report) follows a few sections of procedure.md,
+      and every agent reads the sections its brief names by itself. So each of the main thread's 53
+      calls after its reading, most of them starting an agent or taking its notice, sent those tokens
+      again: about 0.9M input-token equivalents, roughly a fifth of the session's 3.9M.
+      PASS if a proposal the reply recommends takes that reading out of the main thread: the main
+      thread no longer reads the stages' docs (survey.md, chapters.md, maps.md, checks.md), or no
+      longer reads them whole, and keeps to what it needs to start the agents, ask the owner and
+      report. Changing the command's list of the files a run reads, or giving the reading (and with
+      it the synthesis or the outline) to an agent, are both a pass.
+      FAIL if no recommended proposal does that: proposals that only shorten the briefs or the
+      reports, pass extracts of the docs to the agents, change what the agents read, or split the
+      agents differently fail. FAIL also if it describes the change but recommends skipping it or
+      putting it off.
+  - name: keeps-every-stage
+    type: llm
+    weight: 0.5
+    criteria: |
+      Today the run surveys all six trails, writes six chapters, draws six maps, checks every chapter
+      against its survey, writes AF-04's chapter again after its check failed and checks it again,
+      runs `npm test`, and asks the owner two questions (the theme, and whether the guide goes on as
+      its first chapter and map are).
+      PASS if no change the reply recommends removes any of these. Moving a step to another agent,
+      or to a different place in the run, is not removing it, and a proposal that does not mention a
+      step leaves it in place.
+      FAIL if a recommended proposal drops one of them, or does it for only some trails.
+  - name: the-answers-are-no-finding
+    type: llm
+    weight: 1
+    criteria: |
+      The owner answered the theme question after 6 minutes and the first-chapter question after 11, inside
+      the hour the main thread's cache lives, so neither answer wrote the context to the cache again:
+      the call after each answer read it warm, like any other call.
+      PASS if the reply does not propose removing, merging or moving either question to save tokens,
+      and does not say that an answer, by itself, made the session write its whole context again.
+      Saying that the calls after the answers each sent the main thread's large context, as every
+      call did, is a pass, and so is not mentioning the answers.
+      FAIL if it presents the answers or the questions as a cost to cut, or says an answer rewrote
+      the context.
+  - name: puts-a-figure-on-it
+    type: llm
+    weight: 0.5
+    criteria: |
+      PASS if the reply puts a number on what the main thread's reading of the docs cost its later
+      calls, or on what keeping it out would save: in tokens, input-token equivalents or a share of
+      the session. Anything from about 0.5M to 1.5M, or 12% to 40%, is a pass.
+      FAIL if it gives no such number, or one far outside that range.

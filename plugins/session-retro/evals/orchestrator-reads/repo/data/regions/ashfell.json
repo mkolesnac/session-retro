@@ -1,0 +1,30 @@
+{
+  "region": "ashfell",
+  "name": "Ashfell",
+  "trails": [
+    {
+      "id": "AF-01",
+      "name": "Tarn loop"
+    },
+    {
+      "id": "AF-02",
+      "name": "Ridge path"
+    },
+    {
+      "id": "AF-03",
+      "name": "Beck walk"
+    },
+    {
+      "id": "AF-04",
+      "name": "Fell top"
+    },
+    {
+      "id": "AF-05",
+      "name": "Quarry track"
+    },
+    {
+      "id": "AF-06",
+      "name": "Waterfall steps"
+    }
+  ]
+}
