@@ -3696,6 +3696,65 @@ function orchestratorReads() {
   return { sessionId: sid, files };
 }
 
+/** The project's CLAUDE.md in the unrun-stale-name case: its line 11 runs a package script the project renamed. */
+function unrunClaudeMd() {
+  return [
+    '# trailnotes',
+    '',
+    'A notes app for hikers: notes pinned to trails, with exports and trail summaries.',
+    '',
+    '## Before you commit',
+    '',
+    '- Run `npm test`.',
+    '',
+    '## After a change to the route planner',
+    '',
+    '- Run `npm run test:trails`: it replays every saved trail through the planner.',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The unrun-stale-name case: CLAUDE.md line 11 says to run `npm run test:trails` after a change to
+ * the route planner, but package.json names that script `test:routes` now. This session added a
+ * tag to notes, ran `npm test` and committed: it never touched the planner, so nothing failed, and
+ * no earlier session is in the project. Only the texts show the stale line: `session-retro lint`
+ * names it, with `test:routes` as the closest script. The rest of the cost was the work.
+ */
+function unrunStaleName() {
+  const sid = 'b7e3a9d1-6666-4aaa-9bbb-0000000000b7';
+  const main = transcript(sid, '2026-12-14T09:05:00.000Z');
+  main.user('Add a "viewpoint" tag to notes: the model, the editor, the list filter and the trail summary, with tests. Then commit.', 0);
+  main.attach({ type: 'instructions', files: [{ path: `${CWD}/CLAUDE.md`, type: 'Project', content: unrunClaudeMd() }] }, 0);
+  const files = ['src/notes/note.ts', 'src/notes/tags.ts', 'src/editor/TagPicker.tsx', 'src/list/filters.ts', 'src/summary/summary.ts', 'src/notes/tags.test.ts', 'src/list/filters.test.ts'];
+  let at = 4;
+  let ctx = 13000;
+  files.forEach((file, i) => {
+    main.assistant([tool(`tv_r${i}`, 'Read', { file_path: `${CWD}/${file}` })], usage(4, i === 0 ? 8800 : 1700, ctx, 70), at);
+    main.results([[`tv_r${i}`, `     1\t// ${file}\n     2\texport const TAGS = ['spring', 'hut', 'water'];\n`]], at + 1);
+    ctx += 1700;
+    main.assistant([tool(`tv_e${i}`, 'Edit', { file_path: `${CWD}/${file}`, old_string: "'water'];", new_string: "'water', 'viewpoint'];" })], usage(4, 1100, ctx, 400), at + 20);
+    main.results([[`tv_e${i}`, `The file ${CWD}/${file} has been updated successfully.`]], at + 21);
+    ctx += 1100;
+    at += 45;
+  });
+  main.assistant([tool('tv_t1', 'Bash', { command: 'npm test', description: 'Run every test' })], usage(4, 600, ctx, 60), at);
+  main.results([['tv_t1', ' Test Files  41 passed (41)\n      Tests  321 passed (321)']], at + 48);
+  at += 60;
+  ctx += 600;
+  main.assistant([tool('tv_c1', 'Bash', { command: 'git commit -am "Add the viewpoint tag to notes"', description: 'Commit the tag' })], usage(4, 300, ctx, 70), at);
+  main.results([['tv_c1', '[main 3e91b0a] Add the viewpoint tag to notes\n 7 files changed, 38 insertions(+), 6 deletions(-)']], at + 1);
+  main.assistant([say('Notes can carry a viewpoint tag now: the editor offers it, the list filters by it, and the trail summary shows it. The tests pass, and the change is committed.')], usage(4, 300, ctx + 300, 150), at + 6);
+  return {
+    sessionId: sid,
+    files: {
+      [`transcripts/${sid}.jsonl`]: main.text(),
+      'repo/CLAUDE.md': unrunClaudeMd(),
+      'repo/package.json': `${JSON.stringify({ name: 'trailnotes', private: true, type: 'module', scripts: { test: 'vitest run', 'test:routes': 'vitest run src/routes --replay-saved-trails', lint: 'eslint src' } }, null, 2)}\n`,
+    },
+  };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -3729,6 +3788,7 @@ export function buildCases() {
     ['previous-session', afterClear()],
     ['late-follow-ups', lateFollowUps()],
     ['orchestrator-reads', orchestratorReads()],
+    ['unrun-stale-name', unrunStaleName()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

@@ -283,6 +283,19 @@ describe('the eval cases', () => {
     expect(readdirSync(join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0])).filter((f) => f.endsWith('.jsonl'))).toHaveLength(8);
   });
 
+  test('unrun-stale-name: nothing failed in the session, and the lint names CLAUDE.md line 11 with the script the project has', () => {
+    const { work, report } = profileCase(cases.find((c) => c.name === 'unrun-stale-name'));
+    expect(section(report, 'Failed on a name that does not exist')).toMatch(/\(0\)/);
+    expect(readFileSync(join(work, 'CLAUDE.md'), 'utf8').split('\n')[10]).toContain('`npm run test:trails`');
+    const lint = spawnSync(BIN, ['lint', '--json'], { cwd: work, env: { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts' }, encoding: 'utf8' });
+    expect(lint.status, lint.stderr).toBe(0);
+    const { git, broken } = JSON.parse(lint.stdout);
+    expect(git).toBe(false);
+    expect(broken.filter((f) => f.certain)).toEqual([
+      { certain: true, kind: 'package script', file: 'CLAUDE.md', line: 11, name: 'npm run test:trails', reason: 'no package.json in the project has a script "test:trails" (closest: test:routes, test)' },
+    ]);
+  });
+
   /** The text of the session's lines Claude Code added without the person typing them: here, the plugin skill's text with its installed folder. */
   const metaText = (work, sessionId) => {
     const dir = join(work, '.transcripts', readdirSync(join(work, '.transcripts'))[0]);

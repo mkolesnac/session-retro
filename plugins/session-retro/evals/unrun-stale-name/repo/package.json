@@ -1,0 +1,10 @@
+{
+  "name": "trailnotes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:routes": "vitest run src/routes --replay-saved-trails",
+    "lint": "eslint src"
+  }
+}

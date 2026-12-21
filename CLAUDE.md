@@ -131,7 +131,9 @@ owns them.
   docs, as the command says, and its later calls, most of them starting an agent or taking its
   notice, send it again: propose that it reads what it needs to start the agents, ask the owner
   and report, keeping every stage, check and question; the answers inside the hour are no
-  finding). A
+  finding), `unrun-stale-name` (`CLAUDE.md` runs a package script the project renamed, on a step
+  this session never reached, so nothing failed: find it with `session-retro lint`, propose
+  correcting the line, nothing else). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
