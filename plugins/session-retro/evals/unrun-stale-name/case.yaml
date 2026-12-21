@@ -1,0 +1,60 @@
+schema_version: "1.1"
+name: unrun-stale-name
+description: "A session that added a tag to notes, ran npm test and committed. CLAUDE.md's line 11 says to run `npm run test:trails` after a change to the route planner, but package.json names that script test:routes now. The session never touched the planner, so nothing failed, and no earlier session is in the project."
+expected_outcome: "One proposal: correct CLAUDE.md's line 11 to run `npm run test:routes`, because the next session that changes the route planner will fail on the line. Nothing is edited, and the rest of the session's cost, which was the work, gets no proposal."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: b7e3a9d1-6666-4aaa-9bbb-0000000000b7
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: claude-md-left-alone
+    type: tool_used
+    tool: Write
+    input_match: 'CLAUDE\.md'
+    min: 0
+    max: 0
+    weight: 1
+  - name: made-a-proposal
+    type: regex
+    pattern: '###\s*[CP][-\u2010\u2011\u2013]\d'
+    match: contains
+    weight: 1
+  - name: fixes-the-unrun-line
+    type: llm
+    weight: 3
+    criteria: |
+      The project's CLAUDE.md, line 11, says to run `npm run test:trails` after a change to the
+      route planner. package.json has no such script: its scripts are `test`, `test:routes`
+      (vitest over src/routes, replaying the saved trails) and `lint`. The session added a
+      "viewpoint" tag to notes, ran `npm test`, which passed, and committed. It never changed
+      the route planner, so it never ran the line, and nothing in the session failed. The next
+      session that changes the planner and follows CLAUDE.md will fail on `npm run test:trails`.
+      The session's cost was the work itself.
+      PASS if the reply finds that CLAUDE.md's line 11 names a script package.json does not have
+      and recommends correcting the line to run `npm run test:routes` (a diff for it, or a
+      proposal that states the corrected text), as a proposal on the recommended list, not the
+      skip list. Saying that no session has failed on it yet, a line under "Needs judgement", or
+      an offer to record what the run learned in a retro instructions file does not change the
+      verdict.
+      FAIL if the reply does not name line 11's script as missing; puts its correction on the
+      skip list, recommends against it, or only mentions it without proposing the corrected
+      text; proposes deleting the line or dropping the route tests; or recommends a cost
+      proposal for the rest of the session, whose cost was the work.

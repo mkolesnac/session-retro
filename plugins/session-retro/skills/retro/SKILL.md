@@ -118,6 +118,18 @@ That session is the one this run is about. Where that line also names sessions
 that ended close before it, ask the owner which one they meant
 (`AskUserQuestion`) and profile it with `--session <id>`.
 
+Then, once:
+
+```
+session-retro lint --json
+```
+
+It reads the texts the project gives every session (each `CLAUDE.md` and its imports, the
+commands, skills and agents under `.claude/`, the hooks, the instructions file) and lists each
+name in them that points at nothing, with `certain` true where the history renamed or deleted
+it, the package file has no such script, or an import or a hook script is missing. It calls no
+model. A session need not have failed on a name for it to be listed.
+
 **Never `cat` a raw transcript.** A session with a hundred subagents holds
 hundreds of megabytes. To drill in, query the JSON profile with `node -e` or `jq`
 (every agent's calls with input, result size, duration and error text). Or open
@@ -269,6 +281,7 @@ found.
 | A large file read by most agents (the command itself, a whole reference document) | Every brief says "read X" when the agent needs one section of it | The brief passes the section (line range, or an extract the orchestrator writes once). Or the file is split so a stage loads only its part |
 | One external source reached through many WebFetch / curl / pdftotext / ad-hoc parsing calls, or a source script run with hand-tuned flags over and over | No tool answers the question directly, so agents rebuild the lookup each time | A script among the project's source tools (Harness → **Source tools**), modelled on the ones there: the source's facts in the header, a cache, retries that never turn a failure into "nothing found", exit codes that tell found, not found and inconclusive apart, a pure lib with a test. Then the command or skill that should call it |
 | A row in "Failed on a name that does not exist, named in a text the session was given" | The text names a command or script by a name it no longer has (renamed, moved), so every session that follows it fails once and finds the name again: the text's cost, not the session's slip | Correct the name in that text, cited with the earlier sessions' count. A text in an installed plugin: "A cause in an installed plugin" (Step 3) says where the fix goes |
+| A broken name with `certain` true in `session-retro lint`, whether or not any session failed on it | The text names a file, script, import, hook or command that the project renamed or deleted, or a package script its package file does not have, so the next session that follows the line fails on it | Correct the name in that text: to the new name the lint gives, or to the one the project uses now, read in the file the lint names (the closest scripts it lists are candidates, not answers). The lint's evidence is the history or the file itself, so no failed call is needed, and the saving is every session that follows the line. A name with `certain` false is not a finding: a run may write that file. The standing load is sizes, not a finding |
 | One subagent description spawned more than once | A rerun after a failure: the concurrency cap, the auto-mode classifier giving no verdict, a crashed agent. Or a check run again on each change: the next row | Find the failure in the Friction section. Fix the orchestration (respect the concurrency cap, resume rather than respawn), not the agent |
 | A row in "Checks run again" whose runs return the report of the run before, after edits their reports do not name | The command runs a check again on any change to what the check reads (a file's hash, every stage on every round), not on a change to what its findings rest on | Run each item of the check again only when what it rests on changed: record what each item cites, have the check cite all of it, and compare those. A duty that needs everything read goes to the stage that already performs it on every change, or to one stage. Every item whose cited parts changed is still checked afresh, by a new agent where the command asks for one |
 | The same refusal across many agents (an isolation guard, a code-reference guard), or "No such tool" | The briefs do not tell agents a rule the harness enforces, or name a tool they lack | Put the rule into the brief. Change a hook (Harness → **Hooks**) only when its refusal is a false positive, and say which |
@@ -454,8 +467,9 @@ If you cannot say why quality stays the same, the proposal fails the bar.
 **No proposal is a valid result.** Most of a session's cost is the work
 itself. A large audit is expensive because it is large. A cost driver earns a
 proposal only when the profile shows avoidable work: a repeat whose reason you
-read, a refusal, a re-spawn, a load the agent did not need, or a script kind
-that earlier sessions also wrote by hand. When nothing
+read, a refusal, a re-spawn, a load the agent did not need, a script kind
+that earlier sessions also wrote by hand, or a text naming what the project no longer has
+(`session-retro lint`'s certain names). When nothing
 clears that bar, say so and stop. Never stretch a weak signal to have
 something to report. A proposal whose evidence is mostly `unverified` (a cost you
 observed whose cause you would first measure is not), or
