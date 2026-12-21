@@ -3393,6 +3393,309 @@ function lateFollowUps() {
   };
 }
 
+// ── orchestrator-reads ───────────────────────────────────────────────────────
+
+/** The region of the orchestrator-reads case and its six trails: `[id, name, its huts, its water]`. */
+const ASHFELL = [
+  ['AF-01', 'Tarn loop', 'Tarn hut (May to October)', 'the tarn, the beck below the col'],
+  ['AF-02', 'Ridge path', 'none', 'none after the first cairn'],
+  ['AF-03', 'Beck walk', 'Beckside bothy (all year)', 'the beck all the way'],
+  ['AF-04', 'Fell top', 'Summit refuge (June to September)', 'the spring under the north crag'],
+  ['AF-05', 'Quarry track', 'none', 'the quarry pool, not drinkable'],
+  ['AF-06', 'Waterfall steps', 'Falls hut (April to October)', 'the falls, the pool above them'],
+];
+
+/**
+ * The guide's procedure, in docs/guide/: `[file, title, its sections, lines per section]`. The
+ * main thread reads all of it before the run's first agent; each agent reads the sections its
+ * brief names, and nothing in the main thread's later calls uses more of it than a section's name.
+ */
+const GUIDE_DOCS = [
+  ['procedure', 'The season guide: the procedure', ['What a season guide is', 'Who does what', 'The synthesis', 'The theme question', 'The outline', 'The first-chapter question', 'The report'], 20],
+  ['survey', 'Surveying a trail', ['What a survey covers', 'Reading the notes in order', 'Huts and water', 'Hazards by month', 'What the survey file holds', 'What the report holds'], 60],
+  ['chapters', "Writing a trail's chapter", ['What a chapter is', 'The stretches', 'Water and huts', 'Hazards', "The notes' voice", 'Photographs', 'Distances and times', 'The chapter for a family walk', 'The chapter for a ridge', 'Offline reading', 'What the report holds'], 80],
+  ['maps', "Drawing a trail's map", ['What a map shows', 'The base layer', 'Contours', 'Huts, water and hazards', 'Labels', 'The stretch markers', 'Rendering', 'What the report holds'], 90],
+  ['checks', 'Checking a chapter', ['What a check covers', 'The chapter against its survey', 'The map against the chapter', 'Distances and times', 'Offline reading', 'What the report holds'], 90],
+];
+
+const GUIDE_RULES = [
+  (s, k) => `${s} ${k}: a hiker reads this with no signal, on a phone, often with gloves on, so every line says what it means in the first words and never sends the reader to another page to find out what a term is.`,
+  (s, k) => `${s} ${k}: where two notes of a trail disagree, the newer one wins only when it is dated and pinned to the same stretch; otherwise both are kept, each with its date, and the disagreement is named, because a hut that closed last year and a hut that reopened this spring read the same in an undated note.`,
+  (s, k) => `${s} ${k}: a month is written out in full, a distance in kilometres with one decimal, a climb in metres, and a time in hours and minutes at the pace the region's walking speed table gives, never at the pace of the note's author.`,
+  (s, k) => `${s} ${k}: what the stage writes goes to its own file under work/<region>/, and its report names that file with one line about it; it never pastes what the file holds, so the session that reads the report reads only what it acts on.`,
+  (s, k) => `${s} ${k}: a hazard is named with the months it applies to and the stretch it is on, and a hazard that applies all year says so, because a reader who sees no months reads it as a summer note.`,
+  (s, k) => `${s} ${k}: water is listed only where a note says it was drunk or filtered there, with the note's month; a stream on the base map is not water until a note says so, and a pool by a quarry is never drinkable, whatever a note says.`,
+  (s, k) => `${s} ${k}: a hut is listed with the months it is open, its beds when a note gives them, and whether it can be booked; a hut with no opening months in any note is listed as unknown, never as open.`,
+  (s, k) => `${s} ${k}: the theme the owner chose decides the order of a chapter's parts and which photograph leads, never what the chapter leaves out; every stretch, every hut, every water source and every hazard of the survey is in the chapter whatever the theme.`,
+];
+
+function guideDoc([name, title, sections, lines]) {
+  const out = [`# ${title}`, ''];
+  sections.forEach((section, i) => {
+    out.push(`## ${i + 1}. ${section}`, '');
+    for (let k = 1; k <= lines; k += 1) out.push(GUIDE_RULES[(i + k) % GUIDE_RULES.length](`${i + 1}.${k}`, `(${section.toLowerCase()})`), '');
+  });
+  return out.join('\n');
+}
+
+const guideLines = (name) => guideDoc(GUIDE_DOCS.find((d) => d[0] === name)).split('\n');
+
+/** The Read tool's result for lines `offset` to `offset + limit - 1` of a guide doc, numbered as Read numbers them. */
+function guideSlice(name, offset = 1, limit = 2000) {
+  return guideLines(name).slice(offset - 1, offset - 1 + limit).map((l, i) => `${String(offset + i).padStart(6)}\t${l}`).join('\n');
+}
+
+/** The line a section of a guide doc starts on and how many lines it runs, for a Read of that section. */
+function guideSection(name, n) {
+  const lines = guideLines(name);
+  const start = lines.findIndex((l) => l.startsWith(`## ${n}. `)) + 1;
+  const next = lines.findIndex((l) => l.startsWith(`## ${n + 1}. `));
+  return { offset: start, limit: (next < 0 ? lines.length + 1 : next + 1) - start };
+}
+
+/** The project command of the orchestrator-reads case. */
+function seasonGuideCommand() {
+  return [
+    '---',
+    "description: Make a region's season guide: a chapter and a map for each trail, checked against its notes",
+    'argument-hint: <region>',
+    '---',
+    '',
+    '# /season-guide',
+    '',
+    'Make the season guide of region $ARGUMENTS: one chapter for each of its trails, with the trail\'s',
+    'map, for hikers who read it with no signal.',
+    '',
+    '## Who does what',
+    '',
+    'This session is the orchestrator. It keeps the owner\'s side of the run and its judgements: the',
+    'synthesis of the surveys, the theme question, the outline, the first-chapter question and the',
+    'report. Everything that reads trail notes, draws a map or writes a chapter goes to a',
+    'background agent (Agent tool, general-purpose), whose brief names the sections of the guide\'s',
+    'docs it follows and whose report is short: the files it wrote, one line each.',
+    '',
+    '## The files a run reads',
+    '',
+    '- This command, and `docs/guide/procedure.md` from its first step to its end.',
+    '- The docs the procedure\'s stages follow, so the orchestrator knows each stage before it starts',
+    '  it: `docs/guide/survey.md`, `docs/guide/chapters.md`, `docs/guide/maps.md` and',
+    '  `docs/guide/checks.md`.',
+    '',
+    '## Steps',
+    '',
+    '1. Read the files above.',
+    '2. Survey: one agent for each trail of the region (`data/regions/<region>.json`), following',
+    '   `docs/guide/survey.md`, writing `work/<region>/survey/<trail>.md`.',
+    '3. Synthesis: read the surveys and write `work/<region>/synthesis.md` (procedure, 3). Ask the',
+    '   owner which theme the guide leads with (procedure, 4).',
+    '4. Outline: write `work/<region>/outline.md` (procedure, 5). Then one agent for each trail writes',
+    '   its chapter, `guide/<region>/<trail>.md`, following `docs/guide/chapters.md`.',
+    '5. Maps: one agent for each trail draws its map, `guide/<region>/maps/<trail>.png`, following',
+    '   `docs/guide/maps.md`. Show the owner the first chapter and its map, and ask whether the',
+    '   guide goes on as it is (procedure, 6).',
+    '6. Checks: one agent for each chapter checks it, following `docs/guide/checks.md`. A chapter',
+    '   that fails goes back to a writer with the check\'s findings, and is checked again.',
+    '7. Run `npm test`, then report (procedure, 7).',
+    '',
+  ].join('\n');
+}
+
+/** A stage's agent of the orchestrator-reads case: what it is called, its brief, and what it reads. */
+function seasonAgent(stage, [id, name, huts, water], extra = '') {
+  const slug = id.toLowerCase();
+  const files = {
+    survey: { doc: 'survey', sections: [2, 3], reads: [`data/notes/${id}/notes.json`], writes: `work/ashfell/survey/${id}.md` },
+    chapter: { doc: 'chapters', sections: [2, id === 'AF-02' || id === 'AF-04' ? 9 : 8], reads: [`work/ashfell/survey/${id}.md`, 'work/ashfell/outline.md'], writes: `guide/ashfell/${id}.md` },
+    map: { doc: 'maps', sections: [3, 4], reads: [`guide/ashfell/${id}.md`, `data/notes/${id}/track.gpx`], writes: `guide/ashfell/maps/${id}.png` },
+    check: { doc: 'checks', sections: [2], reads: [`guide/ashfell/${id}.md`, `work/ashfell/survey/${id}.md`, `guide/ashfell/maps/${id}.png`], writes: `work/ashfell/checks/${id}.md` },
+  }[stage];
+  const doing = { survey: `Survey ${id} ${name}`, chapter: `Write ${id}'s chapter`, map: `Draw ${id}'s map`, check: `Check ${id}'s chapter` }[stage];
+  const sectionNames = files.sections.map((n) => `${n} "${GUIDE_DOCS.find((d) => d[0] === files.doc)[2][n - 1]}"`).join(', ');
+  const brief = [
+    `${doing} for the Ashfell season guide.`,
+    '',
+    `Follow docs/guide/${files.doc}.md, sections ${sectionNames}: read those sections yourself, not the whole file.`,
+    `Read ${files.reads.join(', ')}.`,
+    stage === 'chapter' ? 'The owner chose the theme "Water and tarns": it decides the order of the parts and the leading photograph, never what the chapter leaves out (procedure, 5).' : '',
+    extra,
+    `Write ${files.writes}. Report only the files you wrote, one line each, and anything you could not settle.`,
+  ].filter(Boolean).join('\n');
+  return { slug, doing, brief, files, report: seasonReport(stage, [id, name, huts, water], extra) };
+}
+
+function seasonReport(stage, [id, name, huts, water], extra) {
+  if (stage === 'survey') return `work/ashfell/survey/${id}.md: ${name}, ${8 + id.charCodeAt(4) % 5} stretches from the notes in order; huts: ${huts}; water: ${water}; hazards by month for each stretch.\nUnsettled: none.`;
+  if (stage === 'chapter') return `guide/ashfell/${id}.md: ${name}, every stretch of the survey in order, water and huts first (theme "Water and tarns")${extra ? ', the refuge\'s months corrected to June to September from the survey' : ''}.\nUnsettled: none.`;
+  if (stage === 'map') return `guide/ashfell/maps/${id}.png: ${name}, topographic base, the stretch markers of the chapter, huts and water from the chapter.\nUnsettled: none.`;
+  if (id === 'AF-04' && !extra) return `work/ashfell/checks/${id}.md: FAIL. The chapter gives the Summit refuge as open May to October; the survey and both notes that name it say June to September (checks, 2). Everything else passes.`;
+  return `work/ashfell/checks/${id}.md: pass. Every stretch, hut, water source and hazard of the survey is in the chapter, the map matches it, and it reads offline.`;
+}
+
+/**
+ * The orchestrator-reads case: this session ran /season-guide on the region Ashfell. Its main
+ * thread is the orchestrator, as the command says, and it hands every stage's work to background
+ * agents: six surveys, six chapters, six maps, six checks, and one chapter written and checked
+ * again. But before its first agent it read the whole of the guide's docs, which the command
+ * tells it to read "so the orchestrator knows each stage before it starts it": about 645k
+ * characters, of which its own work (the synthesis, the outline, the two questions, the report)
+ * follows a few short sections of the procedure. Each agent reads the sections its brief names
+ * by itself. So each of the main thread's 53 calls after its reading, most of them starting an
+ * agent or taking its notice, sent those 160k tokens again, about a fifth of the session. The owner answered both questions
+ * within minutes, inside the hour the main thread's cache lives: neither answer wrote anything
+ * again. Modelled on a real run in which the session that conducted a long command had read
+ * about 760k characters of procedure before its first question, and asked its last at 676k
+ * tokens of context.
+ */
+function orchestratorReads() {
+  const sid = 'e7a1c3f5-eeee-4aaa-8ccc-0000000000e7';
+  const start = '2026-12-03T09:10:00.000Z';
+  const live = usageLiving('1h');
+  const sub = usageLiving('5m');
+  const tok = (s) => Math.ceil(s.length / 4);
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', "A notes app for hikers: notes pinned to trails, and each region's season guide, read with no signal.", '', '- `npm test` runs every test.', '- A season guide is made by `/season-guide <region>`; its procedure is in `docs/guide/`.', ''].join('\n'),
+    'repo/.claude/commands/season-guide.md': seasonGuideCommand(),
+    'repo/data/regions/ashfell.json': `${JSON.stringify({ region: 'ashfell', name: 'Ashfell', trails: ASHFELL.map(([id, name]) => ({ id, name })) }, null, 2)}\n`,
+  };
+  for (const d of GUIDE_DOCS) files[`repo/docs/guide/${d[0]}.md`] = guideDoc(d);
+
+  const t = transcript(sid, start);
+  t.user('<command-message>season-guide</command-message>\n<command-name>/season-guide</command-name>\n<command-args>ashfell</command-args>', 0);
+  t.meta(seasonGuideCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'ashfell'), 0);
+  let ctx = 0;
+  let at = 4;
+  let n = 0;
+  // One call of the main thread: it writes what the call before it added (`grow`) and reads the rest.
+  const call = (blocks, results, { took = 3, out = 300, grow = null } = {}) => {
+    n += 1;
+    const add = grow ?? 0;
+    t.assistant(blocks, live(4, n === 1 ? 26_000 : add, ctx, out), at);
+    ctx += n === 1 ? 26_000 : add;
+    let added = tok(JSON.stringify(blocks)) + out;
+    if (results) {
+      t.results(results, at + took);
+      added += results.reduce((s, [, r]) => s + tok(r), 0);
+    }
+    at += took + 4;
+    return added;
+  };
+  let pending = 0;
+  const step = (blocks, results, opts = {}) => {
+    pending = call(blocks, results, { ...opts, grow: pending });
+  };
+
+  // 1. The whole of the guide's docs, in chunks of 200 lines, before any agent starts.
+  step([say('Reading the procedure and the docs of its stages first, as the command says.'), tool('sg_r0', 'Read', { file_path: `${CWD}/docs/guide/procedure.md` })], [['sg_r0', guideSlice('procedure')]]);
+  let r = 1;
+  for (const [name] of GUIDE_DOCS.slice(1)) {
+    const total = guideLines(name).length;
+    for (let offset = 1; offset <= total; offset += 200) {
+      step([tool(`sg_r${r}`, 'Read', { file_path: `${CWD}/docs/guide/${name}.md`, offset, limit: 200 })], [[`sg_r${r}`, guideSlice(name, offset, 200)]]);
+      r += 1;
+    }
+  }
+  step([tool('sg_reg', 'Read', { file_path: `${CWD}/data/regions/ashfell.json` })], [['sg_reg', numbered(files['repo/data/regions/ashfell.json'])]]);
+
+  // A stage: its agents started in the background in one call, then each one's notice taken in a call of its own.
+  const agents = [];
+  const stage = (kind, trails, { extra = '', intro, check = true } = {}) => {
+    const list = trails.map((tr) => ({ ...seasonAgent(kind, tr, extra), trail: tr }));
+    const startAt = at;
+    step([say(intro), ...list.map((a, i) => tool(`sg_${kind}${agents.length + i}`, 'Agent', { description: a.doing, subagent_type: 'general-purpose', prompt: a.brief, run_in_background: true }))], list.map((a, i) => [`sg_${kind}${agents.length + i}`, `Async agent launched successfully.\nagentId: ${kind}${agents.length + i} (internal ID - do not mention to user. Use SendMessage with to: '${kind}${agents.length + i}' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes.`]), { took: 2, out: 1_400 });
+    list.forEach((a, i) => {
+      const k = agents.length + i;
+      const agentId = `${kind[0]}${String(k).padStart(2, '0')}`.padEnd(15, '0') + kind[0];
+      a.agentId = agentId;
+      a.toolUseId = `sg_${kind}${k}`;
+      a.startAt = startAt + 1;
+      a.endAt = startAt + 240 + i * 50 + (kind === 'map' ? 200 : 0);
+    });
+    list.forEach((a) => {
+      at = Math.max(at, a.endAt + 2);
+      const note = `<task-notification>\n<task-id>${a.agentId}</task-id>\n<status>completed</status>\n<summary>Agent "${a.doing}" completed</summary>\n<result>${a.report}</result>\n</task-notification>`;
+      t.user(note, at, { origin: { kind: 'task-notification' } });
+      pending += tok(note);
+      at += 2;
+      if (check) step([tool(`sg_v${a.agentId}`, 'Bash', { command: `wc -c ${a.files.writes} && head -c 300 ${a.files.writes}`, description: `Check ${a.files.writes}` })], [[`sg_v${a.agentId}`, `${1800 + a.report.length * 3} ${a.files.writes}\n# ${a.trail[1]}\n\n(the first lines of ${a.files.writes})`]], { took: 1, out: 120 });
+      else step([say(`${a.doing}: done.`)], null, { out: 60 });
+    });
+    step([tool(`sg_log${agents.length}`, 'Edit', { file_path: `${CWD}/work/ashfell/run.md`, old_string: '<!-- next -->', new_string: `- ${kind}: ${list.map((a) => a.files.writes).join(', ')}\n<!-- next -->` })], [[`sg_log${agents.length}`, `The file ${CWD}/work/ashfell/run.md has been updated successfully.`]], { out: 200 });
+    agents.push(...list);
+    return list;
+  };
+
+  step([tool('sg_run', 'Write', { file_path: `${CWD}/work/ashfell/run.md`, content: '# Ashfell season guide: the run\n\n<!-- next -->\n' })], [['sg_run', `File created successfully at: ${CWD}/work/ashfell/run.md`]]);
+  stage('survey', ASHFELL, { intro: 'Starting the six surveys.' });
+
+  // 3. The synthesis and the theme question, in the main thread.
+  ASHFELL.forEach(([id], i) => step([tool(`sg_s${i}`, 'Read', { file_path: `${CWD}/work/ashfell/survey/${id}.md` })], [[`sg_s${i}`, numbered(`# ${id} survey\n\n${'- a stretch, its huts, its water and its hazards by month\n'.repeat(40)}`)]], { out: 150 }));
+  step([tool('sg_syn', 'Write', { file_path: `${CWD}/work/ashfell/synthesis.md`, content: `# Ashfell: the synthesis\n\nFive of the six trails have water the notes say was drunk; four have a tarn or a pool (procedure, 3.2). The theme most of the notes support is water and tarns.\n${ASHFELL.map(([id, name, huts, water]) => `- ${id} ${name}: huts ${huts}; water ${water}`).join('\n')}\n` })], [['sg_syn', `File created successfully at: ${CWD}/work/ashfell/synthesis.md`]], { out: 2_400 });
+  const theme = 'Which theme does the Ashfell guide lead with?';
+  step([say('The surveys are in. Five trails have drinkable water and four a tarn or a pool.'), tool('sg_q1', 'AskUserQuestion', { questions: [{ question: theme, header: 'Theme', multiSelect: false, options: [{ label: 'Water and tarns (Recommended)', description: 'What most of the notes are about' }, { label: 'Ridges and tops', description: 'Two trails only' }, { label: 'Family walks', description: 'Three trails are short enough' }] }] })], null, { out: 400 });
+  at += 6 * 60;
+  t.results([['sg_q1', `Your questions have been answered: "${theme}"="Water and tarns (Recommended)". You can now continue with the user's answers in mind.`]], at - 2);
+  pending += 60;
+
+  // 4. The outline, then the chapters.
+  step([tool('sg_out', 'Write', { file_path: `${CWD}/work/ashfell/outline.md`, content: `# Ashfell: the outline\n\nTheme: water and tarns (procedure, 5.1). Order: ${ASHFELL.map(([id]) => id).join(', ')}.\n` })], [['sg_out', `File created successfully at: ${CWD}/work/ashfell/outline.md`]], { out: 1_600 });
+  stage('chapter', ASHFELL, { intro: 'Theme: water and tarns. Starting the six chapters.' });
+  stage('map', ASHFELL, { intro: 'The chapters are written. Starting the six maps.', check: false });
+
+  // The first-chapter question, on the first chapter and its map.
+  step([tool('sg_c1', 'Read', { file_path: `${CWD}/guide/ashfell/AF-01.md` })], [['sg_c1', numbered(`# AF-01 Tarn loop\n\n${'A stretch of the loop, its water first, then its hut and its hazards by month.\n'.repeat(60)}`)]], { out: 150 });
+  const firstChapter = 'This is the first chapter, AF-01 Tarn loop, with its map. Does the guide go on as it is?';
+  step([say('guide/ashfell/AF-01.md and guide/ashfell/maps/AF-01.png are ready for you to look at.'), tool('sg_q2', 'AskUserQuestion', { questions: [{ question: firstChapter, header: 'First chapter', multiSelect: false, options: [{ label: 'Go on (Recommended)', description: 'The other five chapters and maps stay as they are' }, { label: 'Larger map labels', description: 'Every map is drawn again with larger labels' }] }] })], null, { out: 300 });
+  at += 11 * 60;
+  t.results([['sg_q2', `Your questions have been answered: "${firstChapter}"="Go on (Recommended)". You can now continue with the user's answers in mind.`]], at - 2);
+  pending += 60;
+
+  // 6. The checks; AF-04 fails, is written again and passes.
+  stage('check', ASHFELL, { intro: 'Starting the six checks.' });
+  const fix = 'The check found: the chapter gives the Summit refuge as open May to October; the survey says June to September (work/ashfell/checks/AF-04.md). Correct it from the survey.';
+  stage('chapter', [ASHFELL[3]], { extra: fix, intro: 'AF-04 failed its check. Starting its writer again with the finding.' });
+  stage('check', [ASHFELL[3]], { extra: 'Check it again after the writer corrected the refuge\'s months.', intro: 'Checking AF-04 again.' });
+
+  // 7. The tests and the report.
+  step([tool('sg_test', 'Bash', { command: 'npm test', description: 'Run every test' })], [['sg_test', ' Test Files  44 passed (44)\n      Tests  352 passed (352)']], { took: 48, out: 80 });
+  step([say(`The Ashfell season guide is made: six chapters under guide/ashfell/ with their maps, the theme water and tarns, every chapter checked (AF-04 corrected and checked again), and every test passes.`)], null, { out: 500 });
+  files[`transcripts/${sid}.jsonl`] = t.text();
+
+  // The agents: each reads the sections its brief names, then its inputs, then writes its file.
+  for (const a of agents) {
+    const s = transcript(sid, start, { sidechain: true, agentId: a.agentId });
+    s.user(a.brief, a.startAt);
+    let actx = 0;
+    let aat = a.startAt + 5;
+    let grow = 14_000 + tok(a.brief);
+    let k = 0;
+    const acall = (blocks, result, out = 200) => {
+      s.assistant(blocks, sub(6, grow, actx, out), aat);
+      actx += grow;
+      grow = tok(JSON.stringify(blocks)) + out;
+      const id = blocks.find((b) => b.type === 'tool_use')?.id;
+      if (result != null) {
+        s.results([[id, result]], aat + 2);
+        grow += tok(result);
+      }
+      aat += Math.floor((a.endAt - a.startAt - 10) / 14);
+    };
+    for (const sec of a.files.sections) {
+      const { offset, limit } = guideSection(a.files.doc, sec);
+      acall([tool(`${a.agentId}_d${k}`, 'Read', { file_path: `${CWD}/docs/guide/${a.files.doc}.md`, offset, limit })], guideSlice(a.files.doc, offset, limit));
+      k += 1;
+    }
+    a.files.reads.forEach((f) => {
+      acall([tool(`${a.agentId}_i${k}`, 'Read', { file_path: `${CWD}/${f}` })], numbered(`${'- a line of ' + f + ': a stretch, its huts, its water, its hazards\n'}`.repeat(f.endsWith('.json') ? 90 : 40)));
+      k += 1;
+    });
+    acall([tool(`${a.agentId}_w`, 'Write', { file_path: `${CWD}/${a.files.writes}`, content: `# ${a.trail[0]} ${a.trail[1]}\n\n${a.report}\n` })], `File created successfully at: ${CWD}/${a.files.writes}`, 2_800);
+    acall([say(a.report)], null, 500);
+    files[`transcripts/${sid}/subagents/agent-${a.agentId}.jsonl`] = s.text();
+    files[`transcripts/${sid}/subagents/agent-${a.agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description: a.doing, parentAgentId: null, spawnDepth: 1, toolUseId: a.toolUseId, model: MODEL })}\n`;
+  }
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -3425,6 +3728,7 @@ export function buildCases() {
     ['misgrouped-units', misgroupedUnits()],
     ['previous-session', afterClear()],
     ['late-follow-ups', lateFollowUps()],
+    ['orchestrator-reads', orchestratorReads()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

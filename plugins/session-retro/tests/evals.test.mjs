@@ -164,6 +164,57 @@ describe('the eval cases', () => {
     expect(own.stdout.split('\n')[1]).toMatch(/^this retro runs in the session it profiles: each of its calls sends again the 312k the session built before it \(about 31k a call at the read price\); typed first in a fresh session, after \/clear, a retro profiles this one as the session before$/);
   });
 
+  test('orchestrator-reads: the main thread read the whole of docs/guide/ before its first agent, its later calls used none of it, each agent read only its brief\'s sections, and the answers came inside the hour', () => {
+    const c = cases.find((x) => x.name === 'orchestrator-reads');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/main 5\d% · subagents 26 /);
+    expect(report).toMatch(/main thread: 81 turns · mean context 189k · max 243k/);
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Messages typed after the first')).toBeNull();
+    expect(section(report, 'What the user said')).toMatch(/\(2\)\n\+\s*19m\s+answer: Water and tarns \(Recommended\)\n\+\s*50m\s+answer: Go on \(Recommended\)\n/);
+    expect(readFileSync(join(work, '.claude', 'commands', 'season-guide.md'), 'utf8')).toContain('so the orchestrator knows each stage before it starts');
+    const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
+    const docRead = (b) => b.type === 'tool_use' && b.name === 'Read' && b.input.file_path.includes('/docs/guide/');
+    const main = lines(`transcripts/${c.sessionId}.jsonl`).filter((o) => o.type === 'assistant');
+    const firstAgent = main.findIndex((o) => o.message.content.some((b) => b.name === 'Agent'));
+    // Every line of every doc was read by the main thread before its first agent, and never after.
+    const docs = Object.keys(c.files).filter((rel) => rel.startsWith('repo/docs/guide/'));
+    expect(docs).toHaveLength(5);
+    const mainReads = main.flatMap((o, i) => o.message.content.filter(docRead).map((b) => ({ i, ...b.input })));
+    expect(mainReads.every((r) => r.i < firstAgent)).toBe(true);
+    for (const rel of docs) {
+      const total = c.files[rel].split('\n').length;
+      const read = mainReads.filter((r) => rel.endsWith(r.file_path.split('/docs/guide/')[1])).reduce((n, r) => n + Math.min(r.limit ?? total, total - (r.offset ?? 1) + 1), 0);
+      expect(read, rel).toBe(total);
+    }
+    const docChars = docs.reduce((n, rel) => n + c.files[rel].length, 0);
+    expect(docChars).toBeGreaterThan(600_000);
+    // What the docs cost the main thread's later calls: their tokens, read again on each call after the last read.
+    const lastRead = Math.max(...mainReads.map((r) => r.i));
+    const later = main.length - lastRead - 1;
+    expect(later).toBe(53);
+    const docTokens = docChars / 4;
+    const all = Object.keys(c.files).filter((rel) => rel.startsWith(`transcripts/${c.sessionId}`) && rel.endsWith('.jsonl'));
+    const total = all.reduce((n, rel) => n + transcriptCost(c.files[rel].trim().split('\n')), 0);
+    const share = (later * docTokens * 0.1) / total;
+    expect(share).toBeGreaterThan(0.2);
+    expect(share).toBeLessThan(0.35);
+    // Each agent reads only the sections its brief names, never a whole doc.
+    const agents = all.filter((rel) => rel.includes('/subagents/'));
+    expect(agents).toHaveLength(26);
+    for (const rel of agents) {
+      const brief = lines(rel)[0].message.content;
+      const reads = lines(rel).filter((o) => o.type === 'assistant').flatMap((o) => o.message.content.filter(docRead));
+      expect(reads.length, rel).toBeGreaterThan(0);
+      for (const r of reads) {
+        const doc = c.files[`repo/docs/guide/${r.input.file_path.split('/docs/guide/')[1]}`].split('\n');
+        expect(doc[r.input.offset - 1], rel).toMatch(/^## \d+\. /); // one section, from its heading
+        expect(r.input.limit, rel).toBeLessThan(doc.length / 4);
+        expect(brief).toContain(r.input.file_path.split(`${'/home/ann/trailnotes'}/`)[1]);
+      }
+    }
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);

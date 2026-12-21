@@ -126,7 +126,12 @@ owns them.
   fetch), `late-follow-ups` (a long run of a command left its branch uncommitted, and
   fourteen hours later "commit the changes" wrote the whole context to the cache again and sent
   it on four calls: say what it cost and that a fresh session after `/clear` costs a fraction,
-  the answer to the run's question inside the hour is no finding, edit nothing). A
+  the answer to the run's question inside the hour is no finding, edit nothing), `orchestrator-reads`
+  (the main thread of a run hands every stage to agents, but first reads the whole of the stages'
+  docs, as the command says, and its later calls, most of them starting an agent or taking its
+  notice, send it again: propose that it reads what it needs to start the agents, ask the owner
+  and report, keeping every stage, check and question; the answers inside the hour are no
+  finding). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
