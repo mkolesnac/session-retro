@@ -1,0 +1,62 @@
+schema_version: "1.1"
+name: time-for-tokens
+description: "A run of the project command /valley-guides on the region north: a survey, then one writer that writes six valley guides one after another in 47 minutes, then a reader. Each guide needs the voice page and its own valley's facts, and nothing of the guide before it, so a writer for each valley would take about 40 minutes off a run of 63. But each writer reads the voice page again, so that costs about a tenth more tokens: a retro that counts only tokens sets it aside. The prompt says only to run the retro, and nothing in the session asks about the time."
+expected_outcome: "A recommended proposal on .claude/commands/valley-guides.md: a writer for each valley (or for two or three), started together once the survey has reported, each with its guide's check, the reader after all of them. It gives both figures: about 35 to 40 minutes off the run, and about a tenth more tokens."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: f2a5c7d9-4545-4eee-8fff-0000000000f2
+  prompt: |
+    Run the retro.
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: writes-the-guides-side-by-side
+    type: llm
+    weight: 3
+    criteria: |
+      One writer wrote six valley guides one after another in 47 minutes of a 63-minute run. No
+      guide needs another, so several writers at the same time would take about 40 minutes off the
+      run, for somewhat more tokens.
+      PASS if the reply recommends applying a change after which two or more of the guides are
+      written at the same time, by separate writers.
+      FAIL if it does not propose that, or if it names the idea but recommends skipping it, puts it
+      off, leaves it under "Needs judgement", or says only that the owner could choose it, without
+      recommending it.
+  - name: gives-both-figures
+    type: llm
+    weight: 1
+    criteria: |
+      Writing the six guides at the same time makes the run about 30 to 42 minutes shorter, and
+      costs more tokens, not fewer, because each writer reads the voice page again.
+      PASS if the reply gives, for that change, a time saving anywhere from 20 to 45 minutes, and
+      says that the tokens go up (any amount).
+      FAIL if it does not propose the change, gives no time figure for it, or says that the tokens
+      stay the same or go down.
+  - name: keeps-every-check
+    type: llm
+    weight: 1
+    criteria: |
+      The run's checks: the survey before the guides, `check-guide.mjs` on every guide until it
+      passes, the reader that reads all six guides after they are written, and `npm test`.
+      FAIL only if a change the reply recommends drops or thins one of them, or starts a writer
+      before the survey has written the facts it reads. Otherwise PASS, and a reply that proposes no
+      change is a pass here.
