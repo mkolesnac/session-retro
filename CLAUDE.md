@@ -144,8 +144,8 @@ owns them.
   `long-chain` (four and a half hours of a command under three leads, every agent two levels
   down: the page lead waits on its agents one at a time, a long agent runs beside them, and the
   procedure builds four phases one at a time because every phase edits the stylesheet and the
-  page, though the last three build sections of their own and read of the phase before only
-  its report: propose building those three together once the first has made the frame, each
+  page, which each later phase does after every section it writes, though the last three build
+  sections of their own and read of the phase before only its report: propose building those three together once the first has made the frame, each
   writing only its own files, with the minutes saved and the tokens the same, keeping every
   check). A change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture

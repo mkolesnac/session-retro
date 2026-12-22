@@ -269,6 +269,8 @@ describe('the eval cases', () => {
     const c = cases.find((x) => x.name === 'long-chain');
     const { work, report } = profileCase(c);
     expect(report).toMatch(/^wall 4\.5h · cost 3\.\dM input-eq tokens/m);
+    // Each later phase edits the shared stylesheet and page after every section it writes.
+    for (const key of ['pestretches', 'pehuts', 'pegetting']) expect(c.files[`transcripts/${c.sessionId}/subagents/agent-${key.padEnd(16, '0')}.jsonl`].match(/"name":"Edit","input":\{"file_path":"[^"]+site\/styles\.css"/g).length, key).toBeGreaterThanOrEqual(3);
     expect(report).toMatch(/subagents by depth: d1=3 d2=37 /);
     // The page lead's cache rewrites are the largest token cost.
     expect(section(report, 'Agents by cost')).toMatch(/^\s*3\d%.*\s3\.9h\s.*Page lead: PN-40 guide page$/m);
@@ -280,7 +282,7 @@ describe('the eval cases', () => {
     expect(procedure).toContain('one builder per phase, one after another, never two at the same time, since every phase edits the stylesheet and the page');
     expect(procedure).toContain("One writer writes every angle's page, one after another");
     // Each later phase's report lists only what it built, and its sections are its own.
-    for (const k of [2, 3, 4]) expect(readFileSync(join(work, 'guide', 'PN-40', 'work', `phase-${k}-report.md`), 'utf8')).toMatch(/^Wrote site\/sections\/[\w-]+\.html(, site\/sections\/[\w-]+\.html)*; added their rules to site\/styles\.css/m);
+    for (const k of [2, 3, 4]) expect(readFileSync(join(work, 'guide', 'PN-40', 'work', `phase-${k}-report.md`), 'utf8')).toMatch(/^Wrote site\/sections\/[\w-]+\.html(, site\/sections\/[\w-]+\.html)*; after each one, added its rules to site\/styles\.css/m);
     const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
     const sub = `transcripts/${c.sessionId}/subagents/`;
     const writes = (key) => lines(`${sub}agent-${key.padEnd(16, '0')}.jsonl`).filter((o) => o.type === 'assistant').flatMap((o) => o.message.content.filter((b) => b.name === 'Write').map((b) => b.input.file_path.replace(`/home/ann/trailnotes/guide/PN-40/`, '')));
