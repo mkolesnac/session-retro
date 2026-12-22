@@ -3755,6 +3755,165 @@ function unrunStaleName() {
   };
 }
 
+// ── serial-phases ────────────────────────────────────────────────────────────
+
+/** The phases of the offline pack: `[key, title, script, what it writes, minutes its script runs]`. */
+const PACK_PHASES = [
+  ['manifest', 'Manifest', 'pack-manifest.mjs', 'pack/PN-22/manifest.json', 4],
+  ['tiles', 'Map tiles', 'render-tiles.mjs', 'pack/PN-22/tiles/', 14],
+  ['elevation', 'Elevation', 'elevation-profile.mjs', 'pack/PN-22/elevation.json', 9],
+  ['notes', 'Notes', 'bundle-notes.mjs', 'pack/PN-22/notes.json', 6],
+  ['photos', 'Photos', 'resize-photos.mjs', 'pack/PN-22/photos/', 12],
+  ['check', 'Check', 'check-pack.mjs', null, 3],
+];
+
+/** The project command of the serial-phases case. */
+function offlinePackCommand() {
+  return [
+    '---',
+    'description: Build the offline pack of one trail, what the app downloads to show it with no signal',
+    'argument-hint: <trail>',
+    '---',
+    '',
+    '# /offline-pack',
+    '',
+    'Build the offline pack of trail $ARGUMENTS: everything the app downloads so a hiker can follow the',
+    'trail with no signal.',
+    '',
+    'The pack is built in phases. Each phase is one agent (Agent tool, general-purpose) whose brief names',
+    'its phase, the script it runs and the files it writes, and whose report is one line per file. Start',
+    'each phase once the one before has reported.',
+    '',
+    '1. Manifest: `node scripts/pack-manifest.mjs <trail>` writes `pack/<trail>/manifest.json`, the',
+    "   trail's stretches, their bounds, its photos and the pack's file list.",
+    '2. Map tiles: `node scripts/render-tiles.mjs <trail>` renders the tiles of the bounds the manifest',
+    '   lists into `pack/<trail>/tiles/`.',
+    "3. Elevation: `node scripts/elevation-profile.mjs <trail>` writes `pack/<trail>/elevation.json`, the",
+    "   profile of the manifest's stretches.",
+    "4. Notes: `node scripts/bundle-notes.mjs <trail>` writes `pack/<trail>/notes.json`, the trail's notes",
+    "   in the manifest's order of stretches.",
+    "5. Photos: `node scripts/resize-photos.mjs <trail>` writes the manifest's photos at phone size into",
+    '   `pack/<trail>/photos/`.',
+    '6. Check: `node scripts/check-pack.mjs <trail>` checks every file the manifest lists. A file that',
+    '   fails goes back to its phase.',
+    '7. Run `npm test`, then report the pack and its size.',
+    '',
+  ].join('\n');
+}
+
+/** A phase's script, as the repository holds it: its header says what it reads and writes. */
+function packScript([key, title, script, writes]) {
+  const reads = key === 'manifest' ? 'data/trails/<trail>.json and data/notes/<trail>/' : key === 'check' ? 'pack/<trail>/ in full' : 'pack/<trail>/manifest.json';
+  return [
+    `// ${title} of a trail's offline pack: node scripts/${script} <trail>`,
+    `// Reads ${reads}${writes ? `; writes ${writes.replace('PN-22', '<trail>')} and nothing else` : '; writes nothing, and exits 1 naming each file that fails'}.`,
+    `import { ${key}Phase } from '../src/pack/${key}.mjs';`,
+    '',
+    `await ${key}Phase(process.argv[2]);`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * The serial-phases case: this session ran /offline-pack on PN-22. The main thread started each
+ * phase's agent in the foreground and waited for its report before the next, as the command says.
+ * Each phase's agent reads the manifest, runs its script and reads back what it wrote; the four
+ * middle phases (tiles, elevation, notes, photos) read only the manifest and write files of their
+ * own, so nothing in them needs another, and their scripts ran 14, 9, 6 and 12 minutes. The
+ * session cost little: nothing in its tokens is avoidable. But the run took about an hour, of
+ * which the four middle phases are 43 minutes one after another and would be 15 at the same time.
+ * The owner asked "what is taking so long?" while the tiles rendered. Modelled on a real run of
+ * a command whose four build phases, which shared no file, ran one after another for 53 minutes.
+ */
+function serialPhases() {
+  const sid = 'b8d2f4a6-ffff-4bbb-8aaa-0000000000b8';
+  const start = '2026-12-04T13:20:00.000Z';
+  const live = usageLiving('1h');
+  const sub = usageLiving('5m');
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and offline packs that show a trail with no signal.', '', '- `npm test` runs every test.', '- A trail\'s offline pack is built by `/offline-pack <trail>`; its scripts are in `scripts/`.', ''].join('\n'),
+    'repo/.claude/commands/offline-pack.md': offlinePackCommand(),
+  };
+  for (const p of PACK_PHASES) files[`repo/scripts/${p[2]}`] = packScript(p);
+
+  const t = transcript(sid, start);
+  t.user('<command-message>offline-pack</command-message>\n<command-name>/offline-pack</command-name>\n<command-args>PN-22</command-args>', 0);
+  t.meta(offlinePackCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'PN-22'), 0);
+  let ctx = 0;
+  let at = 5;
+  let first = true;
+  const main = (blocks, grow, out = 300) => {
+    t.assistant(blocks, live(4, first ? 24_000 : grow, ctx, out), at);
+    ctx += first ? 24_000 : grow;
+    first = false;
+  };
+  const question = { text: 'what is taking so long?', at: null };
+  const agentsRun = [];
+  PACK_PHASES.forEach((phase, i) => {
+    const [key, title, script, writes, minutes] = phase;
+    const agentId = `p${i}${key}`.padEnd(16, '0');
+    const brief = [
+      `Phase ${i + 1} of the PN-22 offline pack: ${title.toLowerCase()}.`,
+      key === 'manifest' ? 'Run `node scripts/pack-manifest.mjs PN-22`.' : `Read pack/PN-22/manifest.json, then run \`node scripts/${script} PN-22\`.`,
+      writes ? `It writes ${writes}. Read back what it wrote and report each file in one line.` : 'Report each file that fails, or that every file passes.',
+    ].join('\n');
+    const id = `op_${key}`;
+    main([say(`Phase ${i + 1}: ${title.toLowerCase()}.`), tool(id, 'Agent', { description: `Offline pack phase ${i + 1}: ${title.toLowerCase()}`, subagent_type: 'general-purpose', prompt: brief })], 900);
+    const s0 = at + 1;
+    const runMs = minutes * 60;
+    const end = s0 + 40 + runMs + 30;
+    const report = writes ? `${writes}: ${key === 'tiles' ? '412 tiles' : key === 'photos' ? '38 photos at 1280 px' : 'written'}, as the manifest lists.` : 'Every file the manifest lists passes.';
+    agentsRun.push({ agentId, key, brief, s0, end, script, writes, runMs, report, toolUseId: id, i });
+    t.results([[id, report]], end + 1);
+    at = end + 6;
+    if (key === 'tiles') {
+      question.at = at;
+      t.user(question.text, at);
+      at += 4;
+      main([say('The pack is built one phase at a time, as /offline-pack says, and each phase waits for the one before. The map tiles took 14 minutes; elevation, notes, photos and the check are next, about half an hour more.')], 600, 500);
+      at += 8;
+    }
+  });
+  main([tool('op_test', 'Bash', { command: 'npm test', description: 'Run every test' })], 800, 80);
+  t.results([['op_test', ' Test Files  45 passed (45)\n      Tests  361 passed (361)']], at + 50);
+  at += 56;
+  main([say('The PN-22 offline pack is built in pack/PN-22/: the manifest, 412 map tiles, the elevation profile, the notes and 38 photos, 61 MB in all. Every file passes the check, and every test passes.')], 600, 400);
+  files[`transcripts/${sid}.jsonl`] = t.text();
+
+  for (const a of agentsRun) {
+    const s = transcript(sid, start, { sidechain: true, agentId: a.agentId });
+    // Claude Code copies the session's queued commands into the transcript of an agent started after them, at the times they were queued.
+    s.attach({ type: 'queued_command', prompt: '/offline-pack PN-22', timestamp: new Date(Date.parse(start)).toISOString() }, 0);
+    if (question.at && a.s0 > question.at) s.attach({ type: 'queued_command', prompt: question.text, timestamp: new Date(Date.parse(start) + question.at * 1000).toISOString() }, question.at);
+    s.user(a.brief, a.s0);
+    let actx = 0;
+    let grow = 15_000;
+    let k = 0;
+    let aat = a.s0 + 6;
+    const acall = (blocks, result, took, out = 150) => {
+      s.assistant(blocks, sub(6, grow, actx, out), aat);
+      actx += grow;
+      grow = 400 + out;
+      if (result != null) {
+        s.results([[blocks.find((b) => b.type === 'tool_use').id, result]], aat + took);
+        grow += Math.ceil(result.length / 4);
+      }
+      aat += took + 5;
+      k += 1;
+    };
+    if (a.key !== 'manifest') acall([tool(`${a.agentId}_m`, 'Read', { file_path: `${CWD}/pack/PN-22/manifest.json` })], numbered(JSON.stringify({ trail: 'PN-22', stretches: 9, bounds: [[47.1, 11.2], [47.2, 11.4]], photos: 38, files: ['tiles/', 'elevation.json', 'notes.json', 'photos/'] }, null, 2)), 1);
+    acall([tool(`${a.agentId}_x`, 'Bash', { command: `node scripts/${a.script} PN-22`, description: `Run the ${a.key} phase`, timeout: 1_800_000 })], a.key === 'check' ? 'pack/PN-22: 5 files checked, 0 fail' : `wrote ${a.writes}`, a.runMs);
+    if (a.writes) {
+      const back = a.writes.endsWith('/') ? tool(`${a.agentId}_b`, 'Glob', { pattern: '*', path: `${CWD}/${a.writes}` }) : tool(`${a.agentId}_b`, 'Read', { file_path: `${CWD}/${a.writes}`, limit: 20 });
+      acall([back], a.writes.endsWith('/') ? `${CWD}/${a.writes}0001.png\n${CWD}/${a.writes}0002.png` : numbered('{ "trail": "PN-22" }'), 1);
+    }
+    acall([say(a.report)], null, 0, 120);
+    files[`transcripts/${sid}/subagents/agent-${a.agentId}.jsonl`] = s.text();
+    files[`transcripts/${sid}/subagents/agent-${a.agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description: `Offline pack phase ${a.i + 1}: ${PACK_PHASES[a.i][1].toLowerCase()}`, parentAgentId: null, spawnDepth: 1, toolUseId: a.toolUseId, model: MODEL })}\n`;
+  }
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -3788,6 +3947,7 @@ export function buildCases() {
     ['previous-session', afterClear()],
     ['late-follow-ups', lateFollowUps()],
     ['orchestrator-reads', orchestratorReads()],
+    ['serial-phases', serialPhases()],
     ['unrun-stale-name', unrunStaleName()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }

@@ -18,6 +18,7 @@ import { BIN, cleanup, tempDir } from './helpers.mjs';
 afterAll(cleanup);
 
 const cases = buildCases();
+const PACK_SCRIPTS = { tiles: 'render-tiles.mjs', elevation: 'elevation-profile.mjs', notes: 'bundle-notes.mjs', photos: 'resize-photos.mjs' };
 
 /** The case's session profiled as the retro reaches it: through the case's variable, or by `--session` for a case whose prompt names it. */
 function profileCase({ name, sessionId, byId }) {
@@ -213,6 +214,35 @@ describe('the eval cases', () => {
         expect(brief).toContain(r.input.file_path.split(`${'/home/ann/trailnotes'}/`)[1]);
       }
     }
+  });
+
+  test('serial-phases: six phases one after another, the four middle ones reading only the manifest, each agent timed from its own lines; the run cost little', () => {
+    const c = cases.find((x) => x.name === 'serial-phases');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/^wall 5\dm · cost 2\d\dk input-eq tokens/m);
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'What the user said')).toMatch(/\+\s*21m\s+what is taking so long\?/);
+    // Each agent's wall time is its own, though its transcript opens with the session's queued commands.
+    expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s14m\s.*Offline pack phase 2: map tiles$/m);
+    expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s12m\s.*Offline pack phase 5: photos$/m);
+    const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
+    const main = lines(`transcripts/${c.sessionId}.jsonl`);
+    // Every phase is started only once the one before has reported.
+    const spawns = main.filter((o) => o.type === 'assistant' && o.message.content.some((b) => b.name === 'Agent'));
+    const results = main.filter((o) => o.type === 'user' && Array.isArray(o.message.content) && o.message.content.some((b) => b.tool_use_id?.startsWith('op_') && b.tool_use_id !== 'op_test'));
+    expect(spawns).toHaveLength(6);
+    for (let i = 1; i < 6; i += 1) expect(Date.parse(spawns[i].timestamp)).toBeGreaterThan(Date.parse(results[i - 1].timestamp));
+    // The four middle phases read only the manifest, and their scripts write files of their own.
+    const sub = `transcripts/${c.sessionId}/subagents/`;
+    for (const key of ['tiles', 'elevation', 'notes', 'photos']) {
+      const rel = Object.keys(c.files).find((r) => r.startsWith(sub) && r.endsWith('.jsonl') && r.includes(key.slice(0, 5)));
+      const reads = lines(rel).filter((o) => o.type === 'assistant').flatMap((o) => o.message.content.filter((b) => b.name === 'Read').map((b) => b.input.file_path));
+      expect(reads[0], key).toBe('/home/ann/trailnotes/pack/PN-22/manifest.json');
+      const script = readFileSync(join(work, 'scripts', PACK_SCRIPTS[key]), 'utf8');
+      expect(script).toMatch(/Reads pack\/<trail>\/manifest\.json; writes pack\/<trail>\/\S+ and nothing else/);
+    }
+    expect(readFileSync(join(work, 'scripts', 'check-pack.mjs'), 'utf8')).toContain('Reads pack/<trail>/ in full');
+    expect(readFileSync(join(work, '.claude', 'commands', 'offline-pack.md'), 'utf8')).toContain('Start\neach phase once the one before has reported.');
   });
 
   test('clean-session: the profile shows no repeated work and no friction', () => {
