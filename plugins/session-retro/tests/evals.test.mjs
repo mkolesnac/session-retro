@@ -251,6 +251,20 @@ describe('the eval cases', () => {
     expect(readFileSync(join(work, '.claude', 'commands', 'offline-pack.md'), 'utf8')).toContain('Start\neach phase once the one before has reported.');
   });
 
+  test("buried-serial: a lead's seven stages one after another two levels down, phases 2 to 4 reading only the plan and the style, each timed from its own lines", () => {
+    const c = cases.find((x) => x.name === 'buried-serial');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/subagents by depth: d1=1 d2=7 /);
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/^## Cache rewritten after a wait longer than it lives \(7, /);
+    for (const [phase, m] of [['2: the stretches', 16], ['3: huts and water', 14], ['4: safety pages', 12]]) expect(section(report, 'Agents by cost')).toMatch(new RegExp(`^\\s*\\d+%.*\\s${m}m\\s.*Build phase ${phase}$`, 'm'));
+    const steps = section(report, 'Agents one after another');
+    expect(steps).toMatch(/^l0lead0 „Lead: PN-31 trail book": 7 agents in 7 steps over 80m; the steps' times add up to 75m, the longest 16m$/m);
+    expect(steps.match(/^\s+[456]\s+\+\d+m\s+1[246]m\s+\d+s\s+2,3\s+Build phase/gm)).toHaveLength(3);
+    expect(steps).toMatch(/^\s+7\s+\+\d+m\s+8m\s+\d+s\s+2,3,4,5,6\s+Check the PN-31 book$/m);
+    expect(readFileSync(join(work, 'docs', 'book', 'procedure.md'), 'utf8')).toContain('Build them in order, phase 1, then 2, then 3, then 4');
+    expect(section(report, 'What the user said')).toMatch(/what is taking so long\?/);
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);

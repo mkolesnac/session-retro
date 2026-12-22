@@ -137,7 +137,10 @@ owns them.
   another, and the four between the first and the last read only the first's output and write
   files of their own, so the run took twice as long as it needed while costing little: propose
   starting them together, keeping the first first and the check last, and give the time saved
-  and that the tokens stay the same). A
+  and that the tokens stay the same), `buried-serial` (the same shape two levels down: a lead
+  runs a procedure's stages one at a time, three of its four build phases need only the first,
+  the lead's cache rewrites are the largest token cost, and each agent's transcript opens with
+  the session's queued commands: propose starting those phases together, with the time saved). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
