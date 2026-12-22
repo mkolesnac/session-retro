@@ -13,6 +13,9 @@
  *
  *   longestChain(agents)  the agents the run waited on, one after another, across every
  *                         level and parent, with what each read of the one before it
+ *   runTime(agents)       the run's own time: its wall time without the time nothing ran
+ *                         because it waited on the user. A minute saved is a share of this, as
+ *                         a token saved is a share of the cost
  *
  * An agent is `{ id, label, parent, firstTs, lastTs, calls }`, as `profile.mjs` loads it: the
  * main thread's id is `main`, a subagent's parent is the id of the agent that started it.
@@ -118,8 +121,8 @@ function namedWrites(agent) {
  * `before` says what the agent read of what `prev` made: `reads` (files `prev` made that it
  * does not write itself, in `reads`) or `none seen`, which does not show it needed nothing: a
  * brief or a script can carry what the other made. Files both write, such as one stylesheet each
- * edits, are in `shared` and decide nothing: what each adds to them is read in the files. `onChain` counts the rows; `beside`, the other agents that started
- * none of their own.
+ * edits, are in `shared` and decide nothing: what each adds to them is read in the files.
+ * `onChain` counts the rows; `beside`, the other agents that started none of their own.
  */
 export function longestChain(agents, root = 'main') {
   const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
@@ -155,4 +158,35 @@ export function longestChain(agents, root = 'main') {
     return { agent: a, prev, startTs: a.firstTs, endTs: a.lastTs, durationMs: a.lastTs - a.firstTs, gapMs: Math.max(0, a.firstTs - from), during, before, reads, shared };
   });
   return { rows, spanMs: top.lastTs - top.firstTs, onChain: rows.length, beside: leaves.length - rows.length };
+}
+
+/**
+ * The run's own time, in ms: `{ wallMs, waitMs, runMs }`. `waitMs` is the time the session waited
+ * on the user (an agent's `userWaits`: before a message they typed, and while a question was open)
+ * and no agent worked; an agent working while the user was away kept the run going. An agent that
+ * starts others only waits, so it does not count as working.
+ */
+export function runTime(agents) {
+  const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
+  if (!timed.length) return { wallMs: 0, waitMs: 0, runMs: 0 };
+  const wallMs = Math.max(...timed.map((a) => a.lastTs)) - Math.min(...timed.map((a) => a.firstTs));
+  const parents = new Set(timed.map((a) => a.parent).filter(Boolean));
+  const busy = union(timed.filter((a) => a.parent && !parents.has(a.id)).map((a) => [a.firstTs, a.lastTs]));
+  let waitMs = 0;
+  for (const [from, to] of union(timed.flatMap((a) => a.userWaits ?? []))) {
+    waitMs += to - from;
+    for (const [b, e] of busy) waitMs -= Math.max(Math.min(e, to) - Math.max(b, from), 0);
+  }
+  return { wallMs, waitMs, runMs: wallMs - waitMs };
+}
+
+/** Intervals `[from, to]`, in order, with those that touch made one. */
+function union(intervals) {
+  const out = [];
+  for (const [from, to] of [...intervals].sort((a, b) => a[0] - b[0])) {
+    const last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
 }

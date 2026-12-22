@@ -147,7 +147,10 @@ owns them.
   page, which each later phase does after every section it writes, though the last three build
   sections of their own and read of the phase before only its report: propose building those three together once the first has made the frame, each
   writing only its own files, with the minutes saved and the tokens the same, keeping every
-  check). A change that alters what a retro finds, proposes or leaves out names the case that
+  check), `time-for-tokens` (one writer writes six guides in turn for most of a run, no guide needs
+  another, and a writer for each would cut the run by more than half for about a tenth more
+  tokens; the prompt says only to run the retro: propose the writers side by side, with both
+  figures, keeping every check). A change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
   the case with `--case <name>` before and after, then the whole suite once before the
