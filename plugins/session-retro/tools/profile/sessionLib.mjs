@@ -235,7 +235,11 @@ export function profileTranscript(lines) {
     const o = typeof line === 'string' ? parseLine(line) : line;
     if (!o) continue;
     const ts = o.timestamp ? Date.parse(o.timestamp) : NaN;
-    if (Number.isFinite(ts)) {
+    // A subagent's transcript opens with copies of the session's queued commands, each at the
+    // time it was queued in the main thread, which can be hours before the agent started: they
+    // are no part of when this agent ran.
+    const copied = o.type === 'attachment' && o.attachment?.type === 'queued_command';
+    if (Number.isFinite(ts) && !copied) {
       if (firstTs === null || ts < firstTs) firstTs = ts;
       if (lastTs === null || ts > lastTs) lastTs = ts;
     }

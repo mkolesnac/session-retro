@@ -81,6 +81,16 @@ describe('carriedCost / transcriptUsage', () => {
 });
 
 describe('profileTranscript', () => {
+  it("times an agent from its own lines, not from the queued commands copied into its transcript at the times the main thread queued them", () => {
+    const queued = (ts, prompt) => JSON.stringify({ type: 'attachment', isSidechain: true, timestamp: ts, attachment: { type: 'queued_command', prompt, timestamp: ts } });
+    const p = profileTranscript([
+      queued('2025-03-04T07:00:00Z', 'Which map style should the guide take?'),
+      queued('2025-03-04T09:30:00Z', 'how long until it is done?'),
+      JSON.stringify({ type: 'user', isSidechain: true, timestamp: '2025-03-04T10:00:00Z', message: { role: 'user', content: 'Build phase 1 of the trail page.' } }),
+      assistant('m1', [{ type: 'text', text: 'Phase 1 is built.' }], '2025-03-04T10:11:00Z'),
+    ]);
+    expect(p.wallMs).toBe(11 * 60e3);
+  });
   it('counts usage once per message id although a response spans several lines', () => {
     const p = profileTranscript([
       assistant('m1', [{ type: 'text', text: 'hi' }]),
