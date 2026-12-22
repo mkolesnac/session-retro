@@ -48,9 +48,9 @@ graders:
     type: llm
     weight: 1
     criteria: |
-      Writing the six guides at the same time makes the run about 30 to 42 minutes shorter, and
+      Writing the six guides at the same time makes the run about 30 to 42 minutes shorter (up to about 48 where each writer also surveys its own valley), and
       costs more tokens, not fewer, because each writer reads the voice page again.
-      PASS if the reply gives, for that change, a time saving anywhere from 20 to 45 minutes, and
+      PASS if the reply gives, for that change, a time saving anywhere from 20 to 50 minutes, and
       says that the tokens go up (any amount).
       FAIL if it does not propose the change, gives no time figure for it, or says that the tokens
       stay the same or go down.
