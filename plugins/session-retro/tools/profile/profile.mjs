@@ -61,12 +61,16 @@
  * the run before, after an edit its report never names, may have had nothing new to find; the
  * JSON profile's `rechecks` holds every row.
  *
- * It lists, for each agent that started three or more steps of agents (a step: the agents that
- * ran at the same time), its steps in the order they ran: each one's start, time, the gap before
- * it, and the earlier steps whose files its agents read (`timelineLib.mjs`). A run's hours sit in
- * those waits, which the token ranking cannot show: a parent that waits on each agent in turn
- * makes the run as long as their times added up, where agents that need nothing of each other
- * could have run at the same time.
+ * It follows the run's longest chain (`timelineLib.mjs`): back from the main thread's end
+ * through the agent that ended last, then the one that ended last before that one started, over
+ * the agents that started none of their own, so the chain crosses every level and parent, and
+ * an agent that ran beside it, however long, is not on it. Each row gives the agent's start,
+ * time, the gap before it (with the agents beside the chain that ran in it), and what it read
+ * of what the one before it made: a file only that one made, only files both write, or none
+ * seen. A run's hours sit in those waits, which the token ranking cannot show: a parent that
+ * waits on each agent in turn makes the run as long as their times added up, where agents that
+ * need nothing of each other could have run at the same time. The JSON profile's `chain` holds
+ * every row.
  *
  * A run resumed after an interruption spans several sessions. When the invoking
  * session is listed in a run manifest (a file matched by the settings'
@@ -116,7 +120,7 @@ import { installedDispatchers } from '../../lib/plugins.mjs';
 import { projectRoots } from '../../lib/projectRoot.mjs';
 import { allTranscripts, readLines, sessionFiles as listSessionFiles, subagentFiles } from '../../lib/transcripts.mjs';
 import { parseClears, previousSession, retroFirst, transcriptSpan } from './previousLib.mjs';
-import { agentSteps, stepChain } from './timelineLib.mjs';
+import { longestChain } from './timelineLib.mjs';
 import {
   briefOverlap,
   commandLine,
@@ -649,32 +653,34 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   const allCalls = agents.flatMap((a) => a.calls.map((c) => ({ ...c, agent: a.id })));
   const slow = allCalls.filter((c) => c.durationMs !== null && c.name !== 'Agent' && c.name !== 'Task').sort((x, y) => y.durationMs - x.durationMs).slice(0, top);
   if (slow.length) {
-    say('\n## Slowest calls (excluding subagent spawns, whose time is under "Agents one after another")');
+    say('\n## Slowest calls (excluding subagent spawns, whose time is under "The run\'s longest chain")');
     for (const c of slow) say(`${fmtDur(c.durationMs).padStart(5)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
   }
 
-  // The run's elapsed time, by the agent that waited on whom: the token ranking cannot show
-  // that a parent ran its agents one at a time, however little each cost.
-  const chains = agentSteps(agents)
-    .map((p) => ({ ...p, ...stepChain(p.steps) }))
-    .filter((p) => p.rows.length >= 3 && p.busyMs >= 10 * 60e3)
-    .sort((x, y) => y.busyMs - x.busyMs);
-  say(`\n## Agents one after another, by the agent that started them (${chains.length})`);
-  if (!chains.length) say('none: no agent ran three or more steps of its agents, ten minutes or more together');
+  // The run's elapsed time, by what it waited on: the token ranking cannot show that a run
+  // waited on its agents one at a time, however little each cost, or that a long agent
+  // beside them was never what it waited on.
+  const chain = longestChain(agents);
+  const work = chain.rows.reduce((n, r) => n + r.durationMs, 0);
+  const shown = chain.rows.length >= 3 && work >= 10 * 60e3;
+  say(`\n## The run's longest chain: what it waited on, one agent after another (${shown ? chain.onChain : 0})`);
+  if (!shown) say('none: the run waited on fewer than three agents in a row, or on less than ten minutes of them');
   else {
-    say("step = that agent's agents that ran at the same time; time = from the step's first start to its last end; gap = since the step before ended (the parent's own work, or a wait on something else); reads = the earlier steps whose files the step's agents read (Read, Grep, Glob, or named in a command), a step's files being those its agents wrote or first read back after running a command; none seen = no such reading, which does not show the step needed nothing: a brief or a script can carry what an earlier step made");
+    const sum = (b) => chain.rows.filter((r) => r.before === b).reduce((n, r) => n + r.durationMs, 0);
+    say(`${chain.onChain} agents over the run's ${fmtDur(chain.spanMs)}, their own time adding up to ${fmtDur(work)}; ${chain.beside} more ran beside the chain. On it, agents after one they read nothing of: ${fmtDur(sum('none seen'))}; after one whose files they only edit too: ${fmtDur(sum('same files'))}`);
+    say("The chain: back from the run's end, the agent that ended last, then the one that ended last before it started, and so on, over agents that started none of their own, at any depth and under any parent. An agent beside the chain ended after the next one on it started, so the run did not wait on it, however long it ran. by = the agent that started it. gap = from the end of the one above (or the run's start) to its start: a parent's own work, a wait on the user, or agents beside the chain (named under it). before = what it read of what the one above made: reads (a file only that one made), same files (only files both write, one stylesheet each edits), none seen (no such reading, which does not show it needed nothing: a brief or a script can carry what an earlier agent made). Which agents could have run at the same time is read in their briefs, the scripts they ran and the text that ordered them");
     const at = (ts) => `+${fmtDur(ts - first)}`;
-    for (const c of chains.slice(0, Math.max(3, Math.ceil(top / 5)))) {
-      const n = c.rows.reduce((k, r) => k + r.agents.length, 0);
-      say(`${label.get(c.parent.id)}: ${n} agents in ${c.rows.length} steps over ${fmtDur(c.spanMs)}; the steps' times add up to ${fmtDur(c.busyMs)}, the longest ${fmtDur(c.longestMs)}`);
-      say('  step   start   time    gap  reads        agents');
-      for (const r of c.rows) {
-        const reads = r.readsFrom.length ? [...new Set(r.readsFrom)].sort((x, y) => x - y).map((j) => j + 1).join(',') : 'none seen';
-        const names = r.agents.map((a) => clip(a.label, 50)).join('; ');
-        say(`  ${String(r.index + 1).padStart(4)}  ${at(r.startTs).padStart(6)}  ${fmtDur(r.durationMs).padStart(5)}  ${fmtDur(r.gapMs).padStart(5)}  ${clip(reads, 11).padEnd(11)}  ${clip(names, 110)}`);
-      }
+    const short = (a) => clip(a.label ?? a.id, 34);
+    say(`  start   time    gap  ${'agent'.padEnd(52)}  ${'by'.padEnd(34)}  before`);
+    const limit = Math.max(40, top);
+    for (const r of chain.rows.slice(0, limit)) {
+      const names = (list) => clip(list.map((f) => f.split('/').pop()).join(', '), 40);
+      const what = r.before === 'none seen' || !r.before ? (r.before ?? '—') : [r.reads.length ? `reads ${names(r.reads)}` : '', r.shared.length ? `same files: ${names(r.shared)}` : ''].filter(Boolean).join('; ');
+      const by = agents.find((x) => x.id === r.agent.parent);
+      say(`  ${at(r.startTs).padStart(6)}  ${fmtDur(r.durationMs).padStart(5)}  ${fmtDur(r.gapMs).padStart(5)}  ${clip(label.get(r.agent.id), 52).padEnd(52)}  ${(by ? short(by) : '—').padEnd(34)}  ${what}`);
+      if (r.during.length) say(`  ${' '.repeat(21)}in the gap, beside the chain: ${r.during.slice(0, 3).map((d) => `${clip(d.label ?? d.id, 40)} (${at(d.firstTs)} to ${at(d.lastTs)})`).join('; ')}${r.during.length > 3 ? `; ${r.during.length - 3} more` : ''}`);
     }
-    if (chains.length > Math.max(3, Math.ceil(top / 5))) say(`… ${chains.length - Math.max(3, Math.ceil(top / 5))} more agents with steps in the JSON profile (timeline)`);
+    if (chain.rows.length > limit) say(`… ${chain.rows.length - limit} more in the JSON profile (chain)`);
   }
 
   // A wait longer than the agent's cache keeps its context: the next call writes all of it
@@ -928,5 +934,5 @@ const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);
 const previousOf = previous && { how: previous.how, at: previous.at, close: previous.close, flag: !auto };
-writeFileSync(jsonPath, JSON.stringify({ session: sessionId, ...(previousOf ? { previous: previousOf } : {}), agents: data.agents, outside, scripts, rechecks }, null, 1));
+writeFileSync(jsonPath, JSON.stringify({ session: sessionId, ...(previousOf ? { previous: previousOf } : {}), agents: data.agents, outside, scripts, rechecks, chain: longestChain(data.agents).rows.map((r) => ({ id: r.agent.id, parent: r.agent.parent, prev: r.prev?.id ?? null, startTs: r.startTs, endTs: r.endTs, gapMs: r.gapMs, during: r.during.map((d) => d.id), before: r.before, reads: r.reads, shared: r.shared })) }, null, 1));
 console.log(`\nfull profile: ${jsonPath}`);
