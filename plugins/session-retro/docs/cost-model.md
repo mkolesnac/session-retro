@@ -109,7 +109,7 @@ Work split among agents that run at the same time takes as long as its longest p
 - **Fewer**, where one agent carried a growing context through every unit ("Sizing long agent runs" has the sum).
 - **More**, where each new agent loads a large starting context for a short unit: about (agents − 1) × the starting context × 1.25, less what the one agent carried from unit to unit.
 
-The two are then compared as shares: the minutes of the run time, the tokens of the session's cost. Three more agents that each load 40k tokens add about 150k. In a session of 3M that is 5 %: if they take a run of 90 minutes down to 70, which is 22 %, the change saves far more than it spends. The same 150k for one minute is a loss.
+The two are then compared as shares: the minutes of the run time, the tokens of the session's cost. Three more agents that each load 40k tokens add about 150k. In a session of 3M that is 5 %: if they take a run of 90 minutes down to 70, which is 22 %, the change saves far more than it spends. The same 150k for one minute is a loss: under five minutes off a run, time counts for nothing, whatever share of a short run it is.
 
 ## A repeat is not waste until its reason is read
 

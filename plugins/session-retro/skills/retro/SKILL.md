@@ -367,7 +367,8 @@ the same input.
 
 ## Step 2a: Find where the run could have been shorter
 
-The run is as long as its longest chain, so only a change to what is on the chain makes
+This step is for a run someone waited on: **where the run time is under 15 minutes, and so is
+the command's usual run, skip it.** The run is as long as its longest chain, so only a change to what is on the chain makes
 it shorter. **Take every agent and every gap on the chain that holds 5 % of the run time or
 more, largest first, and settle for each: could it have been shorter, or have run beside
 something else?** Where the chain is empty, take the main thread's own stretches: its slow
@@ -384,8 +385,7 @@ calls, and the units it worked through. Skip only a wait on the user. For each, 
 - **Did it check or review something that had nothing to find yet** (an empty starter, a copy
   nobody had changed), when the same check runs again on the finished work? Then the first
   one goes.
-- **Was it slow inside**: a tool with fixed waits, one call at a time where one call would do,
-  a wait longer than what it waited for?
+- **Was it slow inside**: a tool with fixed waits, or a wait longer than what it waited for?
 
 **What ties two pieces of work is what one uses of the other, not the order they ran in.**
 Read it in the briefs, the files each read, the reports each was handed and the scripts
@@ -501,6 +501,10 @@ well above zero and whose quality holds, whichever of the two it saves. Where it
 and spends the other, the proposal says so in its first sentence, and the owner decides.
 A change in a command that runs again is judged over its usual run, not only this one.
 
+**Minutes count from five up.** A change that takes less than that off a run is worth nothing
+for its time, whatever share it is: a large share of a short run is still a short wait. Judge
+it by its tokens alone.
+
 ### Cost proposals: the quality guard
 
 A proposal may cut cost, in tokens or in time, only in these ways:
@@ -544,7 +548,11 @@ A proposal may cut cost, in tokens or in time, only in these ways:
 If you cannot say why quality stays the same, the proposal fails the bar.
 
 **No proposal is a valid result.** Most of a session's cost is the work
-itself. A large audit is expensive because it is large. A cost driver earns a
+itself. So is the pace at which an agent works through it: two reads or edits that could have
+shared a turn, a test run before the full one, a call that could have been joined to the next.
+Those are not avoidable cost, and a line that tells the next session to batch its calls is not
+a proposal. Leave them out of the reply altogether, also as an aside. (Hundreds of calls that one script
+would replace are the table's row, not this.) A large audit is expensive because it is large. A cost driver earns a
 proposal only when the profile shows avoidable work: a repeat whose reason you
 read, a refusal, a re-spawn, a load the agent did not need, a script kind
 that earlier sessions also wrote by hand, a text naming what the project no longer has
