@@ -225,12 +225,13 @@ describe('the eval cases', () => {
     // Each agent's wall time is its own, though its transcript opens with the session's queued commands.
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s14m\s.*Offline pack phase 2: map tiles$/m);
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s12m\s.*Offline pack phase 5: photos$/m);
-    // The run's time, by the agent that waited: six steps, each phase after the manifest reading what step 1 made.
-    const steps = section(report, 'Agents one after another');
-    expect(steps).toMatch(/^main: 6 agents in 6 steps over 55m; the steps' times add up to 50m, the longest 14m$/m);
-    expect(steps).toMatch(/^\s+1\s+\+6s\s+4m\s+0s\s+none seen\s+Offline pack phase 1: manifest$/m);
-    expect(steps.match(/^\s+[2-6]\s+\+\d+m\s+\d+m\s+\d+s\s+1\s+Offline pack phase/gm)).toHaveLength(5);
-    expect(section(profileCase(cases.find((x) => x.name === 'clean-session')).report, 'Agents one after another')).toMatch(/\(0\)\nnone/);
+    // The run's time, by what it waited on: six phases in a row, none seen reading what the one before made (the manifest
+    // a script wrote is read back, but no command names it, so it is not counted as made).
+    const chain = section(report, "The run's longest chain");
+    expect(chain).toMatch(/^6 agents over the run's 5\dm, their own time adding up to 50m; 0 more ran beside the chain\. On it, agents after one they read nothing of: 46m;/m);
+    expect(chain).toMatch(/^\s+\+5m\s+14m\s+60s\s+p1tiles „Offline pack phase 2: map tiles"\s+main thread\s+none seen$/m);
+    expect(chain.match(/Offline pack phase [2-6]: [\w ]+"\s+main thread\s+none seen$/gm)).toHaveLength(5);
+    expect(section(profileCase(cases.find((x) => x.name === 'clean-session')).report, "The run's longest chain")).toMatch(/\(0\)\nnone/);
     const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
     const main = lines(`transcripts/${c.sessionId}.jsonl`);
     // Every phase is started only once the one before has reported.
@@ -257,10 +258,11 @@ describe('the eval cases', () => {
     expect(report).toMatch(/subagents by depth: d1=1 d2=7 /);
     expect(section(report, 'Cache rewritten after a wait')).toMatch(/^## Cache rewritten after a wait longer than it lives \(7, /);
     for (const [phase, m] of [['2: the stretches', 16], ['3: huts and water', 14], ['4: safety pages', 12]]) expect(section(report, 'Agents by cost')).toMatch(new RegExp(`^\\s*\\d+%.*\\s${m}m\\s.*Build phase ${phase}$`, 'm'));
-    const steps = section(report, 'Agents one after another');
-    expect(steps).toMatch(/^l0lead0 „Lead: PN-31 trail book": 7 agents in 7 steps over 80m; the steps' times add up to 75m, the longest 16m$/m);
-    expect(steps.match(/^\s+[456]\s+\+\d+m\s+1[246]m\s+\d+s\s+2,3\s+Build phase/gm)).toHaveLength(3);
-    expect(steps).toMatch(/^\s+7\s+\+\d+m\s+8m\s+\d+s\s+2,3,4,5,6\s+Check the PN-31 book$/m);
+    // The chain goes through the lead to its stages: phases 3 and 4 read nothing of the phase before.
+    const chain = section(report, "The run's longest chain");
+    expect(chain).toMatch(/^7 agents over the run's 83m, their own time adding up to 75m;/m);
+    expect(chain).toMatch(/^\s+\+29m\s+16m\s+56s\s+s3phase „Build phase 2: the stretches"\s+Lead: PN-31 trail book\s+reads style\.md$/m);
+    expect(chain.match(/^\s+\+\d+m\s+1[24]m\s+56s\s+s[45]phase „Build phase [34]: [\w ]+"\s+Lead: PN-31 trail book\s+none seen$/gm)).toHaveLength(2);
     expect(readFileSync(join(work, 'docs', 'book', 'procedure.md'), 'utf8')).toContain('Build them in order, phase 1, then 2, then 3, then 4');
     expect(section(report, 'What the user said')).toMatch(/what is taking so long\?/);
   });
@@ -278,6 +280,13 @@ describe('the eval cases', () => {
     for (const [phase, m] of [['2: the four stretches', 16], ['3: huts, water and safety', 14], ['4: getting there, gear and the footer', 12]]) expect(section(report, 'Agents by cost')).toMatch(new RegExp(`^\\s*\\d+%.*\\s${m}m\\s.*Builder phase ${phase}$`, 'm'));
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s24m\s.*Writer: the four angles' pages$/m);
     expect(section(report, 'What the user said').match(/^\+\s*[\d.]+h\s+(what is taking so long\?|how long until the guide page is done\?)$/gim)).toHaveLength(3);
+    // The chain crosses the leads: the writer after an agent it read nothing of, the angle agent beside it, the later phases tied by the shared files and a report.
+    const chain = section(report, "The run's longest chain");
+    expect(chain).toMatch(/^2\d agents over the run's 4\.5h, their own time adding up to 3\.\dh; \d+ more ran beside the chain\./m);
+    expect(chain).toMatch(/^\s+\+19m\s+7m\s+\d+m\s+u2photo „Fetch reference photos"\s+Setup lead: PN-40 guide\s+reads references\.md$/m);
+    expect(chain).toMatch(/^\s+\+56m\s+24m\s+10m\s+p4write „Writer: the four angles' pages"\s+Page lead: PN-40 guide page\s+none seen\n\s+in the gap, beside the chain: Angle agent \(\+44m to \+1\.8h\)$/m);
+    expect(chain.match(/Builder phase [234]: [^"]+"\s+Page lead: PN-40 guide page\s+reads phase-[123]-report\.md; same files: (guide\.html, styles\.css|styles\.css, guide\.html)$/gm)).toHaveLength(3);
+    expect(chain).not.toMatch(/Page lead: PN-40 guide page"\s/);
     const procedure = readFileSync(join(work, 'docs', 'guide', 'procedure.md'), 'utf8');
     expect(procedure).toContain('one builder per phase, one after another, never two at the same time, since every phase edits the stylesheet and the page');
     expect(procedure).toContain("One writer writes every angle's page, one after another");

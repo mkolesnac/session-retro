@@ -1,19 +1,17 @@
 /**
- * Pure half of the profile's "Agents one after another" section: a run's elapsed time, by
- * the agent that waited on whom.
+ * Pure half of the profile's "The run's longest chain" section: a run's elapsed time, by what
+ * it waited on.
  *
  * The token ranking cannot show where a long run's hours went. An agent that starts others
- * and waits on each in turn (a command's main thread, a coordinator, a deputy) makes the run
+ * and waits on each in turn (a command's main thread, a coordinator, a lead) makes the run
  * as long as the sum of its agents' times, however little each one costs. Two agents that
  * need nothing of each other could have run at the same time, and then the run is as long as
  * the longer of the two. Whether a later agent needed an earlier one is read in their briefs
  * and the scripts they ran; the calls give some evidence: the files the later one read that
- * the earlier one made.
+ * the earlier one made, and whether those are files the later one also writes.
  *
- *   agentSteps(agents)   for each agent that started others, its agents grouped into steps
- *                        (agents that ran at the same time), in the order the steps ran
- *   stepChain(steps)     each step's time, the gap before it, and the earlier steps whose
- *                        files it read
+ *   longestChain(agents)  the agents the run waited on, one after another, across every
+ *                         level and parent, with what each read of the one before it
  *
  * An agent is `{ id, label, parent, firstTs, lastTs, calls }`, as `profile.mjs` loads it: the
  * main thread's id is `main`, a subagent's parent is the id of the agent that started it.
@@ -26,25 +24,35 @@ const READS = { Read: 'file_path', Grep: 'path', Glob: 'path', NotebookRead: 'no
 
 /**
  * The files an agent made: those its calls wrote (Write, Edit), and those it first read after
- * running a command, which are most often what the command wrote (a script's output read back).
- * A file it read before any command is an input, not an output, even when it reads it again.
+ * running a command that names them or a folder holding them, which are most often what the
+ * command wrote (a script's output read back). A file it read before any such command is an
+ * input, not an output, even when it reads it again, and so is a file no command of its names
+ * (a doc, an instruction file).
  */
 export function writtenFiles(agent) {
   const out = new Set();
   const seen = new Set();
-  let ran = false;
+  const commands = [];
   for (const c of agent.calls ?? []) {
     const field = WRITES[c.name];
     if (field && typeof c.input?.[field] === 'string') out.add(c.input[field]);
     const r = READS[c.name];
     if (r && typeof c.input?.[r] === 'string') {
       const p = c.input[r].replace(/\/+$/, '');
-      if (ran && !seen.has(p)) out.add(p);
+      if (!seen.has(p) && commands.some((cmd) => names(cmd, p))) out.add(p);
       seen.add(p);
     }
-    if (c.name === 'Bash') ran = true;
+    if (c.name === 'Bash' && typeof c.input?.command === 'string') commands.push(c.input.command);
   }
   return out;
+}
+
+/** Whether a command names a path: in full, or by the last two parts of it or of a folder holding it. */
+function names(command, path) {
+  if (command.includes(path)) return true;
+  const parts = path.split('/').filter(Boolean);
+  for (let n = parts.length; n >= 2; n -= 1) if (command.includes(parts.slice(n - 2, n).join('/'))) return true;
+  return false;
 }
 
 /**
@@ -74,69 +82,67 @@ function relativeTail(path) {
   return parts.slice(-2).join('/');
 }
 
-/**
- * For each agent with two or more agents of its own: `{ parent, steps }`, a step being
- * `{ agents, startTs, endTs }`, the agents that ran at the same time (each started before the
- * others in the step had all ended), steps in the order they ran. Agents with no timestamps
- * are left out.
- */
-export function agentSteps(agents) {
-  const byParent = new Map();
-  for (const a of agents) {
-    if (!a.parent || !Number.isFinite(a.firstTs) || !Number.isFinite(a.lastTs)) continue;
-    if (!byParent.has(a.parent)) byParent.set(a.parent, []);
-    byParent.get(a.parent).push(a);
-  }
-  const out = [];
-  for (const [parentId, kids] of byParent) {
-    if (kids.length < 2) continue;
-    const parent = agents.find((a) => a.id === parentId) ?? { id: parentId, label: parentId };
-    kids.sort((x, y) => x.firstTs - y.firstTs || x.lastTs - y.lastTs);
-    const steps = [];
-    for (const k of kids) {
-      const last = steps.at(-1);
-      if (last && k.firstTs < last.endTs) {
-        last.agents.push(k);
-        last.endTs = Math.max(last.endTs, k.lastTs);
-      } else steps.push({ agents: [k], startTs: k.firstTs, endTs: k.lastTs });
-    }
-    out.push({ parent, steps });
+/** The files an agent's calls wrote by name (Write, Edit), with no guess at a script's output. */
+function namedWrites(agent) {
+  const out = new Set();
+  for (const c of agent.calls ?? []) {
+    const field = WRITES[c.name];
+    if (field && typeof c.input?.[field] === 'string') out.add(c.input[field]);
   }
   return out;
 }
 
 /**
- * One agent's steps as the profile shows them: each step with `durationMs`, `gapMs` (from the
- * end of the step before to its start: the parent's own work, or a wait on something else) and
- * `readsFrom`, the earlier steps whose files its agents read (`reads`). Then the chain's
- * `spanMs` (first start to last end), `busyMs` (its steps' times added up) and `longestMs`.
- * A reading the calls show is evidence that a step needed an earlier one; no reading is not
- * evidence that it did not: a step can need another through its brief, or through a script
- * that reads what the step before made. Which steps could run at the same time is read in the
- * briefs and the scripts, not here.
+ * The run's longest chain: from the end of the main thread (`root`) back through the agent that
+ * ended last, then the one that ended last before that one started, and so on, over the agents
+ * that started none of their own (an agent that only starts others and waits is its agents'
+ * time, and a coordinator that lives the whole run would hide them). So the chain crosses every
+ * level and every parent, and an agent that ran beside it, ending after the next one on it had
+ * started, is not on it: however long it ran, the run did not wait on it.
+ *
+ * Returns `{ rows, spanMs, onChain, beside }`. A row is `{ agent, prev, startTs, endTs,
+ * durationMs, gapMs, during, before, reads, shared }` in the order the chain ran: `prev` is the
+ * agent before it on the chain (null for the first), `gapMs` the time from that one's end (or
+ * the main thread's start) to its start, spent in a parent's own work, a wait on the user, or an
+ * agent beside the chain, which `during` lists (the agents beside it that ran in the gap).
+ * `before` says what the agent read of what `prev` made: `reads` (a file only `prev` made, in
+ * `reads`), `same files` (only files both write, such as one stylesheet each edits, in
+ * `shared`) or `none seen`, which does not show it needed nothing: a brief or a script can
+ * carry what the other made. `onChain` counts the rows; `beside`, the other agents that started
+ * none of their own.
  */
-export function stepChain(steps) {
-  const written = steps.map((s) => new Set(s.agents.flatMap((a) => [...writtenFiles(a)])));
-  const rows = steps.map((s, i) => {
-    const earlier = new Set(written.slice(0, i).flatMap((w) => [...w]));
-    const reads = new Set(s.agents.flatMap((a) => [...readOf(a, earlier)].filter((f) => !writtenFiles(a).has(f) || readBeforeWriting(a, f))));
-    const readsFrom = [...new Set([...reads].map((f) => written.findLastIndex((w, j) => j < i && w.has(f))))].filter((j) => j >= 0).sort((x, y) => x - y);
-    return { ...s, index: i, durationMs: s.endTs - s.startTs, gapMs: i ? s.startTs - steps[i - 1].endTs : 0, reads: [...reads], readsFrom };
-  });
-  return {
-    rows,
-    spanMs: rows.length ? rows.at(-1).endTs - rows[0].startTs : 0,
-    busyMs: rows.reduce((n, r) => n + r.durationMs, 0),
-    longestMs: rows.length ? Math.max(...rows.map((r) => r.durationMs)) : 0,
-  };
-}
-
-/** Whether the agent read `file` before its first write of it. */
-function readBeforeWriting(agent, file) {
-  let wrote = false;
-  for (const c of agent.calls ?? []) {
-    if (WRITES[c.name] && c.input?.[WRITES[c.name]] === file) wrote = true;
-    if (!wrote && readOf({ calls: [c] }, new Set([file])).size) return true;
+export function longestChain(agents, root = 'main') {
+  const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
+  const top = timed.find((a) => a.id === root);
+  if (!top) return { rows: [], spanMs: 0, onChain: 0, beside: 0 };
+  const parents = new Set(timed.map((a) => a.parent).filter(Boolean));
+  const leaves = timed.filter((a) => a.id !== root && !parents.has(a.id) && a.firstTs >= top.firstTs);
+  // A last line can fall a moment after the call that started the next agent.
+  const slack = 5e3;
+  const picked = [];
+  let cursor = top.lastTs + slack;
+  for (;;) {
+    let best = null;
+    for (const k of leaves) if (k.lastTs <= cursor && !picked.includes(k) && (!best || k.lastTs > best.lastTs)) best = k;
+    if (!best) break;
+    picked.unshift(best);
+    cursor = best.firstTs + slack;
   }
-  return false;
+  const rows = picked.map((a, i) => {
+    const prev = picked[i - 1] ?? null;
+    const from = prev ? prev.lastTs : top.firstTs;
+    const during = leaves.filter((k) => !picked.includes(k) && k.firstTs < a.firstTs && k.lastTs > from && a.firstTs - from >= 60e3);
+    let before = null;
+    let reads = [];
+    let shared = [];
+    if (prev) {
+      const hit = readOf(a, writtenFiles(prev));
+      const mine = namedWrites(a);
+      shared = [...hit].filter((f) => mine.has(f));
+      reads = [...hit].filter((f) => !mine.has(f));
+      before = reads.length ? 'reads' : shared.length ? 'same files' : 'none seen';
+    }
+    return { agent: a, prev, startTs: a.firstTs, endTs: a.lastTs, durationMs: a.lastTs - a.firstTs, gapMs: Math.max(0, a.firstTs - from), during, before, reads, shared };
+  });
+  return { rows, spanMs: top.lastTs - top.firstTs, onChain: rows.length, beside: leaves.length - rows.length };
 }
