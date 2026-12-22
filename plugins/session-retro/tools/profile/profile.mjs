@@ -61,6 +61,13 @@
  * the run before, after an edit its report never names, may have had nothing new to find; the
  * JSON profile's `rechecks` holds every row.
  *
+ * It lists, for each agent that started three or more steps of agents (a step: the agents that
+ * ran at the same time), its steps in the order they ran: each one's start, time, the gap before
+ * it, and the earlier steps whose files its agents read (`timelineLib.mjs`). A run's hours sit in
+ * those waits, which the token ranking cannot show: a parent that waits on each agent in turn
+ * makes the run as long as their times added up, where agents that need nothing of each other
+ * could have run at the same time.
+ *
  * A run resumed after an interruption spans several sessions. When the invoking
  * session is listed in a run manifest (a file matched by the settings'
  * `runManifests` globs, whose `sessions` array lists the run's sessions) the run's
@@ -109,6 +116,7 @@ import { installedDispatchers } from '../../lib/plugins.mjs';
 import { projectRoots } from '../../lib/projectRoot.mjs';
 import { allTranscripts, readLines, sessionFiles as listSessionFiles, subagentFiles } from '../../lib/transcripts.mjs';
 import { parseClears, previousSession, retroFirst, transcriptSpan } from './previousLib.mjs';
+import { agentSteps, stepChain } from './timelineLib.mjs';
 import {
   briefOverlap,
   commandLine,
@@ -641,8 +649,32 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   const allCalls = agents.flatMap((a) => a.calls.map((c) => ({ ...c, agent: a.id })));
   const slow = allCalls.filter((c) => c.durationMs !== null && c.name !== 'Agent' && c.name !== 'Task').sort((x, y) => y.durationMs - x.durationMs).slice(0, top);
   if (slow.length) {
-    say('\n## Slowest calls (excluding subagent spawns)');
+    say('\n## Slowest calls (excluding subagent spawns, whose time is under "Agents one after another")');
     for (const c of slow) say(`${fmtDur(c.durationMs).padStart(5)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
+  }
+
+  // The run's elapsed time, by the agent that waited on whom: the token ranking cannot show
+  // that a parent ran its agents one at a time, however little each cost.
+  const chains = agentSteps(agents)
+    .map((p) => ({ ...p, ...stepChain(p.steps) }))
+    .filter((p) => p.rows.length >= 3 && p.busyMs >= 10 * 60e3)
+    .sort((x, y) => y.busyMs - x.busyMs);
+  say(`\n## Agents one after another, by the agent that started them (${chains.length})`);
+  if (!chains.length) say('none: no agent ran three or more steps of its agents, ten minutes or more together');
+  else {
+    say("step = that agent's agents that ran at the same time; time = from the step's first start to its last end; gap = since the step before ended (the parent's own work, or a wait on something else); reads = the earlier steps whose files the step's agents read (Read, Grep, Glob, or named in a command), a step's files being those its agents wrote or first read back after running a command; none seen = no such reading, which does not show the step needed nothing: a brief or a script can carry what an earlier step made");
+    const at = (ts) => `+${fmtDur(ts - first)}`;
+    for (const c of chains.slice(0, Math.max(3, Math.ceil(top / 5)))) {
+      const n = c.rows.reduce((k, r) => k + r.agents.length, 0);
+      say(`${label.get(c.parent.id)}: ${n} agents in ${c.rows.length} steps over ${fmtDur(c.spanMs)}; the steps' times add up to ${fmtDur(c.busyMs)}, the longest ${fmtDur(c.longestMs)}`);
+      say('  step   start   time    gap  reads        agents');
+      for (const r of c.rows) {
+        const reads = r.readsFrom.length ? [...new Set(r.readsFrom)].sort((x, y) => x - y).map((j) => j + 1).join(',') : 'none seen';
+        const names = r.agents.map((a) => clip(a.label, 50)).join('; ');
+        say(`  ${String(r.index + 1).padStart(4)}  ${at(r.startTs).padStart(6)}  ${fmtDur(r.durationMs).padStart(5)}  ${fmtDur(r.gapMs).padStart(5)}  ${clip(reads, 11).padEnd(11)}  ${clip(names, 110)}`);
+      }
+    }
+    if (chains.length > Math.max(3, Math.ceil(top / 5))) say(`… ${chains.length - Math.max(3, Math.ceil(top / 5))} more agents with steps in the JSON profile (timeline)`);
   }
 
   // A wait longer than the agent's cache keeps its context: the next call writes all of it
