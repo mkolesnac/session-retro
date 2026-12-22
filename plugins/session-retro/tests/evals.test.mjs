@@ -225,6 +225,12 @@ describe('the eval cases', () => {
     // Each agent's wall time is its own, though its transcript opens with the session's queued commands.
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s14m\s.*Offline pack phase 2: map tiles$/m);
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s12m\s.*Offline pack phase 5: photos$/m);
+    // The run's time, by the agent that waited: six steps, each phase after the manifest reading what step 1 made.
+    const steps = section(report, 'Agents one after another');
+    expect(steps).toMatch(/^main: 6 agents in 6 steps over 55m; the steps' times add up to 50m, the longest 14m$/m);
+    expect(steps).toMatch(/^\s+1\s+\+6s\s+4m\s+0s\s+none seen\s+Offline pack phase 1: manifest$/m);
+    expect(steps.match(/^\s+[2-6]\s+\+\d+m\s+\d+m\s+\d+s\s+1\s+Offline pack phase/gm)).toHaveLength(5);
+    expect(section(profileCase(cases.find((x) => x.name === 'clean-session')).report, 'Agents one after another')).toMatch(/\(0\)\nnone/);
     const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
     const main = lines(`transcripts/${c.sessionId}.jsonl`);
     // Every phase is started only once the one before has reported.
