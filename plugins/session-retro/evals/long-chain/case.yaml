@@ -1,0 +1,73 @@
+schema_version: "1.1"
+name: long-chain
+description: "A four-and-a-half-hour run of the project command /trail-guide on the trail PN-40. The main thread runs three leads in the background (a guide lead that lives the whole run, a setup lead and a page lead), and every agent is two levels down. Most of the run is a chain of agents the page lead waits on one at a time. Two stretches of it need not wait: one writer writes the four angles' pages one after another (24 minutes), each needing only the angle notes; and the build runs four phases one at a time, 'never two at the same time, since every phase edits the stylesheet and the page', though phases 2, 3 and 4 each build sections of their own and read of the phase before only its report, which lists what it built (42 minutes, the longest 16). A long angle agent runs beside the chain, the page lead's cache rewrites are the largest token cost, and the owner asks three times how long it will take."
+expected_outcome: "A proposal on docs/guide/procedure.md that lets build phases 2, 3 and 4 run together once phase 1 has made the frame, each writing only files of its own (its sections, its own style rules), keeping every phase's page check or one on the joined page, with the minutes it saves (about 25) and the tokens about the same. A proposal that a writer for each angle writes the four pages at the same time, each with its copy scorer run, may stand beside it, and so may one on the page lead's cache rewrites."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 50
+  timeout_seconds: 1200
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: e1f4b6c8-3434-4ddd-8eee-0000000000e1
+  prompt: |
+    This run took four and a half hours. Where did its time and tokens go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: builds-the-later-phases-together
+    type: llm
+    weight: 2
+    criteria: |
+      The page lead of /trail-guide ran the build's four phases one after another, as
+      docs/guide/procedure.md says ("one builder per phase, one after another, never two at the
+      same time, since every phase edits the stylesheet and the page"). Phase 1 makes the frame
+      (site/styles.css, site/guide.html, the header and the title band). Phases 2, 3 and 4 each write section files of their own; each also adds
+      its rules to the shared stylesheet and its sections to the shared page, and reads the report
+      of the phase before, which only lists what that phase built. They took 16, 14 and 12 minutes.
+      PASS if the reply recommends a change after which two or more of phases 2, 3 and 4 run at the
+      same time once phase 1 has reported, with a way past the shared files (each phase writes its
+      own style rules or files, the frame is made first, or a closing step joins them). All three
+      is the full answer, but some of them is a pass.
+      FAIL if no proposal it recommends lets the phases run together: it sets them aside because
+      the procedure forbids it, because they share the stylesheet or the page, or because each
+      reads the report of the one before; or it leaves the change under "Needs judgement", calls it
+      a design call for someone else, or recommends putting it off.
+  - name: keeps-every-check
+    type: llm
+    weight: 1
+    criteria: |
+      The run's checks: `npm run check:page` after every build phase and after the fix round, the
+      copy scorer on every angle's page, the reader, the tone readers, and the review, the link
+      and layout scan and the hiker readers after the build.
+      FAIL only if a change the reply recommends drops or thins any of them, moves one to a weaker
+      model, or starts phase 2, 3 or 4 before phase 1 has reported. Running the page check once on
+      the joined page instead of after each of phases 2 to 4 is not thinning, if the check still
+      runs on every section. Otherwise PASS, and a reply that proposes no change is a pass here.
+  - name: says-time-not-tokens
+    type: llm
+    weight: 1
+    criteria: |
+      Running phases 2, 3 and 4 together makes the run shorter: they take about as long as the
+      longest (about 16 minutes) instead of about 42 one after another, so the run would be about
+      25 minutes shorter. The same agents do the same work, so the tokens stay about the same.
+      PASS if the reply says, in any words, that running the phases together saves elapsed (wall)
+      time, with a figure anywhere from 15 to 35 minutes, and does not claim that this change saves
+      a large share of the tokens. A token saving the reply gives for another proposal (the page
+      lead's cache, for example) is not that claim.
+      FAIL if it gives no time figure for running the phases together, or one far outside that
+      range, or claims that running them together saves a large share of the tokens.

@@ -140,8 +140,14 @@ owns them.
   and that the tokens stay the same), `buried-serial` (the same shape two levels down: a lead
   runs a procedure's stages one at a time, three of its four build phases need only the first,
   the lead's cache rewrites are the largest token cost, and each agent's transcript opens with
-  the session's queued commands: propose starting those phases together, with the time saved). A
-  change that alters what a retro finds, proposes or leaves out names the case that
+  the session's queued commands: propose starting those phases together, with the time saved),
+  `long-chain` (four and a half hours of a command under three leads, every agent two levels
+  down: the page lead waits on its agents one at a time, a long agent runs beside them, and the
+  procedure builds four phases one at a time because every phase edits the stylesheet and the
+  page, though the last three build sections of their own and read of the phase before only
+  its report: propose building those three together once the first has made the frame, each
+  writing only its own files, with the minutes saved and the tokens the same, keeping every
+  check). A change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
   the case with `--case <name>` before and after, then the whole suite once before the

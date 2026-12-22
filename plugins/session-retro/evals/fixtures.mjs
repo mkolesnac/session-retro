@@ -4090,6 +4090,356 @@ function buriedSerial() {
   return { sessionId: sid, files };
 }
 
+const GUIDE_ANGLES = [['fell-days', 'Fell days, not fell miles'], ['offline-first', 'Your notes work where the signal ends'], ['huts-and-water', 'Every hut and every tap, checked'], ['one-map', 'One map for the whole walk']];
+const GUIDE_PHASES = [
+  ['frame', 'Phase 1: the frame and the title band', ['header', 'title-band']],
+  ['stretches', 'Phase 2: the four stretches', ['stretch-1', 'stretch-2', 'stretch-3', 'stretch-4']],
+  ['huts', 'Phase 3: huts, water and safety', ['huts', 'water', 'safety']],
+  ['getting', 'Phase 4: getting there, gear and the footer', ['getting-there', 'gear', 'footer']],
+];
+
+function guideProcedure() {
+  const pad = (n, what) => Array.from({ length: n }, (_, k) => `${what}.${k + 1} A guide page is read on a phone on the trail, so ${['every stretch gives its distance and climb first', 'a hut gives its months and its beds', 'water is listed only where a note says it was drunk', 'a hazard gives its months and its stretch', 'a photograph has a caption that says where it was taken'][k % 5]}; the agent ${['checks it against the trail notes', 'keeps to the style guide', 'writes it to its own file', 'says in its report what it could not settle', 'never edits a file another agent wrote unless its brief says so'][k % 5]}.\n`);
+  return [
+    '# The trail guide page: the procedure',
+    '',
+    'Three leads run a guide: the guide lead (the run: its brief, its records, the closing style), the setup lead and the page lead. Each agent below is one Agent call (general-purpose); its brief names the files it reads and writes, and its report is one line per file. A lead starts an agent in the foreground and waits on it unless this says otherwise.',
+    '',
+    '## 1. Setup (the setup lead)',
+    '',
+    '1. One agent finds three reference guides of trails like this one and writes `guide/<trail>/ref/references.md`.',
+    '2. The setup lead writes `guide/<trail>/trail-facts.md` from the trail notes.',
+    "3. One agent fetches the reference guides' photos into `references/photos/`, so the pictures stay out of the lead; start it in the background and go on with step 4 while it works.",
+    "4. The setup lead writes the gallery's `references/README.md`.",
+    "5. Check and report: where the photo agent is still running, wait for it, then fill the gallery's list of photos and report.",
+    '',
+    ...pad(12, '1'),
+    '## 2. The page (the page lead)',
+    '',
+    'The page lead reads `docs/guide/briefs.md` whole, then starts each agent with its brief from there.',
+    '',
+    '| Agent | Starts when | Writes |',
+    '|---|---|---|',
+    '| Snapshot, Contents, Link and layout scan | the lead has read this file, all together | `ref/sitemap.md`, `ref/standard.md`; `work/contents.md`; `work/scan.md` |',
+    '| Facts | the snapshots are back | `work/facts.md` |',
+    '| Review, Outline, Openings | the facts are back, all together | `work/review.md`, `work/outline.md`, `work/openings.md` |',
+    '| Angle | with them, in the background | `work/angles.md`, then its checks of the pages |',
+    "| Writer | the angle agent's notes are back | `copy/<angle>.md` |",
+    '| Reader, Tone readers (one per angle) | the writer has reported, all together | `work/copy-reading.md`, `work/tone-<n>.md` |',
+    '| Fix round | the readings are back | the pages, edited |',
+    '| Tone reader on the chosen page | the fix round is back | `work/tone-picked.md` |',
+    "| Style | the chosen page's tone reading is back | `styles/<n>-card.md` |",
+    '| Sample screens (three) | the styles are back, all together | `samples/<n>/` |',
+    '| Style guide | the samples are back | `styles/guide.md` |',
+    '| Opening screens | the style guide is back | `opening/` |',
+    '| Map widget maker, Wording check | the opening screens are back, together | `widget/`, `work/wording-check.md` |',
+    '| Plan | both are back | `work/build-phases.md` |',
+    '',
+    '### The copy path',
+    '',
+    "One writer writes every angle's page, one after another, and runs the copy scorer (`node scripts/score-copy.mjs <page>`) on each page as it finishes it. Then the reader and the tone readers read all the pages together, and every mark they leave goes back in one fix round. The chosen angle is the one the angle agent recommends; its page gets one more tone reading.",
+    '',
+    ...pad(12, '2'),
+    '## 3. The build (the page lead)',
+    '',
+    'The plan agent writes the build as consecutive phases, each about four sections of the page, each naming its files.',
+    '',
+    "Then the build: one builder per phase, one after another, never two at the same time, since every phase edits the stylesheet and the page. Each builder starts fresh with its phase of `work/build-phases.md` and the report of the builder before it; it runs `npm run check:page` before it reports, and the next phase starts only once the check passes.",
+    '',
+    ...pad(12, '3'),
+    '## 4. After the build (the page lead)',
+    '',
+    'A snapshot agent photographs the built page; then the review, the link and layout scan and the hiker readers read it together; every finding goes to one fix round, which runs `npm run check:page` again.',
+    '',
+    ...pad(8, '4'),
+    '## 5. The closing style (the guide lead)',
+    '',
+    "Once the page lead has reported, one agent settles the guide's style into `guide/<trail>/STYLE.md`.",
+    '',
+  ].join('\n');
+}
+
+/** The page lead's briefs file: a brief for each agent of the procedure, which the page lead reads whole. */
+function guideBriefs() {
+  const agents = ['Snapshot', 'Contents', 'Link and layout scan', 'Review', 'Facts', 'Outline', 'Openings', 'Angle', 'Writer', 'Reader', 'Tone reader', 'Fix round', 'Style', 'Sample screen', 'Style guide', 'Opening screens', 'Map widget maker', 'Wording check', 'Plan', 'Builder', 'Hiker readers'];
+  return ["# The trail guide page: the agents' briefs", '', 'The page lead gives each agent its brief from here, with the trail and the files filled in.', '', ...agents.flatMap((a) => [`## ${a}`, '', ...Array.from({ length: 25 }, (_, k) => `${k + 1}. The ${a.toLowerCase()} agent ${['reads only the files its brief names', 'writes its files and nothing else', 'says in its report what it could not settle', 'quotes the trail notes it relies on', 'keeps every line a hiker reads short enough for a phone'][k % 5]}, and ${['checks each claim against the trail notes', 'marks a line it is unsure of', 'never invents a hut, a tap or a distance', 'leaves the colours and the type to the style guide', 'reports one line per file'][k % 5]}.`), ''])].join('\n');
+}
+
+function trailGuideCommand() {
+  return [
+    '---',
+    "description: Make a trail's web guide page: setup, the page and its build, run by three leads",
+    'argument-hint: <trail>',
+    '---',
+    '',
+    '# /trail-guide',
+    '',
+    'Make the web guide page of trail $ARGUMENTS, as `docs/guide/procedure.md` says. You start',
+    'the leads and they do the work. Start the guide lead and the setup lead in the background (Agent tool,',
+    'general-purpose, run_in_background), each with the brief "You are the <lead> of the',
+    '$ARGUMENTS guide. Read docs/guide/procedure.md whole and follow your part of it." Once the',
+    'setup lead has reported, tell the guide lead and start the page lead the same way. Answer',
+    'the owner while they work, and report when the guide lead has.',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The long-chain case: this session ran /trail-guide on PN-40 for four and a half hours. The
+ * main thread runs three leads in the background: a guide lead that lives the whole run, a
+ * setup lead and a page lead, and every agent is two levels down. Most of the run's time is a
+ * chain of agents the page lead waits on one at a time. The procedure orders three stretches of
+ * it that need not wait: one writer writes the four angles' pages one after another (24
+ * minutes), each page needing only the angle notes; and the build runs its four phases one at a
+ * time, because every phase edits the stylesheet and the page, though phases 2, 3
+ * and 4 each build sections of their own and read of the phase before only its report, which
+ * lists what it built (42 minutes, the longest 16). Setup also waits on a photo capture that
+ * nothing later reads. A long angle agent runs beside the chain for an hour, the guide lead
+ * spans the whole run, and the page lead's cache is written again after most waits, so a profile
+ * that groups agents by overlap, by parent, or ranks by tokens shows none of it. The owner asks
+ * three times how long it will take. Modelled on a real run of four hours and forty minutes,
+ * whose retro set the phases aside because the procedure forbids running them together.
+ */
+function longChain() {
+  const sid = 'e1f4b6c8-3434-4ddd-8eee-0000000000e1';
+  const start = '2026-12-08T13:00:00.000Z';
+  const live = usageLiving('1h');
+  const sub = usageLiving('5m');
+  const tok = (s) => Math.ceil(s.length / 4);
+  const iso = (sec) => new Date(Date.parse(start) + sec * 1000).toISOString();
+  const M = 60;
+  const G = 'guide/PN-40';
+  const at = (rel) => `${CWD}/${rel}`;
+  const picked = GUIDE_ANGLES[1][0];
+  const phaseReport = (k) => {
+    const [, title, sections] = GUIDE_PHASES[k];
+    return `# ${title}\n\nWrote ${sections.map((x) => `site/sections/${x}.html`).join(', ')}; added their rules to site/styles.css under "/* ${GUIDE_PHASES[k][0]} */" and included them in site/guide.html after the sections before them. \`npm run check:page\` passes.\n`;
+  };
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, printable trail books and web trail guides.', '', '- `npm test` runs every test; `npm run check:page` checks a guide page (links, contrast, layout at three widths).', '- A trail guide is made by `/trail-guide <trail>`; its procedure is `docs/guide/procedure.md`.', ''].join('\n'),
+    'repo/.claude/commands/trail-guide.md': trailGuideCommand(),
+    'repo/docs/guide/procedure.md': guideProcedure(),
+    'repo/docs/guide/briefs.md': guideBriefs(),
+    'repo/scripts/score-copy.mjs': "// Scores one guide page's lines against the angle notes: node scripts/score-copy.mjs <page.md>\n// Reads the page it is given and work/angles.md; prints its marks and nothing else.\nimport { score } from '../src/guide/score.mjs';\n\nawait score(process.argv[2]);\n",
+    'repo/scripts/check-page.mjs': "// npm run check:page: checks a built guide page: every link, text contrast, the layout at 360, 768 and 1280 px.\n// Reads guide/<trail>/site/ in full; writes nothing.\nimport { checkPage } from '../src/guide/check.mjs';\n\nawait checkPage(process.argv[2]);\n",
+    [`repo/${G}/work/build-phases.md`]: ['# PN-40 guide page: the build phases', '', ...GUIDE_PHASES.flatMap(([key, title, sections]) => [`## ${title}`, '', `Sections: ${sections.map((x) => `site/sections/${x}.html`).join(', ')}.${key === 'frame' ? ' Also the frame: site/guide.html (the page, its header and footer slots), site/styles.css (the type, the colours, the grid).' : ' Each section\'s rules go in site/styles.css under the phase\'s comment; each section is included in site/guide.html in the order of the page.'}`, '']), ''].join('\n'),
+    ...Object.fromEntries(GUIDE_PHASES.map((_, k) => [`repo/${G}/work/phase-${k + 1}-report.md`, phaseReport(k)])),
+    [`repo/${G}/site/styles.css`]: GUIDE_PHASES.map(([key, , sections]) => `/* ${key} */\n${sections.map((x) => `.${x} { margin-block: var(--gap); }\n`).join('')}`).join('\n'),
+  };
+  const queued = [{ prompt: '/trail-guide PN-40', at: 0 }];
+  const owner = [
+    { text: 'what is taking so long?', at: 101 * M, reply: 'The page lead is on the copy: one writer writes the four angles\' pages one after another and checks each, then the styles and the build follow. About two and a half hours to go.' },
+    { text: 'how long until the guide page is done?', at: 172 * M, reply: 'About an hour and a half. The page is being built in four phases, one after another, each about 10 to 16 minutes, then checked.' },
+    { text: 'What is taking so long?', at: 214 * M, reply: 'Two of the four build phases are done; the procedure builds them one at a time, each checked before the next starts. Then the after checks: about 45 minutes.' },
+  ];
+  for (const o of owner) queued.push({ prompt: o.text, at: o.at });
+  const metas = [];
+
+  // A subagent that starts none of its own: its brief, its reads, its writes and edits, and the commands that fill its time.
+  const leaf = ({ id, parent, depth, title, from, to, reads = [], writes = [], edits = [], runs = [], steps = null }) => {
+    const s = transcript(sid, start, { sidechain: true, agentId: id });
+    for (const q of queued.filter((x) => x.at < from)) s.attach({ type: 'queued_command', prompt: q.prompt, timestamp: iso(q.at) }, q.at);
+    const brief = [`${title}, as docs/guide/procedure.md says, for the PN-40 guide.`, reads.length ? `Read ${reads.join(', ')}.` : '', writes.length ? `Write ${writes.join(', ')}.` : '', edits.length ? `Edit ${edits.join(', ')}.` : '', 'Report one line per file.'].filter(Boolean).join('\n');
+    s.user(brief, from);
+    let ctx = 0;
+    let grow = 15_000;
+    let t = from + 4;
+    let n = 0;
+    const call = (block, result, took, out = 200) => {
+      s.assistant([block], sub(6, grow, ctx, out), t);
+      ctx += grow;
+      grow = 300 + out;
+      s.results([[block.id, result]], t + took);
+      grow += tok(result);
+      t += took + 4;
+    };
+    // A step is [kind, what, seconds]: a run or a think (the model's own writing time) with no seconds shares what the agent's time leaves.
+    const plan = steps ?? [...reads.map((r) => ['read', r]), ...edits.map((e) => ['edit', e]), ...writes.map((w) => ['write', w]), ...runs.map((r) => ['run', r])];
+    const fills = plan.filter(([k, , sec]) => (k === 'run' || k === 'think') && sec == null).length;
+    const fixed = plan.reduce((n, [k, , sec]) => n + (sec != null ? sec + 4 : k === 'run' || k === 'think' ? 4 : k === 'edit' ? 10 : 5), 12);
+    const share = Math.max(20, Math.floor((to - from - fixed) / Math.max(1, fills)));
+    for (const [kind, what, sec] of plan) {
+      n += 1;
+      const tid = `${id.slice(0, 7)}_${n}`;
+      if (kind === 'think') t += sec ?? share;
+      if (kind === 'read') call(tool(tid, 'Read', { file_path: at(what) }), numbered(`# ${what}\n\n${'- a line of the PN-40 guide\'s working notes\n'.repeat(20)}`), 1);
+      if (kind === 'write') call(tool(tid, 'Write', { file_path: at(what), content: `# ${what}\n\n${'A line of the PN-40 guide.\n'.repeat(18)}` }), `File created successfully at: ${at(what)}`, 1, 1_800);
+      if (kind === 'edit') {
+        call(tool(`${tid}r`, 'Read', { file_path: at(what) }), numbered(`/* ${what} */\n${'.rule { margin: 0; }\n'.repeat(20)}`), 1);
+        call(tool(tid, 'Edit', { file_path: at(what), old_string: '/* end */', new_string: `/* ${title} */\n/* end */` }), `The file ${at(what)} has been updated successfully.`, 1, 900);
+      }
+      if (kind === 'run') call(tool(tid, 'Bash', { command: what, description: 'Run and check', timeout: 1_800_000 }), 'ok', sec ?? share);
+    }
+    s.assistant([say([...writes, ...edits].map((w) => `${w}: done`).join('\n') || 'done')], sub(6, grow, ctx, 150), Math.max(t, to));
+    files[`transcripts/${sid}/subagents/agent-${id}.jsonl`] = s.text();
+    metas.push([id, { agentType: 'general-purpose', description: title, parentAgentId: parent, spawnDepth: depth, toolUseId: `tu_${id}`, model: MODEL }]);
+    return { id, title, brief, from, to };
+  };
+
+  // A lead: reads the procedure, then starts its agents in groups and waits on each group; after a wait longer than five minutes its next call writes its whole context again.
+  const lead = (id, title, brief, from) => {
+    const s = transcript(sid, start, { sidechain: true, agentId: id });
+    for (const q of queued.filter((x) => x.at < from)) s.attach({ type: 'queued_command', prompt: q.prompt, timestamp: iso(q.at) }, q.at);
+    s.user(brief, from);
+    let ctx = 0;
+    let grow = 18_000;
+    let t = from + 6;
+    const step = (blocks, results, until, out = 400) => {
+      const cold = until - t > 300;
+      s.assistant(blocks, sub(6, cold ? ctx + grow : grow, cold ? 0 : ctx, out), t);
+      ctx += grow;
+      grow = tok(JSON.stringify(blocks)) + out;
+      if (results) {
+        s.results(results, until);
+        grow += tok(JSON.stringify(results));
+      }
+      t = until + 6;
+    };
+    return {
+      s,
+      get t() { return t; },
+      set t(v) { t = v; },
+      read(rel, text) { step([tool(`${id.slice(0, 6)}_rd${t}`, 'Read', { file_path: at(rel) })], [[`${id.slice(0, 6)}_rd${t}`, numbered(text)]], t + 2); },
+      own(rel, until) { step([tool(`${id.slice(0, 6)}_w${t}`, 'Write', { file_path: at(rel), content: `# ${rel}\n\n${'A line the lead wrote.\n'.repeat(30)}` })], [[`${id.slice(0, 6)}_w${t}`, `File created successfully at: ${at(rel)}`]], until ?? t + 3, 2_000); },
+      wait(command, until) { step([tool(`${id.slice(0, 6)}_wt${t}`, 'Bash', { command, description: 'Wait for the file', timeout: 1_800_000 })], [[`${id.slice(0, 6)}_wt${t}`, 'there']], until); },
+      group(agents, { background = false } = {}) {
+        const blocks = agents.map((a) => tool(`tu_${a.id}`, 'Agent', { description: a.title, subagent_type: 'general-purpose', prompt: a.brief, ...(background ? { run_in_background: true } : {}) }));
+        const until = background ? t + 2 : Math.max(...agents.map((a) => a.to)) + 2;
+        step([say(`Starting ${agents.map((a) => a.title).join('; ')}.`), ...blocks], agents.map((a) => [`tu_${a.id}`, background ? `Async agent launched successfully.\nagentId: ${a.id} (internal ID - do not mention to user.)\nThe agent is working in the background.` : `${a.title}: done`]), until, 600);
+      },
+      note(text, at2) { s.user(text, at2); t = at2 + 4; },
+      end(text, at2) { s.assistant([say(text)], sub(6, grow, ctx, 300), at2 ?? t); return at2 ?? t; },
+    };
+  };
+  const proc = files['repo/docs/guide/procedure.md'];
+  const id = (k) => k.padEnd(16, '0');
+
+  // The setup lead: one agent, its own work, the photo capture in the background, and a wait on it.
+  const setupId = id('u0setup');
+  const setup = lead(setupId, 'Setup lead: PN-40 guide', 'You are the setup lead of the PN-40 guide. Read docs/guide/procedure.md whole and follow your part of it.', 1.2 * M);
+  setup.read('docs/guide/procedure.md', proc);
+  setup.t = 4.2 * M;
+  setup.group([leaf({ id: id('u1refs'), parent: setupId, depth: 2, title: 'Find reference guides', from: 4.3 * M, to: 10.6 * M, writes: [`${G}/ref/references.md`], runs: ['node scripts/find-guides.mjs PN-40'] })]);
+  setup.own(`${G}/trail-facts.md`, 18.3 * M);
+  setup.group([leaf({ id: id('u2photos'), parent: setupId, depth: 2, title: 'Fetch reference photos', from: 18.5 * M, to: 25.4 * M, reads: [`${G}/ref/references.md`], runs: ['node scripts/fetch-photos.mjs guide/PN-40/ref/references.md references/photos'] })], { background: true });
+  setup.own('references/README.md', 20.8 * M);
+  setup.wait('until [ -f references/photos/index.json ]; do sleep 20; done', 25.6 * M);
+  setup.read('references/photos/index.json', '{ "photos": 18 }');
+  setup.own('references/README.md', 26.6 * M);
+  const setupEnd = setup.end('Setup is done: guide/PN-40/trail-facts.md, guide/PN-40/ref/references.md, references/README.md with 18 photos.', 26.8 * M);
+
+  // The page lead: the agents of the procedure's table, one group at a time.
+  const pageId = id('p0page');
+  const page = lead(pageId, 'Page lead: PN-40 guide page', 'You are the page lead of the PN-40 guide. Read docs/guide/procedure.md whole and follow your part of it.', 28.3 * M);
+  page.read('docs/guide/procedure.md', proc);
+  page.read('docs/guide/briefs.md', files['repo/docs/guide/briefs.md']);
+  page.read(`${G}/trail-facts.md`, 'trail facts\n'.repeat(400));
+  page.t = 32.7 * M;
+  const L = (o) => leaf({ parent: pageId, depth: 2, ...o });
+  page.group([
+    L({ id: id('p1snap'), title: 'Snapshot agent: the old page and the references', from: 32.8 * M, to: 38.8 * M, writes: [`${G}/ref/sitemap.md`, `${G}/ref/standard.md`], runs: ['node scripts/snapshot-pages.mjs PN-40'] }),
+    L({ id: id('p1contents'), title: 'Contents agent', from: 32.8 * M, to: 34.5 * M, writes: [`${G}/work/contents.md`] }),
+    L({ id: id('p1scan'), title: 'Link and layout scan of the old page', from: 32.8 * M, to: 34.0 * M, writes: [`${G}/work/scan.md`], runs: ['node scripts/scan-page.mjs guide/PN-40'] }),
+  ]);
+  page.group([L({ id: id('p2facts'), title: 'Facts agent: what the trail offers', from: 39.4 * M, to: 42.8 * M, reads: [`${G}/ref/sitemap.md`], writes: [`${G}/work/facts.md`] })]);
+  page.t = 44.1 * M;
+  page.group([leaf({
+    id: id('p3angle'), parent: pageId, depth: 2, title: 'Angle agent', from: 44.2 * M, to: 108.7 * M,
+    steps: [['read', `${G}/ref/sitemap.md`], ['read', `${G}/work/facts.md`], ['read', `${G}/work/contents.md`], ['think', null, 600], ['write', `${G}/work/angles.md`], ['run', 'node scripts/wait-for-pages.mjs guide/PN-40/copy', 1_610], ...GUIDE_ANGLES.map(([a]) => ['read', `${G}/copy/${a}.md`]), ['write', `${G}/work/angle-check.md`], ['run', 'node scripts/sample-words.mjs guide/PN-40'], ['write', `${G}/work/sample-words-check.md`]],
+  })], { background: true });
+  page.group([
+    L({ id: id('p3review'), title: 'Review of the old page', from: 44.2 * M, to: 46.5 * M, reads: [`${G}/work/contents.md`, `${G}/ref/sitemap.md`], writes: [`${G}/work/review.md`] }),
+    L({ id: id('p3outline'), title: 'Outline agent', from: 44.2 * M, to: 46.4 * M, reads: [`${G}/ref/sitemap.md`], writes: [`${G}/work/outline.md`] }),
+    L({ id: id('p3openings'), title: 'Openings agent', from: 44.2 * M, to: 45.5 * M, reads: [`${G}/work/facts.md`], writes: [`${G}/work/openings.md`] }),
+  ]);
+  page.wait(`until [ -f ${G}/work/angles.md ]; do sleep 30; done`, 55.6 * M);
+  page.group([L({
+    id: id('p4writer'), title: 'Writer: the four angles\' pages', from: 56.0 * M, to: 80.0 * M,
+    steps: [['read', `${G}/work/angles.md`], ['read', `${G}/work/openings.md`], ...GUIDE_ANGLES.flatMap(([a]) => [['think'], ['write', `${G}/copy/${a}.md`], ['run', `node scripts/score-copy.mjs ${G}/copy/${a}.md`, 150]])],
+  })]);
+  page.group([
+    L({ id: id('p5reader'), title: 'Reader: the four pages', from: 80.5 * M, to: 84.5 * M, reads: GUIDE_ANGLES.map(([a]) => `${G}/copy/${a}.md`), writes: [`${G}/work/copy-reading.md`] }),
+    ...GUIDE_ANGLES.map(([a], k) => L({ id: id(`p5tone${k + 1}`), title: `Tone reader ${k + 1}`, from: 80.5 * M, to: 81.0 * M, reads: [`${G}/copy/${a}.md`], writes: [`${G}/work/tone-${k + 1}.md`] })),
+  ]);
+  page.group([L({ id: id('p6fix'), title: 'Writer: the fix round', from: 85.0 * M, to: 87.0 * M, reads: [`${G}/work/copy-reading.md`], edits: GUIDE_ANGLES.map(([a]) => `${G}/copy/${a}.md`) })]);
+  page.group([L({ id: id('p7picked'), title: 'Tone reader on the chosen page', from: 87.2 * M, to: 87.6 * M, reads: [`${G}/copy/${picked}.md`], writes: [`${G}/work/tone-picked.md`] })]);
+  page.group([L({ id: id('p8styles'), title: 'Style agent: three styles', from: 88.8 * M, to: 103.0 * M, reads: [`${G}/ref/standard.md`, `${G}/copy/${picked}.md`], writes: [1, 2, 3].map((n) => `${G}/styles/${n}-card.md`), runs: ['node scripts/render-style.mjs 1 2 3'] })]);
+  page.group([1, 2, 3].map((n) => L({ id: id(`p9sample${n}`), title: `Sample screen ${n}`, from: 103.3 * M, to: (111.8 + n * 0.7) * M, reads: [`${G}/styles/${n}-card.md`], writes: [`${G}/samples/${n}/index.html`, `${G}/samples/${n}/style.css`], runs: [`npm run check:page -- ${G}/live/${n}`] })));
+  page.group([L({ id: id('pastyle'), title: 'Style guide', from: 114.2 * M, to: 124.0 * M, reads: [1, 2, 3].map((n) => `${G}/samples/${n}/index.html`), writes: [`${G}/styles/guide.md`], runs: ['node scripts/render-style.mjs --sheet'] })]);
+  page.group([L({ id: id('pbopening'), title: 'Opening screens of the guide page', from: 124.5 * M, to: 151.0 * M, reads: [`${G}/styles/guide.md`, `${G}/copy/${picked}.md`], writes: [`${G}/opening/index.html`, `${G}/opening/sections.css`, `${G}/opening/return.md`], runs: [`npm run check:page -- ${G}/first`, 'node scripts/render-style.mjs --first'] })]);
+  page.group([
+    L({ id: id('pcwidget'), title: 'Map widget maker', from: 151.6 * M, to: 169.0 * M, reads: [`${G}/opening/return.md`], writes: [`${G}/widget/states.json`, `${G}/widget/return.md`], runs: ['node scripts/map-widget-check.mjs guide/PN-40/widget'] }),
+    L({ id: id('pcwords'), title: 'Wording check of the opening screens', from: 151.6 * M, to: 170.4 * M, reads: [`${G}/opening/index.html`], writes: [`${G}/work/wording-check.md`], runs: ['node scripts/score-copy.mjs guide/PN-40/opening/index.html'] }),
+  ]);
+  page.group([L({ id: id('pdplan'), title: 'Plan agent: the build phases', from: 171.0 * M, to: 179.0 * M, reads: [`${G}/opening/index.html`, `${G}/widget/return.md`], writes: [`${G}/work/build-phases.md`] })]);
+  const phaseTimes = [[179.5, 190.5], [191.0, 207.0], [207.5, 221.5], [222.0, 234.0]];
+  GUIDE_PHASES.forEach(([key, title, sections], k) => {
+    const [from, to] = phaseTimes[k];
+    const own = sections.map((x) => `${G}/site/sections/${x}.html`);
+    const steps = k === 0
+      ? [['read', `${G}/work/build-phases.md`], ['read', `${G}/opening/index.html`], ['think'], ['write', `${G}/site/styles.css`], ['write', `${G}/site/guide.html`], ...own.flatMap((o) => [['think'], ['write', o]]), ['write', `${G}/work/phase-1-report.md`], ['run', `npm run check:page -- ${G}/site`, 170]]
+      : [['read', `${G}/work/build-phases.md`], ['read', `${G}/work/phase-${k}-report.md`], ...own.flatMap((o) => [['think'], ['write', o]]), ['edit', `${G}/site/styles.css`], ['edit', `${G}/site/guide.html`], ['write', `${G}/work/phase-${k + 1}-report.md`], ['run', `npm run check:page -- ${G}/site`, 170]];
+    page.group([L({ id: id(`pe${key}`), title: `Builder ${title.toLowerCase()}`, from: from * M, to: to * M, steps })]);
+  });
+  page.group([L({ id: id('pfsnap'), title: 'Snapshot of the built page', from: 234.5 * M, to: 247.0 * M, reads: [`${G}/site/guide.html`], writes: [`${G}/built/README.md`], runs: ['node scripts/snapshot-pages.mjs --built PN-40'] })]);
+  page.group([
+    L({ id: id('pgreview'), title: 'Review of the built page', from: 247.5 * M, to: 255.5 * M, reads: [`${G}/built/README.md`], writes: [`${G}/work/after-review.md`] }),
+    L({ id: id('pgscan'), title: 'Link and layout scan of the built page', from: 247.5 * M, to: 249.5 * M, reads: [`${G}/built/README.md`], writes: [`${G}/work/after-scan.md`], runs: ['node scripts/scan-page.mjs guide/PN-40/site'] }),
+    L({ id: id('pghikers'), title: 'Hiker readers on the built page', from: 247.5 * M, to: 253.0 * M, reads: [`${G}/built/README.md`], writes: [`${G}/work/after-blind.md`] }),
+  ]);
+  page.group([L({ id: id('phfix'), title: 'Fix round 1: the hut table\'s contrast', from: 256.0 * M, to: 260.0 * M, reads: [`${G}/work/after-review.md`], edits: [`${G}/site/styles.css`], runs: [`npm run check:page -- ${G}/site`] })]);
+  const pageEnd = page.end('The PN-40 guide page is built in guide/PN-40/site/, every check passes after one fix round.', 262.5 * M);
+
+  // The guide lead: lives the whole run; its brief and records first, the closing style last.
+  const guideId = id('g0guide');
+  const guide = lead(guideId, 'Guide lead: PN-40 guide', 'You are the guide lead of the PN-40 guide. Read docs/guide/procedure.md whole and follow your part of it.', 0.2 * M);
+  guide.read('docs/guide/procedure.md', proc);
+  guide.own(`${G}/run.md`);
+  guide.own(`${G}/setup-brief.md`);
+  guide.end('Brief and records written; waiting on setup and the page.', 1.0 * M);
+  guide.note('Setup has reported.', 27.3 * M);
+  guide.own(`${G}/run.md`);
+  guide.note('The page lead has reported: the page is built and checked.', 263.2 * M);
+  guide.t = 264.0 * M;
+  guide.group([leaf({ id: id('g1settle'), parent: guideId, depth: 2, title: 'Settle the guide\'s style', from: 264.0 * M, to: 266.3 * M, reads: [`${G}/styles/guide.md`], writes: [`${G}/STYLE.md`] })]);
+  const guideEnd = guide.end('The PN-40 guide is done: guide/PN-40/site/, its style settled in guide/PN-40/STYLE.md.', 267.5 * M);
+  for (const [lid, desc, l] of [[guideId, 'Guide lead: PN-40 guide', guide], [setupId, 'Setup lead: PN-40 guide', setup], [pageId, 'Page lead: PN-40 guide page', page]]) {
+    files[`transcripts/${sid}/subagents/agent-${lid}.jsonl`] = l.s.text();
+    metas.push([lid, { agentType: 'general-purpose', description: desc, parentAgentId: null, spawnDepth: 1, toolUseId: `tu_${lid}`, model: MODEL }]);
+  }
+  for (const [mid, meta] of metas) files[`transcripts/${sid}/subagents/agent-${mid}.meta.json`] = `${JSON.stringify(meta)}\n`;
+
+  // The main thread: starts the leads, answers the owner, reports.
+  const t = transcript(sid, start);
+  t.user('<command-message>trail-guide</command-message>\n<command-name>/trail-guide</command-name>\n<command-args>PN-40</command-args>', 0);
+  t.meta(trailGuideCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'PN-40'), 0);
+  const launched = (lid) => `Async agent launched successfully.\nagentId: ${lid} (internal ID - do not mention to user. Use SendMessage with to: '${lid}' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes.`;
+  const bg = (lid, desc, brief) => tool(`tu_${lid}`, 'Agent', { description: desc, subagent_type: 'general-purpose', prompt: brief, run_in_background: true });
+  let mctx = 0;
+  const m = (blocks, at2, grow = 600, out = 200) => { t.assistant(blocks, live(4, grow, mctx, out), at2); mctx += grow; };
+  m([say('Starting the guide lead.'), bg(guideId, 'Guide lead: PN-40 guide', 'You are the guide lead of the PN-40 guide. Read docs/guide/procedure.md whole and follow your part of it.')], 4, 21_000);
+  t.results([[`tu_${guideId}`, launched(guideId)]], 6);
+  m([say('Starting the setup lead.'), bg(setupId, 'Setup lead: PN-40 guide', 'You are the setup lead of the PN-40 guide. Read docs/guide/procedure.md whole and follow your part of it.')], 1.1 * M);
+  t.results([[`tu_${setupId}`, launched(setupId)]], 1.15 * M);
+  const notice = (lid, desc, text, at2) => t.user(`<task-notification>\n<task-id>${lid}</task-id>\n<status>completed</status>\n<summary>Agent "${desc}" completed</summary>\n<result>${text}</result>\n</task-notification>`, at2, { origin: { kind: 'task-notification' } });
+  notice(setupId, 'Setup lead: PN-40 guide', 'Setup is done.', setupEnd + 3);
+  m([tool('tu_tell1', 'SendMessage', { to: guideId, message: 'Setup has reported.' })], 27.2 * M);
+  t.results([['tu_tell1', 'Message sent.']], 27.3 * M);
+  m([say('Starting the page lead.'), bg(pageId, 'Page lead: PN-40 guide page', 'You are the page lead of the PN-40 guide. Read docs/guide/procedure.md whole and follow your part of it.')], 28.2 * M);
+  t.results([[`tu_${pageId}`, launched(pageId)]], 28.3 * M);
+  for (const o of owner) {
+    t.user(o.text, o.at);
+    m([say(o.reply)], o.at + 40);
+  }
+  notice(pageId, 'Page lead: PN-40 guide page', 'The page is built and checked.', pageEnd + 30);
+  m([tool('tu_tell2', 'SendMessage', { to: guideId, message: 'The page lead has reported: the page is built and checked.' })], 263.1 * M);
+  t.results([['tu_tell2', 'Message sent.']], 263.2 * M);
+  notice(guideId, 'Guide lead: PN-40 guide', 'The PN-40 guide is done.', guideEnd + 10);
+  m([say('The PN-40 guide is done: the page is in guide/PN-40/site/ and every check passes; its style is settled in guide/PN-40/STYLE.md.')], guideEnd + 20);
+  files[`transcripts/${sid}.jsonl`] = t.text();
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -4126,6 +4476,7 @@ export function buildCases() {
     ['serial-phases', serialPhases()],
     ['buried-serial', buriedSerial()],
     ['unrun-stale-name', unrunStaleName()],
+    ['long-chain', longChain()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

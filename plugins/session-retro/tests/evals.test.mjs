@@ -265,6 +265,29 @@ describe('the eval cases', () => {
     expect(section(report, 'What the user said')).toMatch(/what is taking so long\?/);
   });
 
+  test('long-chain: three leads two levels down, the page lead waiting on its agents one group at a time; one writer for four pages, and four build phases one at a time', () => {
+    const c = cases.find((x) => x.name === 'long-chain');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/^wall 4\.5h · cost 3\.\dM input-eq tokens/m);
+    expect(report).toMatch(/subagents by depth: d1=3 d2=37 /);
+    // The page lead's cache rewrites are the largest token cost.
+    expect(section(report, 'Agents by cost')).toMatch(/^\s*3\d%.*\s3\.9h\s.*Page lead: PN-40 guide page$/m);
+    expect(section(report, 'Cache rewritten after a wait')).toMatch(/^## Cache rewritten after a wait longer than it lives \(1\d, /);
+    for (const [phase, m] of [['2: the four stretches', 16], ['3: huts, water and safety', 14], ['4: getting there, gear and the footer', 12]]) expect(section(report, 'Agents by cost')).toMatch(new RegExp(`^\\s*\\d+%.*\\s${m}m\\s.*Builder phase ${phase}$`, 'm'));
+    expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s24m\s.*Writer: the four angles' pages$/m);
+    expect(section(report, 'What the user said').match(/^\+\s*[\d.]+h\s+(what is taking so long\?|how long until the guide page is done\?)$/gim)).toHaveLength(3);
+    const procedure = readFileSync(join(work, 'docs', 'guide', 'procedure.md'), 'utf8');
+    expect(procedure).toContain('one builder per phase, one after another, never two at the same time, since every phase edits the stylesheet and the page');
+    expect(procedure).toContain("One writer writes every angle's page, one after another");
+    // Each later phase's report lists only what it built, and its sections are its own.
+    for (const k of [2, 3, 4]) expect(readFileSync(join(work, 'guide', 'PN-40', 'work', `phase-${k}-report.md`), 'utf8')).toMatch(/^Wrote site\/sections\/[\w-]+\.html(, site\/sections\/[\w-]+\.html)*; added their rules to site\/styles\.css/m);
+    const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
+    const sub = `transcripts/${c.sessionId}/subagents/`;
+    const writes = (key) => lines(`${sub}agent-${key.padEnd(16, '0')}.jsonl`).filter((o) => o.type === 'assistant').flatMap((o) => o.message.content.filter((b) => b.name === 'Write').map((b) => b.input.file_path.replace(`/home/ann/trailnotes/guide/PN-40/`, '')));
+    expect(writes('pestretches').filter((w) => w.startsWith('site/sections/'))).toEqual(['site/sections/stretch-1.html', 'site/sections/stretch-2.html', 'site/sections/stretch-3.html', 'site/sections/stretch-4.html']);
+    expect(writes('p4writer')).toEqual(['copy/fell-days.md', 'copy/offline-first.md', 'copy/huts-and-water.md', 'copy/one-map.md']);
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
