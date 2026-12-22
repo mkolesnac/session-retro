@@ -8,7 +8,8 @@
  * need nothing of each other could have run at the same time, and then the run is as long as
  * the longer of the two. Whether a later agent needed an earlier one is read in their briefs
  * and the scripts they ran; the calls give some evidence: the files the later one read that
- * the earlier one made, and whether those are files the later one also writes.
+ * the earlier one made, leaving out the files the later one writes too (a stylesheet each phase
+ * adds to is no sign that one needs the other).
  *
  *   longestChain(agents)  the agents the run waited on, one after another, across every
  *                         level and parent, with what each read of the one before it
@@ -24,10 +25,10 @@ const READS = { Read: 'file_path', Grep: 'path', Glob: 'path', NotebookRead: 'no
 
 /**
  * The files an agent made: those its calls wrote (Write, Edit), and those it first read after
- * running a command that names them or a folder holding them, which are most often what the
- * command wrote (a script's output read back). A file it read before any such command is an
- * input, not an output, even when it reads it again, and so is a file no command of its names
- * (a doc, an instruction file).
+ * running a command that names them, or a folder holding them, as its output (`> file`,
+ * `tee file`, `-o`, `--out`, `--output`, `--dest`): a script's output read back. A file it read
+ * before any such command is an input, not an output, even when it reads it again, and so is a
+ * file a command only reads (`grep x doc.md`, `wc doc.md`) and one no command names.
  */
 export function writtenFiles(agent) {
   const out = new Set();
@@ -39,7 +40,7 @@ export function writtenFiles(agent) {
     const r = READS[c.name];
     if (r && typeof c.input?.[r] === 'string') {
       const p = c.input[r].replace(/\/+$/, '');
-      if (!seen.has(p) && commands.some((cmd) => names(cmd, p))) out.add(p);
+      if (!seen.has(p) && commands.some((cmd) => outputs(cmd).some((o) => names(o, p)))) out.add(p);
       seen.add(p);
     }
     if (c.name === 'Bash' && typeof c.input?.command === 'string') commands.push(c.input.command);
@@ -47,11 +48,20 @@ export function writtenFiles(agent) {
   return out;
 }
 
-/** Whether a command names a path: in full, or by the last two parts of it or of a folder holding it. */
-function names(command, path) {
-  if (command.includes(path)) return true;
+/** The paths a command names as its output: after `>`, `>>`, `tee`, `-o`, `--out`, `--output`, `--out-dir`, `--dest`. */
+function outputs(command) {
+  const re = /(?:>>?|\btee(?:\s+-a)?|(?:^|\s)-o|--out(?:put)?(?:-dir)?|--dest(?:ination)?)(?:\s+|=)?["']?([^\s"'|;&<>]+)/g;
+  return [...command.matchAll(re)].map((m) => m[1].replace(/\/+$/, '')).filter((t) => t && !t.startsWith('&') && t !== '/dev/null');
+}
+
+/** Whether an output path names a file: the file itself or a folder holding it, in full or by its last two parts. */
+function names(output, path) {
+  if (path === output || path.startsWith(`${output}/`)) return true;
   const parts = path.split('/').filter(Boolean);
-  for (let n = parts.length; n >= 2; n -= 1) if (command.includes(parts.slice(n - 2, n).join('/'))) return true;
+  for (let n = parts.length; n >= 1; n -= 1) {
+    const tail = parts.slice(Math.max(0, n - 2), n).join('/');
+    if (tail.includes('/') && (output === tail || output.endsWith(`/${tail}`))) return true;
+  }
   return false;
 }
 
@@ -105,10 +115,10 @@ function namedWrites(agent) {
  * agent before it on the chain (null for the first), `gapMs` the time from that one's end (or
  * the main thread's start) to its start, spent in a parent's own work, a wait on the user, or an
  * agent beside the chain, which `during` lists (the agents beside it that ran in the gap).
- * `before` says what the agent read of what `prev` made: `reads` (a file only `prev` made, in
- * `reads`), `same files` (only files both write, such as one stylesheet each edits, in
- * `shared`) or `none seen`, which does not show it needed nothing: a brief or a script can
- * carry what the other made. `onChain` counts the rows; `beside`, the other agents that started
+ * `before` says what the agent read of what `prev` made: `reads` (files `prev` made that it
+ * does not write itself, in `reads`) or `none seen`, which does not show it needed nothing: a
+ * brief or a script can carry what the other made. Files both write, such as one stylesheet each
+ * edits, are in `shared` and decide nothing: what each adds to them is read in the files. `onChain` counts the rows; `beside`, the other agents that started
  * none of their own.
  */
 export function longestChain(agents, root = 'main') {
@@ -140,7 +150,7 @@ export function longestChain(agents, root = 'main') {
       const mine = namedWrites(a);
       shared = [...hit].filter((f) => mine.has(f));
       reads = [...hit].filter((f) => !mine.has(f));
-      before = reads.length ? 'reads' : shared.length ? 'same files' : 'none seen';
+      before = reads.length ? 'reads' : 'none seen';
     }
     return { agent: a, prev, startTs: a.firstTs, endTs: a.lastTs, durationMs: a.lastTs - a.firstTs, gapMs: Math.max(0, a.firstTs - from), during, before, reads, shared };
   });

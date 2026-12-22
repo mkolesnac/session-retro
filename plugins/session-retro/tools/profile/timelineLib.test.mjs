@@ -22,6 +22,17 @@ describe('writtenFiles / readOf', () => {
     // The tiles folder the command named is its output; the manifest read before it and a doc no command names are inputs.
     expect([...writtenFiles(tiles)]).toEqual(['/w/pack/tiles']);
   });
+  it('counts no file a command only read, and a file a command sent its output to', () => {
+    const plan = agent('plan', 0, 9, [
+      { name: 'Bash', input: { command: 'grep -n Phase work/build-phases.md && wc -l work/brief.md' } },
+      read('/w/work/build-phases.md'),
+      { name: 'Bash', input: { command: 'node scripts/score.mjs page.html > work/score.txt' } },
+      read('/w/work/score.txt'),
+      { name: 'Bash', input: { command: 'node scripts/shots.mjs -o out/shots' } },
+      read('/w/out/shots/home.png'),
+    ]);
+    expect([...writtenFiles(plan)]).toEqual(['/w/work/score.txt', '/w/out/shots/home.png']);
+  });
 });
 
 describe('longestChain', () => {
@@ -50,11 +61,11 @@ describe('longestChain', () => {
     expect(chain.rows.find((r) => r.agent.id === 'end').during.map((a) => a.id)).toEqual([]);
     expect(chain.spanMs / 60e3).toBe(100);
   });
-  it('tells a reading of the one before from files both edit', () => {
+  it('leaves files both edit out of what it read of the one before', () => {
     const phase = (n, from, to) => agent(`p${n}`, from, to, [read('/w/plan.md'), read('/w/site/styles.css'), { name: 'Edit', input: { file_path: '/w/site/styles.css' } }, write(`/w/site/part${n}.html`)], 'main');
     const plan = agent('plan', 1, 5, [write('/w/plan.md')], 'main');
     const chain = longestChain([main(40), plan, phase(1, 6, 15), phase(2, 16, 25), phase(3, 26, 35)]);
-    expect(chain.rows.map((r) => r.before)).toEqual([null, 'reads', 'same files', 'same files']);
+    expect(chain.rows.map((r) => r.before)).toEqual([null, 'reads', 'none seen', 'none seen']);
     expect(chain.rows[2].shared).toEqual(['/w/site/styles.css']);
     expect(chain.rows[1].reads).toEqual(['/w/plan.md']);
   });
