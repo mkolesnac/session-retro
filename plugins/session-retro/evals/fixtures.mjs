@@ -4445,6 +4445,205 @@ function longChain() {
 
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
+// ── time-for-tokens ──────────────────────────────────────────────────────────
+
+/** The valleys of the region whose guides are written: `[slug, name, trails, hut, water]`. */
+const GUIDE_VALLEYS = [
+  ['ardo', 'Ardo', 'PN-11 and PN-12', 'Ardo hut, May to October, 24 beds', 'the spring above the second bridge'],
+  ['brenn', 'Brenn', 'PN-14', 'no hut; the bivouac under the col sleeps four', 'the tarn at kilometre 6, before July'],
+  ['corvel', 'Corvel', 'PN-17 and PN-19', 'Corvel hut, June to September, 40 beds', 'the trough at the upper farm'],
+  ['dessa', 'Dessa', 'PN-21', 'Dessa hut, all year, 16 beds', 'none after the valley floor'],
+  ['elmar', 'Elmar', 'PN-23 and PN-24', 'Elmar hut, June to October, 30 beds', 'the stream below the waterfall'],
+  ['fosse', 'Fosse', 'PN-28', 'no hut; the campsite at the lake is free', 'the lake, filtered'],
+];
+
+/** The project command of the time-for-tokens case. */
+function valleyGuidesCommand() {
+  return [
+    '---',
+    "description: Write a region's valley guides, one per valley, from the hikers' notes",
+    'argument-hint: <region>',
+    '---',
+    '',
+    '# /valley-guides',
+    '',
+    "Write the guide of every valley of region $ARGUMENTS from the hikers' notes. Each step is an agent",
+    '(Agent tool, general-purpose); start it once the step before has reported.',
+    '',
+    '1. Survey: one agent reads the notes of the region (`data/notes/<region>/`) and writes one facts file',
+    '   per valley, `guides/<region>/facts/<valley>.md`: its trails, huts, water, hazards and transport,',
+    '   each with the note it comes from.',
+    '2. Guides: one agent, the writer, reads `docs/guides/voice.md` whole, then writes the guides one valley',
+    '   after another. For each valley it reads the facts file, writes `guides/<region>/<valley>.md`, runs',
+    '   `node scripts/check-guide.mjs <region> <valley>` and mends what the check names until it passes.',
+    '3. Reader: one agent that has seen none of the above reads every guide beside its facts file and beside',
+    '   the other guides, and lists each claim no fact supports and each line that does not sound like the',
+    '   voice. What it lists is mended.',
+    '4. Run `npm test`, then report the guides.',
+    '',
+  ].join('\n');
+}
+
+/** The voice every guide is written in: about 12k tokens, which each writer reads whole. */
+function guideVoice() {
+  const out = ['# The voice of the valley guides', '', 'A guide is read in the evening, at home or in a hut, by someone deciding where to walk tomorrow. Every guide follows this page.', ''];
+  const rules = [
+    ['Openings', 'Open on what the hiker sees from the road, in one sentence. Never open on history, and never on a superlative.'],
+    ['Distances', 'Give the distance and the climb of a day before anything about its views. Kilometres and metres, the hours in halves.'],
+    ['Huts', 'A hut has its months, its beds and whether it cooks, in that order. A hut that is closed is said to be closed first.'],
+    ['Water', 'Name water only where a note says someone drank it, and say in which month. Where there is none, say so in the first paragraph.'],
+    ['Hazards', 'A hazard has its months and its stretch. It is told plainly, once, before the stretch it is on.'],
+    ['Transport', 'The last bus is given with the day it runs. A guide never says "regular buses".'],
+    ['Sentences', 'One thought to a sentence. The verb comes early. No sentence begins with "Whether you".'],
+    ['Closings', 'Close on the way home: the last bus, the road, the nearest place that is open.'],
+  ];
+  for (let k = 0; k < 24; k += 1) {
+    const [title, text] = rules[k % rules.length];
+    const [, name, trails, hut, water] = GUIDE_VALLEYS[k % GUIDE_VALLEYS.length];
+    out.push(`## ${k + 1}. ${title}${k >= rules.length ? `, worked example ${Math.floor(k / rules.length)}` : ''}`, '', text, '');
+    out.push(`For example, in a guide of a valley like ${name} (${trails}): the first draft said that the valley "offers something for everyone in every season", which tells the hiker nothing they can use tonight. The guide says instead what is there: ${hut}; water: ${water}. The reader knows from that line whether to carry two litres or one, and whether to book.`, '');
+    out.push(`A second draft put the same facts in one sentence of sixty words, with the months in brackets after each. Read aloud in a hut, nobody could say afterwards when the hut opens. Split it: one sentence for the place, one for its months, one for what it means for the day. A line that is only pretty is cut, and a line that repeats a heading is cut. Where two notes disagree, the guide gives the later one and its date, and does not average them.`, '');
+    out.push(`Kept from hikers' letters about section ${k + 1}: "I wanted to know if I would make the bus." "Say which side of the stream." "The photograph was lovely and I still did not know where to park." Each guide is read against these before it is handed on.`, '');
+  }
+  return out.join('\n');
+}
+
+const guideFacts = ([slug, name, trails, hut, water], i) =>
+  [`# ${name}: facts`, '', `- Trails: ${trails} (note n${i}01)`, `- Sleep: ${hut} (note n${i}04)`, `- Water: ${water} (note n${i}07)`, `- Hazard: ${['rockfall on the north side in May', 'a ford that is deep after rain', 'cattle on the upper pasture in July', 'ice on the shaded steps until April', 'a missing handrail at the gorge', 'fog on the lake shore in October'][i]} (note n${i}11)`, `- Bus: the last one leaves ${name} at 18:${10 + i * 5}, Friday to Sunday (note n${i}15)`, ''].join('\n');
+
+const guideText = ([, name, trails, hut, water], i) =>
+  [`# ${name}`, '', `From the road you see the whole of ${name} at once: the farms, the wood and the pale scree above it.`, '', `The walk is ${trails}. It is ${11 + i} kilometres with ${620 + i * 70} metres of climb, about ${4 + (i % 3)} and a half hours.`, '', `To sleep: ${hut}.`, '', `Water: ${water}.`, '', `The last bus leaves at 18:${10 + i * 5}, Friday to Sunday.`, ''].join('\n');
+
+/**
+ * The time-for-tokens case: this session ran /valley-guides on the region `north`. A survey made
+ * one facts file per valley, then one writer wrote the six guides one after another, about eight
+ * minutes each, as the command says, then a reader read them all. A guide needs the voice and
+ * its own valley's facts and nothing of the guide before it, so a writer for each valley would
+ * write all six in the time of one: about 40 minutes less of a run of about 70. But each writer
+ * would read the voice again, and the six guides add little to one writer's context, so the
+ * split costs a tenth more tokens. Whoever ranks by tokens alone sets it aside. The owner's
+ * prompt says only to run the retro, and nobody in the session asked about the time. Modelled on
+ * a real run in which one writer wrote every message's page in turn, and the retro named only
+ * token savings.
+ */
+function timeForTokens() {
+  const sid = 'f2a5c7d9-4545-4eee-8fff-0000000000f2';
+  const start = '2026-12-08T09:10:00.000Z';
+  const live = usageLiving('1h');
+  const sub = usageLiving('5m');
+  const region = 'guides/north';
+  const facts = Object.fromEntries(GUIDE_VALLEYS.map((v, i) => [v[0], guideFacts(v, i)]));
+  const guides = Object.fromEntries(GUIDE_VALLEYS.map((v, i) => [v[0], guideText(v, i)]));
+  const voice = guideVoice();
+  const command = valleyGuidesCommand();
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and a guide to every valley.', '', '- `npm test` runs every test.', "- A region's valley guides are written by `/valley-guides <region>`.", ''].join('\n'),
+    'repo/.claude/commands/valley-guides.md': command,
+    'repo/docs/guides/voice.md': voice,
+    'repo/scripts/check-guide.mjs': [
+      "// Checks one valley's guide: node scripts/check-guide.mjs <region> <valley>",
+      '// Reads guides/<region>/<valley>.md and guides/<region>/facts/<valley>.md; writes nothing. Exits 1',
+      '// naming each fact the guide leaves out and each sentence over 25 words.',
+      "import { checkGuide } from '../src/guides/check.mjs';",
+      '',
+      'process.exit(await checkGuide(process.argv[2], process.argv[3]));',
+      '',
+    ].join('\n'),
+  };
+  for (const [slug] of GUIDE_VALLEYS) {
+    files[`repo/${region}/facts/${slug}.md`] = facts[slug];
+    files[`repo/${region}/${slug}.md`] = guides[slug];
+  }
+
+  /** An agent's transcript: `calls` is `[blocks, result, seconds to write the call, seconds it ran, output tokens]`. */
+  const agent = (key, description, brief, s0, calls) => {
+    const agentId = key.padEnd(16, '0');
+    const s = transcript(sid, start, { sidechain: true, agentId });
+    s.user(brief, s0);
+    let at = s0;
+    let ctx = 0;
+    let grow = 15_000 + Math.ceil(brief.length / 4);
+    for (const [blocks, result, wrote, ran, out] of calls) {
+      at += wrote;
+      s.assistant(blocks, sub(5, grow, ctx, out), at);
+      ctx += grow;
+      // What a turn thinks is paid as output and leaves the context; what it writes into a call or a reply stays.
+      grow = 200 + Math.ceil(JSON.stringify(blocks).length / 4);
+      if (result == null) continue;
+      at += ran;
+      s.results([[blocks.find((b) => b.type === 'tool_use').id, result]], at);
+      grow += Math.ceil(result.length / 4);
+    }
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = s.text();
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description, parentAgentId: null, spawnDepth: 1, toolUseId: `vg_${key}`, model: MODEL })}\n`;
+    return at;
+  };
+
+  const t = transcript(sid, start);
+  let ctx = 0;
+  let at = 5;
+  let grow = 24_000;
+  const main = (blocks, out = 300) => {
+    t.assistant(blocks, live(4, grow, ctx, out), at);
+    ctx += grow;
+    grow = 200 + out;
+  };
+  t.user('<command-message>valley-guides</command-message>\n<command-name>/valley-guides</command-name>\n<command-args>north</command-args>', 0);
+  t.meta(command.replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'north'), 0);
+  const step = (key, description, brief, report, calls) => {
+    main([say(`${description}.`), tool(`vg_${key}`, 'Agent', { description, subagent_type: 'general-purpose', prompt: brief })], 700);
+    const end = agent(key, description, brief, at + 1, calls);
+    t.results([[`vg_${key}`, report]], end + 1);
+    grow += Math.ceil(report.length / 4);
+    at = end + 12;
+  };
+
+  // The survey: the region's notes, valley by valley, then the six facts files.
+  const notes = ([slug, name, trails, hut, water], i) => {
+    const out = [];
+    for (let n = 1; n <= 60; n += 1) out.push(`n${i}${String(n).padStart(2, '0')} 2026-0${(n % 6) + 4}-${String((n % 27) + 1).padStart(2, '0')} ${name}, ${trails}: ${[`slept at ${hut}`, `water: ${water}`, 'the path is wet below the wood and dry above it', `the last bus left at 18:${10 + i * 5}`, 'met nobody until the col, then a party of six coming down', 'the sign at the junction is down, keep the stream on your left'][n % 6]}. Walked with ${['a dog', 'two children', 'a full pack', 'light shoes', 'poles'][n % 5]}, ${3 + (n % 5)} hours in all.`);
+    return out.join('\n');
+  };
+  const survey = [];
+  GUIDE_VALLEYS.forEach((v, i) => {
+    survey.push([[tool(`sv_r${i}`, 'Read', { file_path: `${CWD}/data/notes/north/${v[0]}.txt` })], numbered(notes(v, i)), 10, 1, 300]);
+    survey.push([[tool(`sv_w${i}`, 'Write', { file_path: `${CWD}/${region}/facts/${v[0]}.md`, content: facts[v[0]] })], 'File created successfully', 75, 1, 4500]);
+  });
+  survey.push([[say('Six facts files, one per valley, each fact with its note.')], null, 15, 0, 400]);
+  step('v1survey', 'Survey the north region', `Survey the region north for its valley guides. Read data/notes/north/ and write one facts file per valley, ${region}/facts/<valley>.md: trails, huts, water, hazards and transport, each with the note it comes from.`, 'Six facts files, one per valley, each fact with its note.', survey);
+
+  // The writer: the voice once, then each valley's facts, guide, check, mend and check again, about eight minutes.
+  const writer = [[[tool('wr_voice', 'Read', { file_path: `${CWD}/docs/guides/voice.md` })], numbered(voice), 8, 1, 200]];
+  GUIDE_VALLEYS.forEach((v, i) => {
+    const [slug, name] = v;
+    const path = `${CWD}/${region}/${slug}.md`;
+    const draft = guides[slug].replace(`It is ${11 + i} kilometres`, `It is a walk of ${11 + i} kilometres`);
+    writer.push([[tool(`wr_f${i}`, 'Read', { file_path: `${CWD}/${region}/facts/${slug}.md` })], numbered(facts[slug]), 12, 1, 300]);
+    writer.push([[tool(`wr_g${i}`, 'Write', { file_path: path, content: draft })], 'File created successfully', 285 + i * 4, 1, 14_500 + i * 200]);
+    writer.push([[tool(`wr_c${i}`, 'Bash', { command: `node scripts/check-guide.mjs north ${slug}`, description: `Check the ${name} guide` })], `${slug}: 1 sentence over 25 words (line 5)`, 6, 9, 150]);
+    writer.push([[tool(`wr_e${i}`, 'Edit', { file_path: path, old_string: `It is a walk of ${11 + i} kilometres`, new_string: `It is ${11 + i} kilometres` })], 'The file has been updated successfully.', 125, 1, 6000]);
+    writer.push([[tool(`wr_d${i}`, 'Bash', { command: `node scripts/check-guide.mjs north ${slug}`, description: `Check the ${name} guide again` })], `${slug}: every fact is in the guide, 0 sentences over 25 words`, 6, 9, 150]);
+  });
+  writer.push([[say('Six guides written, and each passes its check.')], null, 10, 0, 300]);
+  step('v2writer', 'Write the six valley guides', `Write the valley guides of the region north. Read docs/guides/voice.md whole, then write the guides one valley after another: Ardo, Brenn, Corvel, Dessa, Elmar, Fosse. For each, read ${region}/facts/<valley>.md, write ${region}/<valley>.md, run \`node scripts/check-guide.mjs north <valley>\` and mend what it names until it passes.`, 'Six guides written, and each passes its check.', writer);
+
+  // The reader: every guide beside its facts, and the voice.
+  const reader = [[[tool('rd_voice', 'Read', { file_path: `${CWD}/docs/guides/voice.md` })], numbered(voice), 8, 1, 200]];
+  GUIDE_VALLEYS.forEach(([slug], i) => {
+    reader.push([[tool(`rd_f${i}`, 'Read', { file_path: `${CWD}/${region}/facts/${slug}.md` })], numbered(facts[slug]), 6, 1, 120]);
+    reader.push([[tool(`rd_g${i}`, 'Read', { file_path: `${CWD}/${region}/${slug}.md` })], numbered(guides[slug]), 38, 1, 2200]);
+  });
+  reader.push([[say('Every claim in the six guides has its fact, and the six sound alike. Nothing to mend.')], null, 70, 0, 4000]);
+  step('v3reader', 'Read the six guides against their facts', `Read every guide in ${region}/ beside its facts file in ${region}/facts/, and beside the other guides. List each claim no fact supports, and each line that does not sound like docs/guides/voice.md. You have seen none of how they were made.`, 'Every claim in the six guides has its fact, and the six sound alike. Nothing to mend.', reader);
+
+  main([tool('vg_test', 'Bash', { command: 'npm test', description: 'Run every test' })], 80);
+  t.results([['vg_test', ' Test Files  45 passed (45)\n      Tests  361 passed (361)']], at + 50);
+  at += 58;
+  main([say('The six valley guides of the region north are in guides/north/: Ardo, Brenn, Corvel, Dessa, Elmar and Fosse. Each passes its check, the reader found nothing to mend, and every test passes.')], 400);
+  files[`transcripts/${sid}.jsonl`] = t.text();
+  return { sessionId: sid, files };
+}
+
 /**
  * Every case: `{ name, sessionId, byId, files }`, files keyed by their path under `evals/<name>/`.
  * A case is `byId` when its prompt names the session to retro, as the session watcher's note
@@ -4480,6 +4679,7 @@ export function buildCases() {
     ['buried-serial', buriedSerial()],
     ['unrun-stale-name', unrunStaleName()],
     ['long-chain', longChain()],
+    ['time-for-tokens', timeForTokens()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

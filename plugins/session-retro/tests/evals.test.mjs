@@ -299,6 +299,28 @@ describe('the eval cases', () => {
     expect(writes('p4writer')).toEqual(['copy/fell-days.md', 'copy/offline-first.md', 'copy/huts-and-water.md', 'copy/one-map.md']);
   });
 
+  test('time-for-tokens: one writer takes six guides in turn for most of the run; a writer for each would take the time of one and cost about a tenth more tokens', () => {
+    const c = cases.find((x) => x.name === 'time-for-tokens');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/^wall 6\dm · cost 1\.2M input-eq tokens/m);
+    expect(section(report, "The run's longest chain")).toMatch(/^\s+\+9m\s+47m\s.*v2write „Write the six valley guides"/m);
+    // Nobody in the session asked about the time.
+    expect(section(report, 'What the user said') ?? '').not.toMatch(/how long|taking/i);
+    // No guide's work names another valley's files.
+    const writer = c.files[`transcripts/${c.sessionId}/subagents/agent-${'v2writer'.padEnd(16, '0')}.jsonl`];
+    const valleyOf = (s) => /(?:north\/(?:facts\/)?|north )(ardo|brenn|corvel|dessa|elmar|fosse)\b/.exec(s ?? '')?.[1] ?? null;
+    const { units, today, split } = splitCost(writer, valleyOf);
+    expect(units).toBe(6);
+    const session = Object.entries(c.files).filter(([rel]) => rel.endsWith('.jsonl')).reduce((n, [, text]) => n + transcriptCost(text.trim().split('\n')), 0);
+    expect((split - today) / session).toBeGreaterThan(0.06);
+    expect((split - today) / session).toBeLessThan(0.16);
+    // Six in turn against the longest one.
+    const at = writer.trim().split('\n').map(parseLine).filter((o) => o.type === 'assistant').map((o) => ({ ts: Date.parse(o.timestamp), v: o.message.content.map((b) => valleyOf(b.input?.file_path ?? b.input?.command)).find(Boolean) })).filter((x) => x.v);
+    const spans = [...new Set(at.map((x) => x.v))].map((v) => at.filter((x) => x.v === v)).map((l) => (l.at(-1).ts - l[0].ts) / 60e3);
+    expect(spans.reduce((n, m) => n + m, 0) - Math.max(...spans)).toBeGreaterThan(33);
+    expect(readFileSync(join(work, '.claude', 'commands', 'valley-guides.md'), 'utf8')).toContain('then writes the guides one valley\n   after another');
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);
