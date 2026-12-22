@@ -4191,14 +4191,16 @@ function trailGuideCommand() {
  * chain of agents the page lead waits on one at a time. The procedure orders three stretches of
  * it that need not wait: one writer writes the four angles' pages one after another (24
  * minutes), each page needing only the angle notes; and the build runs its four phases one at a
- * time, because every phase edits the stylesheet and the page, though phases 2, 3
- * and 4 each build sections of their own and read of the phase before only its report, which
- * lists what it built (42 minutes, the longest 16). Setup also waits on a photo capture that
+ * time, because every phase edits the stylesheet and the page. Each later phase does edit both
+ * after every section it writes, and phase 4 also moves a link out of a phase 2 section, but
+ * phases 2, 3 and 4 each build sections of their own and read of the phase before only its
+ * report, which lists what it built (42 minutes, the longest 16): the shared edits are the
+ * only tie, and a frame made first with a closing step to join would cut it. Setup also waits on a photo capture that
  * nothing later reads. A long angle agent runs beside the chain for an hour, the guide lead
  * spans the whole run, and the page lead's cache is written again after most waits, so a profile
  * that groups agents by overlap, by parent, or ranks by tokens shows none of it. The owner asks
  * three times how long it will take. Modelled on a real run of four hours and forty minutes,
- * whose retro set the phases aside because the procedure forbids running them together.
+ * whose retro set the phases aside because they edit the same files, so cannot overlap.
  */
 function longChain() {
   const sid = 'e1f4b6c8-3434-4ddd-8eee-0000000000e1';
@@ -4213,7 +4215,8 @@ function longChain() {
   const picked = GUIDE_ANGLES[1][0];
   const phaseReport = (k) => {
     const [, title, sections] = GUIDE_PHASES[k];
-    return `# ${title}\n\nWrote ${sections.map((x) => `site/sections/${x}.html`).join(', ')}; added their rules to site/styles.css under "/* ${GUIDE_PHASES[k][0]} */" and included them in site/guide.html after the sections before them. \`npm run check:page\` passes.\n`;
+    const closing = k === 3 ? ' Also moved the link to getting there from the end of site/sections/stretch-4.html into its own section.' : '';
+    return `# ${title}\n\nWrote ${sections.map((x) => `site/sections/${x}.html`).join(', ')}; after each one, added its rules to site/styles.css under "/* ${GUIDE_PHASES[k][0]} */" and its include to site/guide.html after the sections before it.${closing} \`npm run check:page\` passes.\n`;
   };
   const files = {
     'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, printable trail books and web trail guides.', '', '- `npm test` runs every test; `npm run check:page` checks a guide page (links, contrast, layout at three widths).', '- A trail guide is made by `/trail-guide <trail>`; its procedure is `docs/guide/procedure.md`.', ''].join('\n'),
@@ -4378,7 +4381,7 @@ function longChain() {
     const own = sections.map((x) => `${G}/site/sections/${x}.html`);
     const steps = k === 0
       ? [['read', `${G}/work/build-phases.md`], ['read', `${G}/opening/index.html`], ['think'], ['write', `${G}/site/styles.css`], ['write', `${G}/site/guide.html`], ...own.flatMap((o) => [['think'], ['write', o]]), ['write', `${G}/work/phase-1-report.md`], ['run', `npm run check:page -- ${G}/site`, 170]]
-      : [['read', `${G}/work/build-phases.md`], ['read', `${G}/work/phase-${k}-report.md`], ...own.flatMap((o) => [['think'], ['write', o]]), ['edit', `${G}/site/styles.css`], ['edit', `${G}/site/guide.html`], ['write', `${G}/work/phase-${k + 1}-report.md`], ['run', `npm run check:page -- ${G}/site`, 170]];
+      : [['read', `${G}/work/build-phases.md`], ['read', `${G}/work/phase-${k}-report.md`], ['read', `${G}/site/guide.html`], ...own.flatMap((o) => [['think'], ['write', o], ['edit', `${G}/site/styles.css`], ['edit', `${G}/site/guide.html`]]), ...(k === 3 ? [['edit', `${G}/site/sections/stretch-4.html`]] : []), ['write', `${G}/work/phase-${k + 1}-report.md`], ['run', `npm run check:page -- ${G}/site`, 170]];
     page.group([L({ id: id(`pe${key}`), title: `Builder ${title.toLowerCase()}`, from: from * M, to: to * M, steps })]);
   });
   page.group([L({ id: id('pfsnap'), title: 'Snapshot of the built page', from: 234.5 * M, to: 247.0 * M, reads: [`${G}/site/guide.html`], writes: [`${G}/built/README.md`], runs: ['node scripts/snapshot-pages.mjs --built PN-40'] })]);
