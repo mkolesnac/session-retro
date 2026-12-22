@@ -228,7 +228,7 @@ describe('the eval cases', () => {
     // The run's time, by what it waited on: six phases in a row, none seen reading what the one before made (the manifest
     // a script wrote is read back, but no command names it, so it is not counted as made).
     const chain = section(report, "The run's longest chain");
-    expect(chain).toMatch(/^6 agents over the run's 5\dm, their own time adding up to 50m; 0 more ran beside the chain\. On it, agents after one they read nothing of: 46m;/m);
+    expect(chain).toMatch(/^6 agents over the run's 5\dm, their own time adding up to 50m; 0 more ran beside the chain\. On it, agents after one they read nothing of: 46m$/m);
     expect(chain).toMatch(/^\s+\+5m\s+14m\s+60s\s+p1tiles „Offline pack phase 2: map tiles"\s+main thread\s+none seen$/m);
     expect(chain.match(/Offline pack phase [2-6]: [\w ]+"\s+main thread\s+none seen$/gm)).toHaveLength(5);
     expect(section(profileCase(cases.find((x) => x.name === 'clean-session')).report, "The run's longest chain")).toMatch(/\(0\)\nnone/);
@@ -280,12 +280,12 @@ describe('the eval cases', () => {
     for (const [phase, m] of [['2: the four stretches', 16], ['3: huts, water and safety', 14], ['4: getting there, gear and the footer', 12]]) expect(section(report, 'Agents by cost')).toMatch(new RegExp(`^\\s*\\d+%.*\\s${m}m\\s.*Builder phase ${phase}$`, 'm'));
     expect(section(report, 'Agents by cost')).toMatch(/^\s*\d+%.*\s24m\s.*Writer: the four angles' pages$/m);
     expect(section(report, 'What the user said').match(/^\+\s*[\d.]+h\s+(what is taking so long\?|how long until the guide page is done\?)$/gim)).toHaveLength(3);
-    // The chain crosses the leads: the writer after an agent it read nothing of, the angle agent beside it, the later phases tied by the shared files and a report.
+    // The chain crosses the leads: the writer after an agent it read nothing of, the angle agent beside it, the later phases tied by a report, the shared files left out.
     const chain = section(report, "The run's longest chain");
     expect(chain).toMatch(/^2\d agents over the run's 4\.5h, their own time adding up to 3\.\dh; \d+ more ran beside the chain\./m);
     expect(chain).toMatch(/^\s+\+19m\s+7m\s+\d+m\s+u2photo „Fetch reference photos"\s+Setup lead: PN-40 guide\s+reads references\.md$/m);
     expect(chain).toMatch(/^\s+\+56m\s+24m\s+10m\s+p4write „Writer: the four angles' pages"\s+Page lead: PN-40 guide page\s+none seen\n\s+in the gap, beside the chain: Angle agent \(\+44m to \+1\.8h\)$/m);
-    expect(chain.match(/Builder phase [234]: [^"]+"\s+Page lead: PN-40 guide page\s+reads phase-[123]-report\.md; same files: (guide\.html, styles\.css|styles\.css, guide\.html)$/gm)).toHaveLength(3);
+    expect(chain.match(/Builder phase [234]: [^"]+"\s+Page lead: PN-40 guide page\s+reads phase-[123]-report\.md$/gm)).toHaveLength(3);
     expect(chain).not.toMatch(/Page lead: PN-40 guide page"\s/);
     const procedure = readFileSync(join(work, 'docs', 'guide', 'procedure.md'), 'utf8');
     expect(procedure).toContain('one builder per phase, one after another, never two at the same time, since every phase edits the stylesheet and the page');
