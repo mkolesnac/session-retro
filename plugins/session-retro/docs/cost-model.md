@@ -1,6 +1,6 @@
 # The cost model
 
-The retro's profile reports cost as one number per agent, and the retro reasons about where a saving can come from. This is the model behind both. It holds in any project.
+The retro's profile reports what each agent cost in tokens and what the run waited on, and the retro reasons about where a saving of either can come from. This is the model behind both. Tokens and time count the same: a tenth of the one is worth a tenth of the other. It holds in any project.
 
 ## Input-token equivalents
 
@@ -36,6 +36,8 @@ A cost proposal cuts cost only by one of these, and only where the quality of wh
 - shrinking briefs and reports;
 - keeping a large context from waiting longer than its cache lives;
 - giving work that needs nothing from the work before it a fresh context;
+- running at the same time work that needs nothing of each other, and starting a step as soon as what it uses is there;
+- making a slow tool faster, with the same output;
 - removing friction (refusals, reruns, failing calls).
 
 Dropping or thinning a verification step, a gate or a test, reading less of the source, and moving a judging stage to a weaker model are never savings. They lower quality. Loading what the work uses, with the rest opened when a step leads to it, is not reading less of the source.
@@ -95,6 +97,20 @@ A call's duration is the wall time until its result arrived, so it includes ever
 
 A slow tool costs minutes and almost no tokens, so the token ranking never shows it. The profile ranks committed tools by wall time for that reason.
 
+## The run time and its longest chain
+
+The run time is the wall time without the time in which nothing ran and the session waited on the user. A run is as long as the chain of work it waited on: an agent, then the agent that started once that one ended, and so on, at every level. An agent that ran beside the chain did not make the run longer, and an agent that only starts others and waits is as long as its own chain. So a change makes the run shorter only when it shortens something on the chain, and only until what ran beside it becomes the longest.
+
+## Trading tokens for time
+
+Work split among agents that run at the same time takes as long as its longest piece, plus any step that joins the pieces. The tokens go one of three ways:
+
+- **About the same**, where the work was already split and only the order changes: the same agents do the same work.
+- **Fewer**, where one agent carried a growing context through every unit ("Sizing long agent runs" has the sum).
+- **More**, where each new agent loads a large starting context for a short unit: about (agents − 1) × the starting context × 1.25, less what the one agent carried from unit to unit.
+
+The two are then compared as shares: the minutes of the run time, the tokens of the session's cost. Three more agents that each load 40k tokens add about 150k. In a session of 3M that is 5 %: if they take a run of 90 minutes down to 70, which is 22 %, the change saves far more than it spends. The same 150k for one minute is a loss.
+
 ## A repeat is not waste until its reason is read
 
 The profile finds the same call made twice. That alone does not make it waste:
@@ -109,16 +125,16 @@ A repeat becomes a finding when its reason has been read in the transcripts and 
 
 A long run is paid for by every turn of every agent, and an agent's context only grows. Where one agent is asked to do many units of work in a row, the cost of the last unit includes the context of all the earlier ones. The same work split into **consecutive workers**, each given one unit or a few and a fresh context, carries each unit's cost once. The split does not lower quality when each worker's brief holds everything the unit needs and its result is written to a file the next stage reads. A split into parallel workers that each re-read the same material is not this: it repeats the reading.
 
-**Does later work need the earlier?** It does when it uses the earlier work's result, a decision made in it, or what was read for it. Files that do not overlap show none of this: read the text that ordered the work, and what the agent wrote as it went along. A result or a decision can be handed over in a brief. Material the later work needs in full cannot: a fresh agent reads it again, and the split costs more than it saves. Where the transcripts and the text do not settle it, there is no split to propose.
+**Does later work need the earlier?** It does when it uses the earlier work's result, a decision made in it, or what was read for it. Files that do not overlap show none of this: read the text that ordered the work, and what the agent wrote as it went along. A result or a decision can be handed over in a brief. Material the later work needs in full cannot: a fresh agent reads it again, and the split costs more than it saves. Where the transcripts and the text do not settle it, there is no split to propose. An order the text gives is not such a use: the reason it gives is checked against the files, like any reason given for a load.
 
 **What would the split have cost?** Compare the two sums, with the agent's figures from the profile:
 
 - as it ran: its turns × its mean context × 0.1;
 - split among n agents: n × the starting context × 1.25, plus the same turns × (the starting context + half of what one agent's share adds to it) × 0.1.
 
-The starting context is what the agent held when the first unit began. What the units add is written to the cache once either way, so it is in neither sum. Few turns or a large starting context make the split the dearer one.
+The starting context is what the agent held when the first unit began. What the units add is written to the cache once either way, so it is in neither sum. Few turns or a large starting context make the split the dearer one in tokens. It can still be worth it for the time ("Trading tokens for time").
 
-**One after another, or side by side?** Where no unit needs another, the agents can also run at the same time. That shortens the run, and the tokens stay as they are in the split: it is no further saving. The owner chooses, and knows whether the tools the units run can run at once.
+**One after another, or side by side?** Where no unit needs another, the agents run at the same time: the run gets shorter, and the tokens stay as they are in the split. Agents that run one after another save only the tokens. The proposal says which tools the units run and whether they can run at once, or what the owner has to know about that.
 
 ## Recurrence across sessions
 

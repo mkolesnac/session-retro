@@ -12,7 +12,7 @@ The file is Markdown and has three kinds of part.
 
 1. **The first heading is `# Retro instructions`.** This is how `session-retro setup` recognizes a file kept somewhere other than the default path.
 2. **`## Harness`** holds one bullet per fact, each starting with a bold lead-in from the list below. The retro reads the bullets by their lead-in, so the lead-in is written exactly as shown. A bullet the project has no answer for is left out.
-3. **`## Step 1` to `## Step 5`** each bind one step of the retro. The run follows the section of the step it is on, in addition to the skill's own text. `## Step 2` binds Steps 2 and 2b. Any other `##` section is a project note that binds the whole run.
+3. **`## Step 1` to `## Step 5`** each bind one step of the retro. The run follows the section of the step it is on, in addition to the skill's own text. `## Step 2` binds Steps 2, 2a and 2b. Any other `##` section is a project note that binds the whole run.
 
 The lead-ins of the Harness bullets:
 

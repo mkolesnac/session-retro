@@ -8,8 +8,8 @@ description: "Use when the owner asks where this session's tokens or wall time w
 Profile **this session** from its transcripts and propose two kinds of harness
 change:
 
-- **Cost.** Where the tokens and wall-clock time went, and what change would
-  make the next session like it cheaper and faster **without lowering the
+- **Cost.** Where the tokens and the time went, and what change would
+  make the next session like it cheaper or faster **without lowering the
   quality of what it produces**.
 - **Prevention.** Which mistakes the session made that a mechanical check
   could have caught, and the check that would catch them next time. The
@@ -21,6 +21,11 @@ command's orchestration and subagent briefs, a checker or ratchet test under the
 project's script folders or beside the code it guards. The project's own
 harness is named in its retro instructions file (Step 0); where that file is
 silent, find the project's equivalent and say what you found.
+
+**Tokens and time count the same.** A change that takes a tenth off the run time is
+worth as much as one that takes a tenth off the tokens, and neither needs the other.
+So the retro looks for each in its own pass (Step 2 for the tokens, Step 2a for the
+time) and ranks what it finds in one list (Step 4).
 
 This is not the project's knowledge command. That one asks *what knowledge should
 be written down* and routes prose into the project's instruction files. This one
@@ -88,7 +93,7 @@ directly.
    `session-retro config show`) if it exists. Its format is in
    `session-retro docs path instructions`. Its `## Harness` bullets say where the
    project keeps what Steps 2 to 5 reach for. A `## Step <n>` section (1 to 5)
-   binds that step of this run (`## Step 2` binds Steps 2 and 2b), and any other
+   binds that step of this run (`## Step 2` binds Steps 2, 2a and 2b), and any other
    `##` section is a project note that binds the whole run. If the file does not
    exist, the run goes on without it. The Closing offers to write one.
 5. If `CLAUDE_CODE_SESSION_ID` is not set (the skill was started somewhere Claude
@@ -135,7 +140,19 @@ hundreds of megabytes. To drill in, query the JSON profile with `node -e` or `jq
 (every agent's calls with input, result size, duration and error text). Or open
 one subagent's file with `grep`.
 
-After the agents, "Model calls outside the transcripts" appears when commands printed what
+The `run time` line near the top gives the wall time without the time in which nothing ran
+and the session waited on the user. The **run time** is to the time what the total cost is to
+the tokens.
+
+Two tables then stand side by side. "Agents by cost" says where the tokens went. "The run's
+longest chain" says where the time went: back from the run's end, the agent that ended last,
+then the one that ended last before that one started, over every level and parent. Each row
+has the agent's share of the run time, the gap before it, and what it read of what the agent
+before it made. An agent that is not on the chain ran beside it, so the run did not wait on
+it, however long it ran. The JSON profile's `chain` and `time` hold every row. That section is
+the evidence for Step 2a.
+
+After them, "Model calls outside the transcripts" appears when commands printed what
 model calls of their own cost. A command that starts a model itself (a `claude -p` process, a
 request to an API) leaves nothing of it in this session's transcripts, so that cost is in no
 other figure of the report. The section gives it by program: the commands that printed a cost, their total, their time, and the
@@ -247,8 +264,9 @@ If a `## Step 1` section of the instructions adds to this, follow it.
 
 ## Step 2: Turn signals into candidate causes
 
-Work down the report from the largest cost. For each signal, open the agents
-it names and confirm the cause in their briefs and calls before you go on.
+Work down the report from the largest cost in tokens (Step 2a does the same for the
+time). For each signal, open the agents it names and confirm the cause in their briefs
+and calls before you go on.
 
 **A cause is a claim about events, so establish it from all of them.**
 - **Classify every event a proposal counts.** "16 refusals, every one a file
@@ -315,9 +333,8 @@ before you propose them or set them aside. The sum, and how to tell whether
 later work needed the earlier, is in the cost model
 (`session-retro docs path cost-model`, "Sizing long agent runs"): read it before
 you settle this either way. Judge it beside any other saving in the same agent,
-not instead of it. A proposal for fresh agents also says what running them side
-by side would do to the wall time and what it would do to the tokens, and leaves
-that choice to the owner.
+not instead of it. A proposal for fresh agents also says whether they run one after
+another or side by side, with what each does to the time and to the tokens (Step 2a).
 
 **And ask of agents that each take a group of units under one load (a set, a batch, a
 shard): which units is each part of the load there for?** A part that serves only a few
@@ -347,6 +364,55 @@ the report of the run before, after edits outside its work, was started by what 
 by what it checks. A reason given for running it again on any change (a duty over everything it
 reads) is a claim to check like any other: find the stage that already performs that duty on
 the same input.
+
+## Step 2a: Find where the run could have been shorter
+
+The run is as long as its longest chain, so only a change to what is on the chain makes
+it shorter. **Take every agent and every gap on the chain that holds 5 % of the run time or
+more, largest first, and settle for each: could it have been shorter, or have run beside
+something else?** Where the chain is empty, take the main thread's own stretches: its slow
+calls, and the units it worked through. Skip only a wait on the user. For each, ask:
+
+- **Is it one agent that took several units in turn** (pages, screens, files, messages)?
+  Units that need nothing of each other can each have an agent, all started together. They
+  then take as long as the longest unit.
+- **Did it need the agent before it to end?** It did only when it used something that agent
+  made or decided. Then ask whether it needed all of it, or could have started once a
+  first part was there.
+- **Did it wait on something it never used**, or that only a later step uses? Then that runs
+  beside it.
+- **Did it check or review something that had nothing to find yet** (an empty starter, a copy
+  nobody had changed), when the same check runs again on the finished work? Then the first
+  one goes.
+- **Was it slow inside**: a tool with fixed waits, one call at a time where one call would do,
+  a wait longer than what it waited for?
+
+**What ties two pieces of work is what one uses of the other, not the order they ran in.**
+Read it in the briefs, the files each read, the reports each was handed and the scripts
+they ran. These are not ties:
+- **The project's text gives the order** ("one after another", "never two at the same
+  time", "once the one before has reported"). That text is what the proposal changes. A reason it gives is a claim to
+  check, as in Step 1.
+- **Both edit the same file.** Read what each adds. Where each adds a part of its own,
+  each writes that part to a file of its own, and the first step's frame or a short last step
+  joins them. An edit one makes to the other's part goes to that last step.
+- **It read the report of the one before.** A report that lists what was done, and changes
+  nothing the reader does, is no tie.
+- **They share one working tree, or it is a design choice of the command's.** Say how the change
+  keeps them apart, and propose it. The owner decides by approving, so it does not go under
+  "Needs judgement".
+
+These are ties: one uses the other's result, a decision made in it, or a thing only one can
+hold at a time (one database, one port, one lock). Where you find one, name it.
+
+**Work out both figures for each change**, from the profile. Time: the stretch as it ran, less
+the longest of the pieces that now run together and any step that joins them. Agents that
+ran beside the stretch may now be the longest chain, so count only down to them. Tokens: the
+same work split among more agents loads its starting context once for each
+(`session-retro docs path cost-model`, "Trading tokens for time"). More tokens is not a
+reason to drop a change: Step 4 weighs the two.
+
+Every check stays, after the work it checks and before the work that relies on it.
 
 ## Step 2b: Find mistakes a check would have caught
 
@@ -425,9 +491,19 @@ the fix goes depends on whether an edit there lasts:
 
 ## Step 4: The bar
 
+### Cost proposals: what a change is worth
+
+A change is worth two shares: the tokens it saves, of the session's cost, and the minutes it
+saves, of the run time. **Add them up.** What it costs more of counts against it. A change that
+takes 30 % off the run time and adds 8 % to the tokens is worth 22 %, and stands above one that
+saves 15 % of the tokens and no time. Rank by that sum, and recommend a change whose sum is
+well above zero and whose quality holds, whichever of the two it saves. Where it saves one
+and spends the other, the proposal says so in its first sentence, and the owner decides.
+A change in a command that runs again is judged over its usual run, not only this one.
+
 ### Cost proposals: the quality guard
 
-A proposal may cut cost only in these ways:
+A proposal may cut cost, in tokens or in time, only in these ways:
 - remove duplicated work
 - partition work so each fact is established once
 - check again only what a change reached
@@ -439,6 +515,9 @@ A proposal may cut cost only in these ways:
 - shrink briefs and reports
 - keep a large context from waiting longer than its cache lives
 - give work that needs nothing from the work before it a fresh context
+- run at the same time work that needs nothing of each other
+- start a step as soon as what it uses is there
+- make a slow tool faster, with the same output
 - remove friction
 
 **Never propose:**
@@ -468,12 +547,13 @@ If you cannot say why quality stays the same, the proposal fails the bar.
 itself. A large audit is expensive because it is large. A cost driver earns a
 proposal only when the profile shows avoidable work: a repeat whose reason you
 read, a refusal, a re-spawn, a load the agent did not need, a script kind
-that earlier sessions also wrote by hand, or a text naming what the project no longer has
-(`session-retro lint`'s certain names). When nothing
+that earlier sessions also wrote by hand, a text naming what the project no longer has
+(`session-retro lint`'s certain names), or time on the longest chain spent on work that could
+have run beside other work or not at all. When nothing
 clears that bar, say so and stop. Never stretch a weak signal to have
 something to report. A proposal whose evidence is mostly `unverified` (a cost you
 observed whose cause you would first measure is not), or
-whose saving is under ~2 % of the session and would not recur in the next run
+that is worth under ~2 % and would not recur in the next run
 of the same command, goes on the skip list, not the recommended one. A script
 kind that the cross-session section shows in earlier sessions *has* recurred,
 and so has a row of "The same outside input fetched again", so judge either by
@@ -513,25 +593,28 @@ section. When it names none, this section adds nothing.
 ## Step 5: Output
 
 Lead with a four-line overview: total cost (with what model calls outside the
-transcripts cost beside it, where the profile lists any), the share held by the top three
-drivers, the wall time with the part of it spent waiting on the user, and the
+transcripts cost beside it, where the profile lists any) with the share held by the top three
+drivers, the run time with the share held by the three longest stretches of the chain, the
+time spent waiting on the user, and the
 number of mistakes Step 2b found with how many a check could have caught.
 
 If no cost driver cleared the bar in Step 4, add one line to the overview
-saying that cost was proportional to the work and no harness change would cut
-it without lowering quality. Name the largest driver you looked at and why it
-is necessary. If no mistake cleared the prevention bar, add one line saying
+saying that tokens and time were proportional to the work and no harness change would cut
+either without lowering quality. Name the largest driver of each that you looked at and why it
+is necessary. Where only one of the two has a proposal, say the same of the other: for the
+time, the longest stretch and the tie that kept it where it was. If no mistake cleared the prevention bar, add one line saying
 so, naming the mistakes you looked at and why each needs judgement or is
 already guarded. When neither kind has a proposal, end the retro there: no
 template, no second pass, no question (the Closing still applies).
 
-Otherwise, list the cost proposals under `## Cost`, ranked by estimated
-saving:
+Otherwise, list the cost proposals, for tokens and for time alike, under `## Cost`, ranked by
+what each is worth (Step 4):
 
 ```
 ### C-<n> · <what changes for the next session, in plain words> — target: [<file>](<path>)
 Evidence: <numbers from the profile, agent ids; for a cause claimed over N events, the classification of all N; each mechanism marked observed (with the call) or unverified; for a script kind, the earlier sessions you confirmed out of those listed, and their date range>
-Saving: <≈ input-eq tokens or % of this session, or for a script kind, the turns per copy × sessions per month; wall time if relevant> — <how estimated>
+Tokens: <≈ input-eq tokens and % of this session, saved or added, or "about the same"; for a script kind, the turns per copy × sessions per month> — <how estimated>
+Time: <minutes and % of the run time, saved or added, or "about the same"> — <how estimated>
 Change: <what the script / hook / brief does differently>
 Quality: <why the output is unchanged>
 Check next run: <which profile number should move, and to roughly what>
@@ -567,6 +650,9 @@ Then **an adversarial second pass**. For each cost proposal, ask:
 - Would the saving survive a run of a different size?
 - Does the change move cost elsewhere, for example into a bigger orchestrator
   context?
+- Does the time saved come off the longest chain, or off work that ran beside it?
+- For each change set aside, was it for a tie you read in the work, or only for the
+  order, a shared file or the extra tokens? Only the first is a reason.
 - Is it already fixed?
 - Is the stated cause observed in this session's calls, or inherited from a
   doc or from memory? An inherited cause is tested or dropped before the
