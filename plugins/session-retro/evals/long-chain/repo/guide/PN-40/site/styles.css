@@ -1,0 +1,19 @@
+/* frame */
+.header { margin-block: var(--gap); }
+.title-band { margin-block: var(--gap); }
+
+/* stretches */
+.stretch-1 { margin-block: var(--gap); }
+.stretch-2 { margin-block: var(--gap); }
+.stretch-3 { margin-block: var(--gap); }
+.stretch-4 { margin-block: var(--gap); }
+
+/* huts */
+.huts { margin-block: var(--gap); }
+.water { margin-block: var(--gap); }
+.safety { margin-block: var(--gap); }
+
+/* getting */
+.getting-there { margin-block: var(--gap); }
+.gear { margin-block: var(--gap); }
+.footer { margin-block: var(--gap); }
