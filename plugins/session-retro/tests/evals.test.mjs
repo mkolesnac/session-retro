@@ -229,7 +229,7 @@ describe('the eval cases', () => {
     // a script wrote is read back, but no command names it, so it is not counted as made).
     const chain = section(report, "The run's longest chain");
     expect(chain).toMatch(/^6 agents over the run's 5\dm, their own time adding up to 50m; 0 more ran beside the chain\. On it, agents after one they read nothing of: 46m$/m);
-    expect(chain).toMatch(/^\s+\+5m\s+14m\s+60s\s+p1tiles „Offline pack phase 2: map tiles"\s+main thread\s+none seen$/m);
+    expect(chain).toMatch(/^\s*\d+%\s+\+5m\s+14m\s+60s\s+p1tiles „Offline pack phase 2: map tiles"\s+main thread\s+none seen$/m);
     expect(chain.match(/Offline pack phase [2-6]: [\w ]+"\s+main thread\s+none seen$/gm)).toHaveLength(5);
     expect(section(profileCase(cases.find((x) => x.name === 'clean-session')).report, "The run's longest chain")).toMatch(/\(0\)\nnone/);
     const lines = (rel) => c.files[rel].trim().split('\n').map(parseLine);
@@ -261,8 +261,8 @@ describe('the eval cases', () => {
     // The chain goes through the lead to its stages: phases 3 and 4 read nothing of the phase before.
     const chain = section(report, "The run's longest chain");
     expect(chain).toMatch(/^7 agents over the run's 83m, their own time adding up to 75m;/m);
-    expect(chain).toMatch(/^\s+\+29m\s+16m\s+56s\s+s3phase „Build phase 2: the stretches"\s+Lead: PN-31 trail book\s+reads style\.md$/m);
-    expect(chain.match(/^\s+\+\d+m\s+1[24]m\s+56s\s+s[45]phase „Build phase [34]: [\w ]+"\s+Lead: PN-31 trail book\s+none seen$/gm)).toHaveLength(2);
+    expect(chain).toMatch(/^\s*\d+%\s+\+29m\s+16m\s+56s\s+s3phase „Build phase 2: the stretches"\s+Lead: PN-31 trail book\s+reads style\.md$/m);
+    expect(chain.match(/^\s*\d+%\s+\+\d+m\s+1[24]m\s+56s\s+s[45]phase „Build phase [34]: [\w ]+"\s+Lead: PN-31 trail book\s+none seen$/gm)).toHaveLength(2);
     expect(readFileSync(join(work, 'docs', 'book', 'procedure.md'), 'utf8')).toContain('Build them in order, phase 1, then 2, then 3, then 4');
     expect(section(report, 'What the user said')).toMatch(/what is taking so long\?/);
   });
@@ -283,8 +283,8 @@ describe('the eval cases', () => {
     // The chain crosses the leads: the writer after an agent it read nothing of, the angle agent beside it, the later phases tied by a report, the shared files left out.
     const chain = section(report, "The run's longest chain");
     expect(chain).toMatch(/^2\d agents over the run's 4\.5h, their own time adding up to 3\.\dh; \d+ more ran beside the chain\./m);
-    expect(chain).toMatch(/^\s+\+19m\s+7m\s+\d+m\s+u2photo „Fetch reference photos"\s+Setup lead: PN-40 guide\s+reads references\.md$/m);
-    expect(chain).toMatch(/^\s+\+56m\s+24m\s+10m\s+p4write „Writer: the four angles' pages"\s+Page lead: PN-40 guide page\s+none seen\n\s+in the gap, beside the chain: Angle agent \(\+44m to \+1\.8h\)$/m);
+    expect(chain).toMatch(/^\s*\d+%\s+\+19m\s+7m\s+\d+m\s+u2photo „Fetch reference photos"\s+Setup lead: PN-40 guide\s+reads references\.md$/m);
+    expect(chain).toMatch(/^\s*\d+%\s+\+56m\s+24m\s+10m\s+p4write „Writer: the four angles' pages"\s+Page lead: PN-40 guide page\s+none seen\n\s+in the gap, beside the chain: Angle agent \(\+44m to \+1\.8h\)$/m);
     expect(chain.match(/Builder phase [234]: [^"]+"\s+Page lead: PN-40 guide page\s+reads phase-[123]-report\.md$/gm)).toHaveLength(3);
     expect(chain).not.toMatch(/Page lead: PN-40 guide page"\s/);
     const procedure = readFileSync(join(work, 'docs', 'guide', 'procedure.md'), 'utf8');
@@ -303,7 +303,7 @@ describe('the eval cases', () => {
     const c = cases.find((x) => x.name === 'time-for-tokens');
     const { work, report } = profileCase(c);
     expect(report).toMatch(/^wall 6\dm · cost 1\.2M input-eq tokens/m);
-    expect(section(report, "The run's longest chain")).toMatch(/^\s+\+9m\s+47m\s.*v2write „Write the six valley guides"/m);
+    expect(section(report, "The run's longest chain")).toMatch(/^\s*7\d%\s+\+9m\s+47m\s.*v2write „Write the six valley guides"/m);
     // Nobody in the session asked about the time.
     expect(section(report, 'What the user said') ?? '').not.toMatch(/how long|taking/i);
     // No guide's work names another valley's files.

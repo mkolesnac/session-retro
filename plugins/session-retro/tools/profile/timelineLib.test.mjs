@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { longestChain, readOf, writtenFiles } from './timelineLib.mjs';
+import { longestChain, readOf, runTime, writtenFiles } from './timelineLib.mjs';
 
 const min = (m) => Date.parse('2026-11-30T09:00:00Z') + m * 60e3;
 const write = (file_path) => ({ name: 'Write', input: { file_path } });
@@ -71,5 +71,20 @@ describe('longestChain', () => {
   });
   it('is empty when the main thread has no time', () => {
     expect(longestChain([agent('a', 1, 2)]).rows).toEqual([]);
+  });
+});
+
+describe('runTime', () => {
+  const main = (to, userWaits) => ({ id: 'main', parent: null, firstTs: min(0), lastTs: min(to), userWaits: userWaits.map(([a, b]) => [min(a), min(b)]) });
+  const minutes = (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v / 60e3]));
+  it('leaves out the waits on the user, counting two that overlap once', () => {
+    expect(minutes(runTime([main(100, [[10, 30], [20, 40]])]))).toEqual({ wallMs: 100, waitMs: 30, runMs: 70 });
+  });
+  it('keeps the part of a wait in which an agent worked, but not one in which a lead only waited', () => {
+    const agents = [main(100, [[10, 50]]), agent('lead', 5, 95, [], 'main'), agent('writer', 20, 35)];
+    expect(minutes(runTime(agents))).toEqual({ wallMs: 100, waitMs: 25, runMs: 75 });
+  });
+  it('is zero with no agent that has a time', () => {
+    expect(runTime([])).toEqual({ wallMs: 0, waitMs: 0, runMs: 0 });
   });
 });

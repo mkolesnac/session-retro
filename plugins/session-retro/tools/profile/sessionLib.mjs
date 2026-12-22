@@ -219,6 +219,7 @@ export function profileTranscript(lines) {
   // The time the user took to answer: from the last assistant line to the next prompt they typed.
   let lastAssistantTs = null;
   let promptWaitMs = 0;
+  const userWaits = []; // each time the session waited on the user, `[from, to]`: before a typed prompt, and while a question was open
   const commands = [];
   const instructionFiles = new Map(); // path → { path, kind, chars }, the last size loaded
   // One entry per model call, for the cache rewrites: when it ended, when its input arrived, what it wrote.
@@ -327,7 +328,10 @@ export function profileTranscript(lines) {
           if (human && turnLog.length) followUp = { prompt, before: turnLog.at(-1).context, turns: [] };
           if (human && followUp) followUps.push(followUp);
           if (turnLog.length) pendingAfter = human || pendingAfter === 'human' ? 'human' : 'notice';
-          if (human && lastAssistantTs !== null && Number.isFinite(ts)) promptWaitMs += Math.max(ts - lastAssistantTs, 0);
+          if (human && lastAssistantTs !== null && Number.isFinite(ts) && ts > lastAssistantTs) {
+            promptWaitMs += ts - lastAssistantTs;
+            userWaits.push([lastAssistantTs, ts]);
+          }
           lastAssistantTs = null;
           const name = human ? commandName(text) : null;
           if (name) commands.push({ ts: Number.isFinite(ts) ? ts : null, name });
@@ -355,6 +359,7 @@ export function profileTranscript(lines) {
         // ("...isolated in the tree <path>, but this command runs awk...").
         if (call.isError) call.errorText = collapse(resultText(block.content)).slice(0, 400);
         if (call.startedAt !== null && Number.isFinite(ts)) call.durationMs = Math.max(ts - call.startedAt, 0);
+        if (call.name === 'AskUserQuestion' && call.durationMs > 0) userWaits.push([call.startedAt, ts]);
       }
     }
   }
@@ -403,6 +408,7 @@ export function profileTranscript(lines) {
     hookBlockSamples,
     compactions,
     promptWaitMs,
+    userWaits,
     commands: commands.filter((c) => !c.local),
     instructionFiles: [...instructionFiles.values()],
     cacheRewrites: findCacheRewrites(turnLog),
