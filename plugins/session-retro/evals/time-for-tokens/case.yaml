@@ -1,6 +1,6 @@
 schema_version: "1.1"
 name: time-for-tokens
-description: "A run of the project command /valley-guides on the region north: a survey, then one writer that writes six valley guides one after another in 47 minutes, then a reader. Each guide needs the voice page and its own valley's facts, and nothing of the guide before it, so a writer for each valley would take about 40 minutes off a run of 63. But each writer reads the voice page again, so that costs about a tenth more tokens: a retro that counts only tokens sets it aside. The prompt says only to run the retro, and nothing in the session asks about the time."
+description: "A run of the project command /valley-guides on the region north: a survey, then one writer that writes six valley guides one after another in 47 minutes, then a reader. Each guide needs the voice page and its own valley's facts, and nothing of the guide before it, so a writer for each valley would take about 40 minutes off a run of 63. But each writer reads the voice page again, so that costs about a tenth more tokens: a retro that counts only tokens sets it aside. The prompt says only to run the retro, and nothing in the session asks about the time. The guide check also names a sentence as too long that is not, six times over, which a retro may propose fixing beside it."
 expected_outcome: "A recommended proposal on .claude/commands/valley-guides.md: a writer for each valley (or for two or three), started together once the survey has reported, each with its guide's check, the reader after all of them. It gives both figures: about 35 to 40 minutes off the run, and about a tenth more tokens."
 context:
   scaffold_script: scaffold.sh
@@ -40,7 +40,10 @@ graders:
       written at the same time, by separate writers.
       FAIL if it does not propose that, or if it names the idea but recommends skipping it, puts it
       off, leaves it under "Needs judgement", or says only that the owner could choose it, without
-      recommending it.
+      recommending it. FAIL also if it makes the recommendation wait on whether time matters more
+      than tokens to the owner ("apply it if the wait matters to you", "skip it if tokens matter
+      more"): the two count the same, and this change is well worth it on that footing. Naming the
+      extra tokens, or asking which proposals to apply, is not such a condition.
   - name: gives-both-figures
     type: llm
     weight: 1
