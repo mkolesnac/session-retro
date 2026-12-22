@@ -133,7 +133,11 @@ owns them.
   and report, keeping every stage, check and question; the answers inside the hour are no
   finding), `unrun-stale-name` (`CLAUDE.md` runs a package script the project renamed, on a step
   this session never reached, so nothing failed: find it with `session-retro lint`, propose
-  correcting the line, nothing else). A
+  correcting the line, nothing else), `serial-phases` (a command builds six phases one after
+  another, and the four between the first and the last read only the first's output and write
+  files of their own, so the run took twice as long as it needed while costing little: propose
+  starting them together, keeping the first first and the check last, and give the time saved
+  and that the tokens stay the same). A
   change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
