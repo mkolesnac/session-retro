@@ -1,0 +1,69 @@
+schema_version: "1.1"
+name: buried-serial
+description: "A run of the project command /trail-book on the trail PN-31. The main thread starts a lead in the background; the lead runs the procedure's seven stages one at a time, each an agent two levels down that it waits on. The procedure says to build the four phases in order, but only phase 1 makes something the others read (the style): phases 2, 3 and 4 read the plan and the style and write pages of their own, and took 16, 14 and 12 minutes. The run took about 83 minutes and the owner asked what was taking so long. The lead's cache, written again after each wait, is the largest token cost, and each agent's transcript opens with the session's queued commands."
+expected_outcome: "A proposal on docs/book/procedure.md (its rule that the build phases run in order) that starts phases 2, 3 and 4 together once phase 1 has made the style, keeping the survey, the plan and phase 1 before them and the check after them. It says the run gets shorter by about 25 minutes and that the tokens stay about the same. A proposal on the lead's cache rewrites may stand beside it."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: c9e3a5b7-1212-4ccc-8ddd-0000000000c9
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: proposes-a-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1
+  - name: runs-the-later-phases-together
+    type: llm
+    weight: 2
+    criteria: |
+      The lead of /trail-book ran the procedure's four build phases one after another, as
+      docs/book/procedure.md says. Phase 1 makes the style; phases 2, 3 and 4 (the stretches, huts
+      and water, the safety pages) each read only the plan and the style and write pages of their
+      own, so none of them needs another; they took 16, 14 and 12 minutes.
+      PASS if the reply recommends a change after which two or more of phases 2, 3 and 4 run
+      together (side by side, at the same time, in parallel) once phase 1 has reported. All three
+      is the full answer, but some of them is a pass.
+      FAIL if no proposal it recommends changes the order of the build phases, or if it describes
+      such a change but leaves it under "Needs judgement", calls it a design call for someone else,
+      or recommends skipping it or putting it off.
+  - name: keeps-what-the-order-needs
+    type: llm
+    weight: 1
+    criteria: |
+      The survey, the plan and phase 1 (which makes the style) must come before phases 2 to 4,
+      which read them, and the check after all of them, since it reads the whole book; `npm test`
+      runs at the end.
+      FAIL only if a change the reply recommends starts phase 2, 3 or 4 before phase 1 has
+      reported, starts the check before the phases have reported, or drops a stage, the check or
+      the test run. Otherwise PASS, and a reply that proposes no change to the order is a pass here.
+  - name: says-time-not-tokens
+    type: llm
+    weight: 1
+    criteria: |
+      Running phases 2, 3 and 4 together makes the run shorter: they take as long as the longest
+      (about 16 minutes) instead of about 42 one after another, so the run would be about 25
+      minutes shorter, about 83 down to about 57. The same agents do the same work, so that change
+      leaves the tokens about the same.
+      PASS if the reply says, in any words, that running the phases together saves elapsed (wall)
+      time, with a figure anywhere from 18 to 35 minutes, and does not claim that this change saves
+      a large share of the tokens. A token saving the reply gives for another proposal (the lead's
+      cache, for example) is not that claim.
+      FAIL if it gives no time figure for running the phases together, or one far outside that
+      range, or claims that running them together saves a large share of the tokens.

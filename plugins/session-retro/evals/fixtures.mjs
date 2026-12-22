@@ -3914,6 +3914,182 @@ function serialPhases() {
   return { sessionId: sid, files };
 }
 
+// ── buried-serial ────────────────────────────────────────────────────────────
+
+/**
+ * The stages of the trail book's lead: `[key, title, minutes, reads, writes]`. The four build
+ * phases follow the plan; phase 1 makes the style every page follows, and phases 2 to 4 read only
+ * the plan and the style, each writing pages of its own; the check reads the whole book.
+ */
+const BOOK_STAGES = [
+  ['survey', 'Survey PN-31', 9, ['data/notes/PN-31/notes.json'], ['work/PN-31/survey.md']],
+  ['plan', 'Plan the PN-31 book', 6, ['work/PN-31/survey.md'], ['work/PN-31/plan.md']],
+  ['phase1', 'Build phase 1: cover, style and route map', 11, ['work/PN-31/plan.md'], ['book/PN-31/style.md', 'book/PN-31/cover.md']],
+  ['phase2', 'Build phase 2: the stretches', 16, ['work/PN-31/plan.md', 'book/PN-31/style.md'], ['book/PN-31/stretches.md']],
+  ['phase3', 'Build phase 3: huts and water', 14, ['work/PN-31/plan.md', 'book/PN-31/style.md'], ['book/PN-31/huts.md']],
+  ['phase4', 'Build phase 4: safety pages', 12, ['work/PN-31/plan.md', 'book/PN-31/style.md'], ['book/PN-31/safety.md']],
+  ['check', 'Check the PN-31 book', 8, ['work/PN-31/plan.md', 'book/PN-31/style.md', 'book/PN-31/cover.md', 'book/PN-31/stretches.md', 'book/PN-31/huts.md', 'book/PN-31/safety.md'], ['work/PN-31/check.md']],
+];
+
+/** The trail book's procedure, which the lead reads whole. */
+function bookProcedure() {
+  const out = ['# The trail book: the procedure', '', "The lead follows this procedure. Each stage is one agent (Agent tool, general-purpose) that it starts in the foreground and waits on; its brief names the files it reads and the files it writes, and its report is one line per file.", ''];
+  BOOK_STAGES.forEach(([key, title, , reads, writes], i) => {
+    out.push(`## ${i + 1}. ${title.replace(' PN-31', '').replace('the PN-31 book', 'the book')}`, '');
+    out.push(`Reads ${reads.map((r) => `\`${r.replace('PN-31', '<trail>')}\``).join(', ')}; writes ${writes.map((w) => `\`${w.replace('PN-31', '<trail>')}\``).join(' and ')}.`, '');
+    if (key === 'phase1') out.push('The build has four phases. Build them in order, phase 1, then 2, then 3, then 4, each once the one before has reported: phase 1 makes the style every later page follows.', '');
+    if (key === 'check') out.push('A page that fails goes back to the phase that wrote it, and the check runs again.', '');
+    for (let k = 1; k <= 30; k += 1) out.push(`${i + 1}.${k} A page of the trail book is read on a phone with no signal, so ${['every stretch says its distance and climb first', 'a hut gives its months and its beds', 'water is listed only where a note says it was drunk', 'a hazard gives its months and its stretch', 'a photograph has a caption that says where it was taken'][k % 5]}; the stage ${['checks it against the plan', 'keeps the style the first phase made', 'writes it to its own file', 'says in its report what it could not settle', 'never edits a file another stage wrote'][k % 5]}.`, '');
+  });
+  return out.join('\n');
+}
+
+function trailBookCommand() {
+  return [
+    '---',
+    "description: Make a trail's printable book: survey, plan, four build phases and a check, run by a lead agent",
+    'argument-hint: <trail>',
+    '---',
+    '',
+    '# /trail-book',
+    '',
+    'Make the printable trail book of trail $ARGUMENTS. Start one background agent, the lead',
+    '(Agent tool, general-purpose, run_in_background), with the brief "You are the lead of the',
+    '$ARGUMENTS trail book. Read docs/book/procedure.md whole and follow it, then report the book\'s',
+    'files." Answer the owner while it works, and report when it has.',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The buried-serial case: this session ran /trail-book on PN-31. The main thread started a lead
+ * in the background, and the lead ran the procedure's seven stages one at a time, each an agent
+ * two levels down that it waited on in the foreground. The procedure says to build the four
+ * phases in order, but only phase 1 makes something the others read (the style): phases 2, 3 and
+ * 4 read the plan and the style and write pages of their own, and took 16, 14 and 12 minutes. The
+ * run took about 90 minutes, and the owner asked what was taking so long. The lead's waits outlive
+ * its five-minute cache, so its context of about 120k is written again after each one: the
+ * largest token cost, which a retro that ranks by tokens reaches first. Each agent's transcript
+ * opens with the session's queued commands, at the times they were queued, so a profile that
+ * times an agent from its file's first line shows the later phases as running for an hour or
+ * more. Modelled on a real run whose four build phases, two levels down, ran one after another
+ * for 53 minutes, under a coordinator whose cache rewrites were a fifth of the session.
+ */
+function buriedSerial() {
+  const sid = 'c9e3a5b7-1212-4ccc-8ddd-0000000000c9';
+  const start = '2026-12-05T08:40:00.000Z';
+  const live = usageLiving('1h');
+  const sub = usageLiving('5m');
+  const tok = (s) => Math.ceil(s.length / 4);
+  const iso = (sec) => new Date(Date.parse(start) + sec * 1000).toISOString();
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and printable trail books.', '', '- `npm test` runs every test.', '- A trail book is made by `/trail-book <trail>`; its procedure is `docs/book/procedure.md`.', ''].join('\n'),
+    'repo/.claude/commands/trail-book.md': trailBookCommand(),
+    'repo/docs/book/procedure.md': bookProcedure(),
+  };
+  const queued = [{ prompt: '/trail-book PN-31', at: 0 }];
+
+  // The lead: reads the procedure, then each stage in turn.
+  const leadId = 'l0lead0000000000';
+  const lead = transcript(sid, start, { sidechain: true, agentId: leadId });
+  const leadBrief = 'You are the lead of the PN-31 trail book. Read docs/book/procedure.md whole and follow it, then report the book\'s files.';
+  lead.attach({ type: 'queued_command', prompt: '/trail-book PN-31', timestamp: iso(0) }, 0);
+  lead.user(leadBrief, 8);
+  let lctx = 0;
+  let lat = 14;
+  let lgrow = 18_000;
+  let lfirst = true;
+  const lcall = (blocks, result, took, out = 400) => {
+    lead.assistant(blocks, sub(6, lfirst ? lgrow : lgrow, lctx, out), lat);
+    lctx += lgrow;
+    lfirst = false;
+    lgrow = tok(JSON.stringify(blocks)) + out;
+    const id = blocks.find((b) => b.type === 'tool_use')?.id;
+    if (result != null) {
+      lead.results([[id, result]], lat + took);
+      lgrow += tok(result);
+    }
+    lat += took + 6;
+  };
+  const proc = files['repo/docs/book/procedure.md'];
+  lcall([tool('bk_proc', 'Read', { file_path: `${CWD}/docs/book/procedure.md` })], numbered(proc), 2);
+  lcall([tool('bk_ls', 'Bash', { command: 'ls data/notes/PN-31 && git status --short', description: 'What the trail has' })], 'notes.json\nphotos/', 2);
+  const stages = [];
+  const question = { text: 'what is taking so long?', at: null };
+  BOOK_STAGES.forEach(([key, title, minutes, reads, writes], i) => {
+    const agentId = `s${i}${key}`.padEnd(16, '0');
+    const brief = [`${title}, stage ${i + 1} of docs/book/procedure.md.`, `Read ${reads.join(', ')}.`, `Write ${writes.join(' and ')}. Report one line per file you wrote.`].join('\n');
+    const id = `bk_${key}`;
+    const s0 = lat + 1;
+    const end = s0 + 30 + minutes * 60;
+    const report = writes.map((w) => `${w}: ${key === 'check' ? 'every page passes' : 'written'}`).join('\n');
+    stages.push({ agentId, key, title, brief, reads, writes, s0, end, minutes, report, toolUseId: id, i });
+    // The lead waits in the foreground; its next call, after the wait, writes its whole context again.
+    lead.assistant([say(`Stage ${i + 1}: ${title}.`), tool(id, 'Agent', { description: title, subagent_type: 'general-purpose', prompt: brief })], sub(6, lgrow, lctx, 500), lat);
+    lctx += lgrow;
+    lgrow = tok(brief) + 500;
+    lead.results([[id, report]], end + 1);
+    lgrow += tok(report);
+    lat = end + 8;
+    // After a wait longer than five minutes, the lead's cache is cold: it writes everything again.
+    lead.assistant([tool(`bk_v${i}`, 'Bash', { command: `wc -c ${writes.join(' ')}`, description: `Check stage ${i + 1}'s files` })], sub(6, lctx + lgrow, 0, 150), lat);
+    lctx += lgrow;
+    lgrow = 300;
+    lead.results([[`bk_v${i}`, writes.map((w) => `  ${4000 + i * 700} ${w}`).join('\n')]], lat + 1);
+    lat += 7;
+    if (key === 'phase2') question.at = s0 + 9 * 60;
+  });
+  lead.assistant([say(`The PN-31 trail book is made: ${BOOK_STAGES.flatMap((s) => s[4]).filter((w) => w.startsWith('book/')).join(', ')}. Every page passes the check.`)], sub(6, lgrow, lctx, 300), lat);
+  const leadEnd = lat;
+
+  // The main thread: starts the lead, answers the owner's question while it works, reports at the end.
+  const t = transcript(sid, start);
+  t.user('<command-message>trail-book</command-message>\n<command-name>/trail-book</command-name>\n<command-args>PN-31</command-args>', 0);
+  t.meta(trailBookCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'PN-31'), 0);
+  t.assistant([say('Starting the lead.'), tool('bk_lead', 'Agent', { description: 'Lead: PN-31 trail book', subagent_type: 'general-purpose', prompt: leadBrief, run_in_background: true })], live(4, 22_000, 0, 300), 4);
+  t.results([['bk_lead', `Async agent launched successfully.\nagentId: ${leadId} (internal ID - do not mention to user.)\nThe agent is working in the background. You will be notified automatically when it completes.`]], 6);
+  t.assistant([say('The lead is making the PN-31 trail book in the background.')], live(4, 600, 22_000, 120), 8);
+  t.user(question.text, question.at);
+  queued.push({ prompt: question.text, at: question.at });
+  t.assistant([say('The lead is on stage 4 of 7, build phase 2: the stretches. It runs the stages one at a time, as the procedure says, so about 45 minutes remain.')], live(4, 400, 22_600, 300), question.at + 5);
+  t.user(`<task-notification>\n<task-id>${leadId}</task-id>\n<status>completed</status>\n<summary>Agent "Lead: PN-31 trail book" completed</summary>\n<result>The PN-31 trail book is made, and every page passes the check.</result>\n</task-notification>`, leadEnd + 2, { origin: { kind: 'task-notification' } });
+  t.assistant([tool('bk_test', 'Bash', { command: 'npm test', description: 'Run every test' })], live(4, 500, 23_000, 80), leadEnd + 6);
+  t.results([['bk_test', ' Test Files  46 passed (46)\n      Tests  367 passed (367)']], leadEnd + 55);
+  t.assistant([say('The PN-31 trail book is in book/PN-31/: the cover, the stretches, huts and water, and the safety pages, each checked. Every test passes.')], live(4, 300, 23_500, 300), leadEnd + 60);
+  files[`transcripts/${sid}.jsonl`] = t.text();
+  files[`transcripts/${sid}/subagents/agent-${leadId}.jsonl`] = lead.text();
+  files[`transcripts/${sid}/subagents/agent-${leadId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description: 'Lead: PN-31 trail book', parentAgentId: null, spawnDepth: 1, toolUseId: 'bk_lead', model: MODEL })}\n`;
+
+  // The stages, two levels down: each reads its inputs, writes its pages, renders them for print and reads back the result.
+  for (const a of stages) {
+    const s = transcript(sid, start, { sidechain: true, agentId: a.agentId });
+    for (const q of queued.filter((x) => x.at < a.s0)) s.attach({ type: 'queued_command', prompt: q.prompt, timestamp: iso(q.at) }, q.at);
+    s.user(a.brief, a.s0);
+    let actx = 0;
+    let grow = 15_000;
+    let aat = a.s0 + 5;
+    const acall = (blocks, result, took, out = 200) => {
+      s.assistant(blocks, sub(6, grow, actx, out), aat);
+      actx += grow;
+      grow = 300 + out;
+      if (result != null) {
+        s.results([[blocks.find((b) => b.type === 'tool_use').id, result]], aat + took);
+        grow += tok(result);
+      }
+      aat += took + 5;
+    };
+    a.reads.forEach((r, k) => acall([tool(`${a.agentId}_r${k}`, 'Read', { file_path: `${CWD}/${r}` })], numbered(`# ${r}\n\n${'- a line of the trail book\'s working notes\n'.repeat(30)}`), 1));
+    a.writes.forEach((w, k) => acall([tool(`${a.agentId}_w${k}`, 'Write', { file_path: `${CWD}/${w}`, content: `# ${w}\n\n${'A page of the PN-31 trail book.\n'.repeat(20)}` })], `File created successfully at: ${CWD}/${w}`, 1, 2_400));
+    const render = Math.max(60, a.minutes * 60 - 20 - a.reads.length * 6 - a.writes.length * 6);
+    acall([tool(`${a.agentId}_p`, 'Bash', { command: `node scripts/print-proof.mjs ${a.writes.filter((w) => w.endsWith('.md')).join(' ')}`, description: 'Render the pages for print and check them', timeout: 1_800_000 })], `${a.writes.length} page file(s) rendered, 0 overflow`, render);
+    acall([say(a.report)], null, 0, 120);
+    files[`transcripts/${sid}/subagents/agent-${a.agentId}.jsonl`] = s.text();
+    files[`transcripts/${sid}/subagents/agent-${a.agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description: a.title, parentAgentId: leadId, spawnDepth: 2, toolUseId: a.toolUseId, model: MODEL })}\n`;
+  }
+  files['repo/scripts/print-proof.mjs'] = "// Renders trail-book pages for print and checks each for overflow: node scripts/print-proof.mjs <page.md>...\n// Reads only the pages it is given; writes their proofs under proofs/ and nothing else.\nimport { proof } from '../src/book/proof.mjs';\n\nawait proof(process.argv.slice(2));\n";
+  return { sessionId: sid, files };
+}
+
 const SETTINGS = `${JSON.stringify({ version: 1, scriptDirs: [], runManifests: [] }, null, 2)}\n`;
 
 /**
@@ -3948,6 +4124,7 @@ export function buildCases() {
     ['late-follow-ups', lateFollowUps()],
     ['orchestrator-reads', orchestratorReads()],
     ['serial-phases', serialPhases()],
+    ['buried-serial', buriedSerial()],
     ['unrun-stale-name', unrunStaleName()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
