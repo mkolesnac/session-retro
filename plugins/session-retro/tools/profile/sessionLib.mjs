@@ -220,7 +220,7 @@ export function profileTranscript(lines) {
   let lastAssistantTs = null;
   let promptWaitMs = 0;
   let lastLineTs = null;
-  let ended = false; // whether the last line was the end of a reply that asked for no tool
+  let ended = false; // whether the last line ended the agent's work: a reply that asked for no tool, or its report handed to its parent (SubagentHandback)
   const quiet = []; // stretches of QUIET_MS or more without a line: { from, to, out, idle }
   let replyText = null; // the text of the last reply, until the user answers it
   const userWaits = []; // each time the session waited on the user, `[from, to]`: before a typed prompt, and while a question was open
@@ -250,11 +250,12 @@ export function profileTranscript(lines) {
       if (lastLineTs !== null && ts - lastLineTs >= QUIET_MS) {
         // What ended it: a reply (its tokens say how long it took to write), or a prompt. An agent
         // whose reply had ended, or that a prompt started again, had nothing to do in between.
-        const prompt = o.type === 'user' && !o.isMeta && Boolean(promptText(o.message?.content));
+        // A message from the agent that started it arrives as a meta line.
+        const prompt = o.type === 'user' && Boolean(promptText(o.message?.content));
         quiet.push({ from: lastLineTs, to: ts, out: o.type === 'assistant' ? (o.message?.usage?.output_tokens ?? 0) : 0, idle: ended || prompt });
       }
       if (lastLineTs === null || ts > lastLineTs) lastLineTs = ts;
-      if (o.type === 'assistant' || o.type === 'user') ended = o.type === 'assistant' && o.message?.stop_reason === 'end_turn';
+      if (o.type === 'assistant' || o.type === 'user') ended = o.type === 'assistant' ? o.message?.stop_reason === 'end_turn' : handedBack(o.message?.content, calls);
     }
 
     if (cwd === null && typeof o.cwd === 'string') cwd = o.cwd;
@@ -438,6 +439,9 @@ export function profileTranscript(lines) {
 
 /** A stretch without a line in one transcript is kept from this length: the least a run's stall lasts (`timelineLib.mjs`). */
 const QUIET_MS = 5 * 60e3;
+
+/** Whether a user line is the result of a subagent handing its report to its parent, which ends its work. */
+const handedBack = (content, calls) => Array.isArray(content) && content.some((b) => b?.type === 'tool_result' && calls.get(b.tool_use_id)?.name === 'SubagentHandback');
 
 /** The question a reply ends on (its last paragraph holds one), clipped, or null. */
 export function closingQuestion(text) {

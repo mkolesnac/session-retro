@@ -842,6 +842,13 @@ describe('silent stretches and the questions replies end on', () => {
     const p = profileTranscript([user(0, 'check it'), done, { type: 'attachment', timestamp: at(30), attachment: { type: 'date' } }, user(30, 'check it again'), reply(50, 'b', 'Done.')]);
     expect(p.quiet.map((q) => q.idle)).toEqual([true, false]);
   });
+  it('takes a silence after a subagent handed its report back as idle, and one a meta line ends', () => {
+    const call = (m, id, name) => ({ type: 'assistant', timestamp: at(m), message: { id: `m${id}`, stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name, input: {} }], usage: { input_tokens: 1, output_tokens: 10 } } });
+    const result = (m, id) => user(m, [{ type: 'tool_result', tool_use_id: id, content: 'ok' }]);
+    const again = (m) => ({ ...user(m, [{ type: 'text', text: 'Check the page once more.' }]), isMeta: true });
+    const p = profileTranscript([user(0, 'check it'), call(1, 'h1', 'SubagentHandback'), result(1, 'h1'), { type: 'attachment', timestamp: at(20), attachment: { type: 'date' } }, again(20), call(21, 'r1', 'Read'), result(21, 'r1'), again(40), call(41, 'r2', 'Read'), result(60, 'r2')]);
+    expect(p.quiet.map((q) => q.idle)).toEqual([true, true, false]);
+  });
   it('reads the question of the last paragraph alone', () => {
     expect(closingQuestion('Why two maps? Each has its own scale.\n\nThe maps are drawn.')).toBeNull();
     expect(closingQuestion('The maps are drawn.\n\n**Shall I print them?** It takes a minute.')).toBe('Shall I print them?');
