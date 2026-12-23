@@ -4238,8 +4238,9 @@ function longChain() {
   for (const o of owner) queued.push({ prompt: o.text, at: o.at });
   const metas = [];
 
+  // `out` is what its report's turn came to: a long silence that no tokens explain reads as a run that stood still.
   // A subagent that starts none of its own: its brief, its reads, its writes and edits, and the commands that fill its time.
-  const leaf = ({ id, parent, depth, title, from, to, reads = [], writes = [], edits = [], runs = [], steps = null }) => {
+  const leaf = ({ id, parent, depth, title, from, to, reads = [], writes = [], edits = [], runs = [], steps = null, out = 150 }) => {
     const s = transcript(sid, start, { sidechain: true, agentId: id });
     for (const q of queued.filter((x) => x.at < from)) s.attach({ type: 'queued_command', prompt: q.prompt, timestamp: iso(q.at) }, q.at);
     const brief = [`${title}, as docs/guide/procedure.md says, for the PN-40 guide.`, reads.length ? `Read ${reads.join(', ')}.` : '', writes.length ? `Write ${writes.join(', ')}.` : '', edits.length ? `Edit ${edits.join(', ')}.` : '', 'Report one line per file.'].filter(Boolean).join('\n');
@@ -4273,7 +4274,7 @@ function longChain() {
       }
       if (kind === 'run') call(tool(tid, 'Bash', { command: what, description: 'Run and check', timeout: 1_800_000 }), 'ok', sec ?? share);
     }
-    s.assistant([say([...writes, ...edits].map((w) => `${w}: done`).join('\n') || 'done')], sub(6, grow, ctx, 150), Math.max(t, to));
+    s.assistant([say([...writes, ...edits].map((w) => `${w}: done`).join('\n') || 'done')], sub(6, grow, ctx, out), Math.max(t, to));
     files[`transcripts/${sid}/subagents/agent-${id}.jsonl`] = s.text();
     metas.push([id, { agentType: 'general-purpose', description: title, parentAgentId: parent, spawnDepth: depth, toolUseId: `tu_${id}`, model: MODEL }]);
     return { id, title, brief, from, to };
@@ -4374,7 +4375,7 @@ function longChain() {
     L({ id: id('pcwidget'), title: 'Map widget maker', from: 151.6 * M, to: 169.0 * M, reads: [`${G}/opening/return.md`], writes: [`${G}/widget/states.json`, `${G}/widget/return.md`], runs: ['node scripts/map-widget-check.mjs guide/PN-40/widget'] }),
     L({ id: id('pcwords'), title: 'Wording check of the opening screens', from: 151.6 * M, to: 170.4 * M, reads: [`${G}/opening/index.html`], writes: [`${G}/work/wording-check.md`], runs: ['node scripts/score-copy.mjs guide/PN-40/opening/index.html'] }),
   ]);
-  page.group([L({ id: id('pdplan'), title: 'Plan agent: the build phases', from: 171.0 * M, to: 179.0 * M, reads: [`${G}/opening/index.html`, `${G}/widget/return.md`], writes: [`${G}/work/build-phases.md`] })]);
+  page.group([L({ id: id('pdplan'), title: 'Plan agent: the build phases', from: 171.0 * M, to: 179.0 * M, reads: [`${G}/opening/index.html`, `${G}/widget/return.md`], writes: [`${G}/work/build-phases.md`], out: 14_000 })]);
   const phaseTimes = [[179.5, 190.5], [191.0, 207.0], [207.5, 221.5], [222.0, 234.0]];
   GUIDE_PHASES.forEach(([key, title, sections], k) => {
     const [from, to] = phaseTimes[k];

@@ -116,6 +116,18 @@ describe('findStalls', () => {
     expect(inMinutes(stalls)).toEqual([[40, 598]]);
     expect(runTime(agents, stalls).runMs / 60e3).toBe(62);
   });
+  it('is a wait on the user while a question is open, even beside an agent that goes on after the answer', () => {
+    const q = call('AskUserQuestion', 30, 27);
+    const agents = [quietly(mainThread(100, { calls: [q], userWaits: [[min(30), min(57)]] }), [30, 57]), quietly(agent('lead', 5, 90, [], 'main'), [29, 58])];
+    expect(findStalls(agents)).toEqual([]);
+    expect(runTime(agents)).toEqual({ wallMs: 100 * 60e3, waitMs: 27 * 60e3, stallMs: 0, runMs: 73 * 60e3 });
+  });
+  it('finds a night of short silences, each ended by a line written as the computer woke for a moment', () => {
+    const night = Array.from({ length: 20 }, (_, k) => [10 + k * 7, 16.5 + k * 7]);
+    const stalls = findStalls([quietly(mainThread(200), ...night)]);
+    expect(stalls).toHaveLength(20);
+    expect(stalls.reduce((n, [a, b]) => n + b - a, 0) / 60e3).toBeCloseTo(130);
+  });
   it('counts a tool call as work until its limit, and one with no limit until its result', () => {
     const during = (c) => inMinutes(findStalls([quietly(mainThread(100, { calls: [c] }), [10, 90])]));
     expect(during(call('Bash', 10, 80))).toEqual([[20, 90]]);
