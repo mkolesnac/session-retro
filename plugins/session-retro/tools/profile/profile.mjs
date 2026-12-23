@@ -66,12 +66,23 @@
  * the agents that started none of their own, so the chain crosses every level and parent, and
  * an agent that ran beside it, however long, is not on it. Each row gives the agent's start,
  * time, its share of the run time (the wall time without the waits on the user in which nothing
- * ran), the gap before it (with the agents beside the chain that ran in it), and what it read
+ * ran, and without the time the run stood still), the gap before it (with the agents beside the chain that ran in it), and what it read
  * of what the one before it made: a file only that one made, only files both write, or none
  * seen. A run's hours sit in those waits, which the token ranking cannot show: a parent that
  * waits on each agent in turn makes the run as long as their times added up, where agents that
  * need nothing of each other could have run at the same time. The JSON profile's `chain` holds
  * every row.
+ *
+ * It lists how long the user waited before each question the run asked them: from what they last
+ * gave it (their message, or the answer to the question before) to the question, with the agents
+ * the question waited on. A run that asks for a choice after two hours is slow for the person
+ * long before it ends, and its longest chain, over the whole run, does not show that. The JSON
+ * profile's `questionWaits` holds every row.
+ *
+ * Time in which the run stood still is in no figure of the run time, the chain or those waits:
+ * stretches of ten minutes or more in which no transcript got a line, though the run did not wait
+ * on the user and no tool call accounts for it (a computer that slept, a service that was down).
+ * The report's head gives their total, and the JSON profile's `stalls` each one.
  *
  * A run resumed after an interruption spans several sessions. When the invoking
  * session is listed in a run manifest (a file matched by the settings'
@@ -121,7 +132,7 @@ import { installedDispatchers } from '../../lib/plugins.mjs';
 import { projectRoots } from '../../lib/projectRoot.mjs';
 import { allTranscripts, readLines, sessionFiles as listSessionFiles, subagentFiles } from '../../lib/transcripts.mjs';
 import { parseClears, previousSession, retroFirst, transcriptSpan } from './previousLib.mjs';
-import { longestChain, runTime } from './timelineLib.mjs';
+import { findStalls, longestChain, overlap, questionWaits, runTime } from './timelineLib.mjs';
 import {
   briefOverlap,
   commandLine,
@@ -495,7 +506,7 @@ function scriptHistoryReport(sessionIds, days, current) {
   };
 }
 
-function report({ session, agents }, top, scripts, run = null, known = null, outside = [], rechecks = []) {
+function report({ session, agents }, top, scripts, { run = null, known = null, outside = [], rechecks = [], stalls = [] } = {}) {
   const out = [];
   const say = (s = '') => out.push(s);
   const total = agents.reduce((s, a) => s + a.cost, 0);
@@ -509,9 +520,13 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
 
   say(`# Session ${session.id}`);
   if (run) say(`run ${run.path} spans ${run.sessions.length} sessions; ${run.loaded.length} earlier one(s) are included as main@<id> (wall time includes the gaps between them)`);
-  const time = runTime(agents);
+  const time = runTime(agents, stalls);
   say(`wall ${fmtDur(last - first)} · cost ${fmtK(total)} input-eq tokens · main ${pct(main.cost)} · subagents ${subs.length} (${pct(total - main.cost)})`);
-  say(`run time ${fmtDur(time.runMs)}: the wall time without ${fmtDur(time.waitMs)} in which nothing ran and the session waited on the user; a minute saved is a share of this, as a token saved is a share of the cost`);
+  say(`run time ${fmtDur(time.runMs)}: the wall time without ${fmtDur(time.waitMs)} in which nothing ran and the session waited on the user${stalls.length ? `, and without ${fmtDur(time.stallMs)} in which it stood still (next line)` : ''}; a minute saved is a share of this, as a token saved is a share of the cost`);
+  if (stalls.length) {
+    const longest = [...stalls].sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
+    say(`stood still for ${fmtDur(time.stallMs)} in ${stalls.length} stretch${stalls.length === 1 ? '' : 'es'} (${longest.slice(0, 5).map(([from, to]) => `${fmtDur(to - from)} at +${fmtDur(from - first)}`).join(', ')}${stalls.length > 5 ? ', …' : ''}): no agent wrote a line, the run was not waiting on the user, and no tool call accounts for it. A computer that slept, a connection or service that was down, a usage limit, or a permission prompt nobody answered: the transcripts do not say which. It is in no figure of the run time, the chain or the waits below`);
+  }
   const byDepth = new Map();
   for (const a of subs) byDepth.set(a.depth, (byDepth.get(a.depth) ?? 0) + 1);
   const inWorkflow = subs.filter((a) => a.workflow);
@@ -544,7 +559,7 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   // The run's elapsed time, by what it waited on: the token ranking cannot show that a run
   // waited on its agents one at a time, however little each cost, or that a long agent
   // beside them was never what it waited on.
-  const chain = longestChain(agents);
+  const chain = longestChain(agents, 'main', { stalls });
   const work = chain.rows.reduce((n, r) => n + r.durationMs, 0);
   const shown = work >= 10 * 60e3;
   say(`\n## The run's longest chain: what it waited on, one agent after another (${shown ? chain.onChain : 0})`);
@@ -565,6 +580,25 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
       if (r.during.length) say(`  ${' '.repeat(23)}in the gap, beside the chain: ${r.during.slice(0, 3).map((d) => `${clip(d.label ?? d.id, 40)} (${at(d.firstTs)} to ${at(d.lastTs)})`).join('; ')}${r.during.length > 3 ? `; ${r.during.length - 3} more` : ''}`);
     }
     if (chain.rows.length > limit) say(`… ${chain.rows.length - limit} more in the JSON profile (chain)`);
+  }
+
+  // What the person sat through before each question: their wait starts at what they last gave the
+  // run, so a choice asked for late shows here, whatever the length of the run around it.
+  const asked = questionWaits(agents, stalls);
+  if (asked.length) {
+    const waited = asked.reduce((n, q) => n + q.waitMs, 0);
+    say(`\n## How long the user waited before each question (${asked.length}, ${fmtDur(waited)} together, ${time.runMs ? Math.round((100 * waited) / time.runMs) : 0}% of the run time)`);
+    say("wait = from what the user last gave the run (a message, or the answer to the question above) to the question. answered = how long they took. Under a wait of five minutes or more, what it was made of, longest first: the agents the question waited on one after another, and `main` for the rest (the main thread's own work, and that of agents that start others). An agent beside them did not hold the question up. What the question used of that work is read in its text, its options and the files it shows");
+    say('  asked   wait  answered  question');
+    const long = [...asked].sort((a, b) => b.waitMs - a.waitMs).slice(0, top);
+    for (const q of asked.filter((x) => long.includes(x))) {
+      say(`${`+${fmtDur(q.askedAt - first)}`.padStart(7)}  ${fmtDur(q.waitMs).padStart(5)}  ${(q.answerMs === null ? '—' : fmtDur(q.answerMs)).padStart(8)}  "${clip(q.question, 110)}"${q.more ? ` and ${q.more} more` : ''}`);
+      if (q.waitMs < 5 * 60e3) continue;
+      const parts = [...q.chain.map((r) => ({ ms: r.durationMs, name: label.get(r.agent.id) })), { ms: q.ownMs, name: 'main' }].filter((x) => x.ms >= 60e3).sort((a, b) => b.ms - a.ms);
+      for (const x of parts.slice(0, 8)) say(`${' '.repeat(9)}${fmtDur(x.ms).padStart(5)}  ${x.name}`);
+      if (parts.length > 8) say(`${' '.repeat(9)}… ${parts.length - 8} more in the JSON profile (questionWaits)`);
+    }
+    if (asked.length > top) say(`… ${asked.length - top} shorter waits in the JSON profile (questionWaits)`);
   }
 
   // A command that starts a model of its own (a `claude -p` process, an API request) leaves
@@ -682,8 +716,9 @@ function report({ session, agents }, top, scripts, run = null, known = null, out
   const allCalls = agents.flatMap((a) => a.calls.map((c) => ({ ...c, agent: a.id })));
   const slow = allCalls.filter((c) => c.durationMs !== null && c.name !== 'Agent' && c.name !== 'Task').sort((x, y) => y.durationMs - x.durationMs).slice(0, top);
   if (slow.length) {
+    const stood = (c) => (c.startedAt === null ? 0 : overlap(stalls, c.startedAt, c.startedAt + c.durationMs));
     say('\n## Slowest calls (excluding subagent spawns, whose time is under "The run\'s longest chain")');
-    for (const c of slow) say(`${fmtDur(c.durationMs).padStart(5)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}`);
+    for (const c of slow) say(`${fmtDur(c.durationMs).padStart(5)}  ${c.name}  ${clip(callKey(c)?.key ?? JSON.stringify(c.input), 100)}  — ${label.get(c.agent)}${stood(c) ? ` (the run stood still for ${fmtDur(stood(c))} of it)` : ''}`);
   }
 
   // A wait longer than the agent's cache keeps its context: the next call writes all of it
@@ -924,7 +959,8 @@ const headingOf = (file, text) => {
   return null;
 };
 const rechecks = findChecksRunAgain(own, { headingOf });
-const text = report(data, top, scripts, run?.loaded.length ? run : null, known, outside, rechecks);
+const stalls = findStalls(data.agents);
+const text = report(data, top, scripts, { run: run?.loaded.length ? run : null, known, outside, rechecks, stalls });
 // A retro typed into the session it profiles sends again, on each of its own calls, all the
 // session built before it; typed first in a fresh session, it profiles this one as the one before.
 const retroPrompt = !previous && sessionId === process.env.CLAUDE_CODE_SESSION_ID ? data.agents[0].prompts.filter((p) => !p.notice).at(-1) : null;
@@ -937,5 +973,5 @@ const jsonDir = join(tmpdir(), 'session-retro');
 mkdirSync(jsonDir, { recursive: true });
 const jsonPath = join(jsonDir, `${sessionId}.json`);
 const previousOf = previous && { how: previous.how, at: previous.at, close: previous.close, flag: !auto };
-writeFileSync(jsonPath, JSON.stringify({ session: sessionId, ...(previousOf ? { previous: previousOf } : {}), time: runTime(data.agents), agents: data.agents, outside, scripts, rechecks, chain: longestChain(data.agents).rows.map((r) => ({ id: r.agent.id, parent: r.agent.parent, prev: r.prev?.id ?? null, startTs: r.startTs, endTs: r.endTs, gapMs: r.gapMs, during: r.during.map((d) => d.id), before: r.before, reads: r.reads, shared: r.shared })) }, null, 1));
+writeFileSync(jsonPath, JSON.stringify({ session: sessionId, ...(previousOf ? { previous: previousOf } : {}), time: runTime(data.agents, stalls), stalls, questionWaits: questionWaits(data.agents, stalls).map(({ chain, ...q }) => ({ ...q, chain: chain.map((r) => ({ id: r.agent.id, startTs: r.startTs, endTs: r.endTs, durationMs: r.durationMs })) })), agents: data.agents, outside, scripts, rechecks, chain: longestChain(data.agents, 'main', { stalls }).rows.map((r) => ({ id: r.agent.id, parent: r.agent.parent, prev: r.prev?.id ?? null, startTs: r.startTs, endTs: r.endTs, durationMs: r.durationMs, stalledMs: r.stalledMs, gapMs: r.gapMs, during: r.during.map((d) => d.id), before: r.before, reads: r.reads, shared: r.shared })) }, null, 1));
 console.log(`\nfull profile: ${jsonPath}`);

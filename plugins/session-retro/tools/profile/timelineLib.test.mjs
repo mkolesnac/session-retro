@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { longestChain, readOf, runTime, writtenFiles } from './timelineLib.mjs';
+import { findStalls, longestChain, questionWaits, readOf, runTime, writtenFiles } from './timelineLib.mjs';
 
 const min = (m) => Date.parse('2026-11-30T09:00:00Z') + m * 60e3;
 const write = (file_path) => ({ name: 'Write', input: { file_path } });
@@ -78,13 +78,90 @@ describe('runTime', () => {
   const main = (to, userWaits) => ({ id: 'main', parent: null, firstTs: min(0), lastTs: min(to), userWaits: userWaits.map(([a, b]) => [min(a), min(b)]) });
   const minutes = (t) => Object.fromEntries(Object.entries(t).map(([k, v]) => [k, v / 60e3]));
   it('leaves out the waits on the user, counting two that overlap once', () => {
-    expect(minutes(runTime([main(100, [[10, 30], [20, 40]])]))).toEqual({ wallMs: 100, waitMs: 30, runMs: 70 });
+    expect(minutes(runTime([main(100, [[10, 30], [20, 40]])]))).toEqual({ wallMs: 100, waitMs: 30, stallMs: 0, runMs: 70 });
   });
   it('keeps the part of a wait in which an agent worked, but not one in which a lead only waited', () => {
     const agents = [main(100, [[10, 50]]), agent('lead', 5, 95, [], 'main'), agent('writer', 20, 35)];
-    expect(minutes(runTime(agents))).toEqual({ wallMs: 100, waitMs: 25, runMs: 75 });
+    expect(minutes(runTime(agents))).toEqual({ wallMs: 100, waitMs: 25, stallMs: 0, runMs: 75 });
   });
   it('is zero with no agent that has a time', () => {
-    expect(runTime([])).toEqual({ wallMs: 0, waitMs: 0, runMs: 0 });
+    expect(runTime([])).toEqual({ wallMs: 0, waitMs: 0, stallMs: 0, runMs: 0 });
+  });
+});
+
+/** A main thread or an agent with stretches in which its transcript got no line: `[from, to, fields]` in minutes. */
+const quietly = (a, ...quiet) => ({ ...a, quiet: quiet.map(([from, to, f = {}]) => ({ from: min(from), to: min(to), out: 0, idle: false, ...f })) });
+const mainThread = (to, f = {}) => ({ id: 'main', label: 'main', parent: null, firstTs: min(0), lastTs: min(to), calls: [], prompts: [{ ts: min(0), text: '/trail-book' }], userWaits: [], ...f });
+const inMinutes = (stalls) => stalls.map(([from, to]) => [(from - min(0)) / 60e3, (to - min(0)) / 60e3]);
+const call = (name, from, took, f = {}) => ({ id: `${name}${from}`, name, input: {}, startedAt: min(from), durationMs: took === null ? null : took * 60e3, ...f });
+
+describe('findStalls', () => {
+  it('finds where every transcript is silent at once, and leaves it out of the run time and the chain', () => {
+    const agents = [quietly(mainThread(200), [5, 195]), quietly(agent('maps', 5, 195, [], 'main'), [20, 60], [70, 150]), quietly(agent('text', 5, 100, [], 'main'), [15, 90])];
+    // maps 20-60 and 70-150; text 15-90, and after its end at 100 it is silent for good; it wrote at 90 and 100.
+    const stalls = findStalls(agents);
+    expect(inMinutes(stalls)).toEqual([[20, 60], [70, 90], [100, 150]]);
+    expect(runTime(agents, stalls)).toEqual({ wallMs: 200 * 60e3, waitMs: 0, stallMs: 110 * 60e3, runMs: 90 * 60e3 });
+    const [maps] = longestChain(agents, 'main', { stalls }).rows;
+    expect([maps.agent.id, maps.durationMs / 60e3, maps.stalledMs / 60e3]).toEqual(['maps', 80, 110]);
+  });
+  it('is none for a wait on the user, whose agents have ended or wait to be started again', () => {
+    const away = { userWaits: [[min(30), min(600)]] };
+    expect(findStalls([quietly(mainThread(620, away), [30, 600]), agent('text', 5, 29, [], 'main')])).toEqual([]);
+    expect(findStalls([quietly(mainThread(620, away), [30, 600]), quietly(agent('text', 5, 610, [], 'main'), [29, 602, { idle: true }])])).toEqual([]);
+  });
+  it('is one in an agent at work while the user is away: the computer slept over both', () => {
+    const agents = [quietly(mainThread(620, { userWaits: [[min(30), min(600)]] }), [30, 600]), quietly(agent('text', 5, 610, [], 'main'), [40, 598])];
+    const stalls = findStalls(agents);
+    expect(inMinutes(stalls)).toEqual([[40, 598]]);
+    expect(runTime(agents, stalls).runMs / 60e3).toBe(62);
+  });
+  it('counts a tool call as work until its limit, and one with no limit until its result', () => {
+    const during = (c) => inMinutes(findStalls([quietly(mainThread(100, { calls: [c] }), [10, 90])]));
+    expect(during(call('Bash', 10, 80))).toEqual([[20, 90]]);
+    expect(during(call('Bash', 10, 80, { input: { timeout: 30 * 60e3 } }))).toEqual([[40, 90]]);
+    expect(during(call('mcp__maps__render', 10, 80))).toEqual([]);
+    expect(during(call('Edit', 10, 80))).toEqual([[10, 90]]);
+    expect(during(call('Agent', 10, 80))).toEqual([[10, 90]]);
+  });
+  it('is none before the notice of a background command, and one before the notice of an agent that was silent too', () => {
+    const notice = (id) => ({ prompts: [{ ts: min(0), text: 'go' }, { ts: min(90), text: `<task-notification>\n<task-id>x</task-id>\n<tool-use-id>${id}</tool-use-id>`, notice: true }] });
+    const bash = call('Bash', 9, 0, { input: { run_in_background: true } });
+    const spawn = call('Agent', 9, 0, { input: { run_in_background: true } });
+    expect(findStalls([quietly(mainThread(100, { calls: [bash], ...notice(bash.id) }), [10, 90])])).toEqual([]);
+    expect(inMinutes(findStalls([quietly(mainThread(100, { calls: [spawn], ...notice(spawn.id) }), [10, 90]), quietly(agent('text', 9, 90, [], 'main'), [10, 90])]))).toEqual([[10, 90]]);
+  });
+  it('is none for the time a long reply takes to write', () => {
+    expect(findStalls([quietly(mainThread(100), [10, 24, { out: 40_000 }])])).toEqual([]);
+    expect(inMinutes(findStalls([quietly(mainThread(100), [10, 90, { out: 1_800 }])]))).toEqual([[10, 89]]);
+  });
+});
+
+describe('questionWaits', () => {
+  const ask = (from, took, question, f = {}) => call('AskUserQuestion', from, took, { input: { questions: [{ question }, ...(f.more ?? [])] }, ...f });
+  const waitOf = (c) => [c.startedAt, c.startedAt + c.durationMs];
+  const show = (rows) => rows.map((q) => [q.question, q.waitMs / 60e3, q.answerMs === null ? null : q.answerMs / 60e3, q.chain.map((r) => `${r.agent.id} ${r.durationMs / 60e3}`).join(', '), q.ownMs / 60e3]);
+  it("measures from the user's last word to the question, with the agents it waited on, and leaves out a stall", () => {
+    const calls = [ask(4, 1, 'Which trail?'), ask(65, 20, 'Which cover?', { more: [{ question: 'Which paper?' }] })];
+    const agents = [
+      mainThread(300, { calls, userWaits: calls.map(waitOf) }),
+      agent('draft', 6, 20, [], 'main'),
+      agent('finish', 21, 64, [], 'main'),
+      agent('facts', 6, 90, [], 'main'), // still at work when the question came: beside it
+      agent('book', 86, 299, [], 'main'),
+    ];
+    const rows = questionWaits(agents, [[min(30), min(50)]]);
+    expect(show(rows)).toEqual([['Which trail?', 4, 1, '', 4], ['Which cover?', 40, 20, 'draft 14, finish 23', 3]]);
+    expect([rows[1].more, rows[1].stalledMs / 60e3]).toEqual([1, 20]);
+  });
+  it('counts a reply that ends on a question, not one that ends on none nor a message typed while agents work', () => {
+    const prompts = [{ ts: min(0), text: 'go' }, { ts: min(12), text: 'faster?' }, { ts: min(40), text: 'the ridge', replyTo: 'Which map?' }, { ts: min(60), text: 'thanks, now the index' }];
+    const agents = [mainThread(90, { prompts, userWaits: [[min(2), min(12)], [min(30), min(40)], [min(50), min(60)]], calls: [ask(70, null, 'Which paper?')] }), agent('text', 1, 29, [], 'main')];
+    expect(show(questionWaits(agents, []))).toEqual([['Which map?', 30, 10, 'text 28', 2], ['Which paper?', 10, null, '', 10]]);
+  });
+  it('leaves out a question call that failed on its own, and keeps one the user turned down', () => {
+    const bad = ask(5, 0, 'Which?', { isError: true, errorText: 'InputValidationError: options is missing' });
+    const no = ask(8, 2, 'Which trail?', { isError: true, errorText: "The user doesn't want to proceed with this tool use." });
+    expect(show(questionWaits([mainThread(20, { calls: [bad, no], userWaits: [waitOf(no)] })], []))).toEqual([['Which trail?', 8, 2, '', 8]]);
   });
 });

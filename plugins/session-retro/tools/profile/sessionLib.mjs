@@ -219,6 +219,9 @@ export function profileTranscript(lines) {
   // The time the user took to answer: from the last assistant line to the next prompt they typed.
   let lastAssistantTs = null;
   let promptWaitMs = 0;
+  let lastLineTs = null;
+  const quiet = []; // stretches of QUIET_MS or more without a line: { from, to, out, idle }
+  let replyText = null; // the text of the last reply, until the user answers it
   const userWaits = []; // each time the session waited on the user, `[from, to]`: before a typed prompt, and while a question was open
   const commands = [];
   const instructionFiles = new Map(); // path → { path, kind, chars }, the last size loaded
@@ -243,6 +246,12 @@ export function profileTranscript(lines) {
     if (Number.isFinite(ts) && !copied) {
       if (firstTs === null || ts < firstTs) firstTs = ts;
       if (lastTs === null || ts > lastTs) lastTs = ts;
+      if (lastLineTs !== null && ts - lastLineTs >= QUIET_MS) {
+        // What ended it: a reply (its tokens say how long it took to write), or a prompt, before which this agent had nothing to do.
+        const prompt = o.type === 'user' && !o.isMeta && Boolean(promptText(o.message?.content));
+        quiet.push({ from: lastLineTs, to: ts, out: o.type === 'assistant' ? (o.message?.usage?.output_tokens ?? 0) : 0, idle: prompt });
+      }
+      if (lastLineTs === null || ts > lastLineTs) lastLineTs = ts;
     }
 
     if (cwd === null && typeof o.cwd === 'string') cwd = o.cwd;
@@ -285,7 +294,10 @@ export function profileTranscript(lines) {
       const turn = m.id ? turnById.get(m.id) : null;
       if (turn && Number.isFinite(ts) && (turn.at === null || ts > turn.at)) turn.at = ts;
       for (const block of Array.isArray(m.content) ? m.content : []) {
-        if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) finalText = block.text.slice(0, FINAL_TEXT_CHARS);
+        if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+          finalText = block.text.slice(0, FINAL_TEXT_CHARS);
+          replyText = block.text;
+        }
         if (block?.type === 'tool_use' && turn) turn.tools.push(block.name);
         if (block?.type === 'tool_use' && block.id && !calls.has(block.id)) {
           calls.set(block.id, {
@@ -324,6 +336,9 @@ export function profileTranscript(lines) {
           const words = typedWords(text);
           const prompt = { ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000), ...(words !== text ? { words: words.slice(0, 2000) } : {}), ...(human ? {} : { notice: true }) };
           prompts.push(prompt);
+          const question = human && replyText ? closingQuestion(replyText) : null;
+          if (question) prompt.replyTo = question;
+          if (human) replyText = null;
           // A message typed after the first: the calls it led to, up to the next one typed.
           if (human && turnLog.length) followUp = { prompt, before: turnLog.at(-1).context, turns: [] };
           if (human && followUp) followUps.push(followUp);
@@ -409,12 +424,23 @@ export function profileTranscript(lines) {
     compactions,
     promptWaitMs,
     userWaits,
+    quiet,
     commands: commands.filter((c) => !c.local),
     instructionFiles: [...instructionFiles.values()],
     cacheRewrites: findCacheRewrites(turnLog),
     cwd,
     finalText,
   };
+}
+
+/** A stretch without a line in one transcript is kept from this length: the least a run's stall lasts (`timelineLib.mjs`). */
+const QUIET_MS = 10 * 60e3;
+
+/** The question a reply ends on (its last paragraph holds one), clipped, or null. */
+export function closingQuestion(text) {
+  const last = String(text ?? '').trim().split(/\n\s*\n/).at(-1);
+  const found = last.match(/[^.!?\n]*\?(?=[\s"'”’)*_]|$)/g);
+  return found ? collapse(found.at(-1).replace(/^[\s"'“‘(*_-]+/, '')).slice(0, 200) || null : null;
 }
 
 /** How much of an agent's last text the profile keeps: a report longer than this is compared and searched in its first part. */

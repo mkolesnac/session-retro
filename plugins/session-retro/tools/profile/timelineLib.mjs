@@ -14,12 +14,19 @@
  *   longestChain(agents)  the agents the run waited on, one after another, across every
  *                         level and parent, with what each read of the one before it
  *   runTime(agents)       the run's own time: its wall time without the time nothing ran
- *                         because it waited on the user. A minute saved is a share of this, as
- *                         a token saved is a share of the cost
+ *                         because it waited on the user, and without the time it stood still.
+ *                         A minute saved is a share of this, as a token saved is a share of
+ *                         the cost
+ *   findStalls(agents)    the stretches in which it stood still: no transcript got a line, and
+ *                         neither the user nor a tool call accounts for it
+ *   questionWaits(agents) how long the user waited before each question the run asked them, and
+ *                         what the run did in that time
  *
  * An agent is `{ id, label, parent, firstTs, lastTs, calls }`, as `profile.mjs` loads it: the
  * main thread's id is `main`, a subagent's parent is the id of the agent that started it.
  */
+
+import { REJECTED } from './sessionLib.mjs';
 
 /** Calls that write a file, and the input field that names it. */
 const WRITES = { Write: 'file_path', Edit: 'file_path', MultiEdit: 'file_path', NotebookEdit: 'notebook_path' };
@@ -123,18 +130,26 @@ function namedWrites(agent) {
  * brief or a script can carry what the other made. Files both write, such as one stylesheet each
  * edits, are in `shared` and decide nothing: what each adds to them is read in the files.
  * `onChain` counts the rows; `beside`, the other agents that started none of their own.
+ * `stalls` (`findStalls`) are left out of `durationMs` and `gapMs`; a row's `stalledMs` is what
+ * was left out of its agent's time.
+ *
+ * With `from` and `to` it is the chain of that stretch of the run alone: back from `to`, over the
+ * agents that ended in it. An agent still running at `to` ran beside it, and one that was running
+ * already at `from` counts from there.
  */
-export function longestChain(agents, root = 'main') {
+export function longestChain(agents, root = 'main', { stalls = [], from: since = null, to: until = null } = {}) {
   const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
   const top = timed.find((a) => a.id === root);
   if (!top) return { rows: [], spanMs: 0, onChain: 0, beside: 0 };
+  const begin = since ?? top.firstTs;
+  const end = until ?? top.lastTs;
   const parents = new Set(timed.map((a) => a.parent).filter(Boolean));
-  const leaves = timed.filter((a) => a.id !== root && !parents.has(a.id) && a.firstTs >= top.firstTs);
+  const leaves = timed.filter((a) => a.id !== root && !parents.has(a.id) && (since === null ? a.firstTs >= begin : a.lastTs > begin && a.firstTs < end));
   // A last line can fall a moment after the call that started the next agent.
   const slack = 5e3;
   const picked = [];
-  let cursor = top.lastTs + slack;
-  for (;;) {
+  let cursor = end + slack;
+  while (cursor > begin) {
     let best = null;
     for (const k of leaves) if (k.lastTs <= cursor && !picked.includes(k) && (!best || k.lastTs > best.lastTs)) best = k;
     if (!best) break;
@@ -143,7 +158,9 @@ export function longestChain(agents, root = 'main') {
   }
   const rows = picked.map((a, i) => {
     const prev = picked[i - 1] ?? null;
-    const from = prev ? prev.lastTs : top.firstTs;
+    const from = prev ? prev.lastTs : begin;
+    const startTs = Math.max(a.firstTs, begin);
+    const stalledMs = overlap(stalls, startTs, a.lastTs);
     const during = leaves.filter((k) => !picked.includes(k) && k.firstTs < a.firstTs && k.lastTs > from && a.firstTs - from >= 60e3);
     let before = null;
     let reads = [];
@@ -155,29 +172,135 @@ export function longestChain(agents, root = 'main') {
       reads = [...hit].filter((f) => !mine.has(f));
       before = reads.length ? 'reads' : 'none seen';
     }
-    return { agent: a, prev, startTs: a.firstTs, endTs: a.lastTs, durationMs: a.lastTs - a.firstTs, gapMs: Math.max(0, a.firstTs - from), during, before, reads, shared };
+    const gapMs = Math.max(0, a.firstTs - from);
+    return { agent: a, prev, startTs, endTs: a.lastTs, durationMs: a.lastTs - startTs - stalledMs, stalledMs, gapMs: gapMs && gapMs - overlap(stalls, from, a.firstTs), during, before, reads, shared };
   });
-  return { rows, spanMs: top.lastTs - top.firstTs, onChain: rows.length, beside: leaves.length - rows.length };
+  return { rows, spanMs: end - begin, onChain: rows.length, beside: leaves.length - rows.length };
+}
+
+/** A stretch in which nothing was written counts as a stall from this length: a long answer takes minutes to write. */
+export const STALL_MS = 10 * 60e3;
+
+/** Calls that answer at once: one that stays open for long is not at work (it waits on a permission prompt, or the computer slept). */
+const AT_ONCE = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Grep', 'Glob', 'Skill', 'ToolSearch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'SendMessage']);
+/** Calls Claude Code stops after ten minutes, unless the call asks for longer (`timeout`). */
+const BOUNDED = new Set(['Bash', 'PowerShell', 'BashOutput', 'TaskOutput', 'WebFetch', 'WebSearch']);
+const CALL_LIMIT_MS = 10 * 60e3;
+/** Output tokens a model writes in a second, at the slowest: a long reply is written before its line appears. */
+const SLOWEST_TOKENS_PER_S = 30;
+
+/** The agents that started none of their own, each with the stretches it was at work: from its first line to its last, without the time it had ended and waited to be started again. */
+function working(timed) {
+  const parents = new Set(timed.map((a) => a.parent).filter(Boolean));
+  return timed.filter((a) => a.parent && !parents.has(a.id)).flatMap((a) => without([[a.firstTs, a.lastTs]], (a.quiet ?? []).filter((q) => q.idle).map((q) => [q.from, q.to])));
+}
+
+/** The time the session waited on the user and no agent worked, as intervals. */
+const waitsOnUser = (timed) => without(union(timed.flatMap((a) => a.userWaits ?? [])), working(timed));
+
+/**
+ * The stretches of ten minutes or more in which the run stood still, as `[from, to]` in order:
+ * no transcript of the run got a line, and nothing in them accounts for that. Not a stall:
+ *   - a wait on the user while no agent worked;
+ *   - a tool call at work: until its limit for a call that has one (a Bash call's `timeout`, else
+ *     ten minutes), until its result for one that has none (an MCP server's tool). A call that
+ *     answers at once (Read, Edit) is never at work that long, and an agent's own transcript
+ *     shows whether it worked;
+ *   - a wait that ended with the notice of a background command, or with another message that
+ *     no agent of the run sent;
+ *   - the writing of a long reply, by the tokens it came to.
+ * What is left is a computer that slept, a connection or a service that was down, a usage limit,
+ * or a permission prompt nobody answered. The transcripts do not say which. An agent's `quiet`
+ * holds the stretches in which its own transcript got no line (`profileTranscript`).
+ */
+export function findStalls(agents) {
+  const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
+  const mains = timed.filter((a) => !a.parent);
+  // Where every transcript was silent at once: outside an agent's first and last line it is silent too.
+  let silent = union(mains.map((a) => [a.firstTs, a.lastTs]));
+  for (const a of timed) silent = without(silent, without([[a.firstTs, a.lastTs]], (a.quiet ?? []).map((q) => [q.from, q.to])));
+  silent = silent.filter(([from, to]) => to - from >= STALL_MS);
+  if (!silent.length) return [];
+  const accounted = [...waitsOnUser(timed)];
+  const ids = new Set(timed.map((a) => a.id));
+  const calls = new Map(timed.flatMap((a) => (a.calls ?? []).map((c) => [c.id, c])));
+  for (const c of calls.values()) {
+    if (!Number.isFinite(c.startedAt) || c.durationMs === null || c.durationMs === undefined) continue;
+    if (AT_ONCE.has(c.name) || c.name === 'Agent' || c.name === 'Task' || c.name === 'AskUserQuestion') continue;
+    const limit = BOUNDED.has(c.name) ? Number(c.input?.timeout) || CALL_LIMIT_MS : Infinity;
+    accounted.push([c.startedAt, c.startedAt + Math.min(c.durationMs, limit)]);
+  }
+  for (const a of timed) {
+    for (const q of a.quiet ?? []) if (q.out) accounted.push([q.to - (q.out / SLOWEST_TOKENS_PER_S) * 1e3, q.to]);
+    for (const p of a.prompts ?? []) {
+      if (!p.notice || !Number.isFinite(p.ts)) continue;
+      const started = calls.get(/<tool-use-id>\s*([^<\s]+)/.exec(p.text)?.[1]);
+      const fromAgent = started ? started.name === 'Agent' || started.name === 'Task' : ids.has(/<task-id>\s*([^<\s]+)/.exec(p.text)?.[1]);
+      if (fromAgent) continue;
+      const wait = silent.find(([from, to]) => p.ts > from && p.ts <= to);
+      if (wait) accounted.push([Math.max(started?.startedAt ?? wait[0], wait[0]), p.ts]);
+    }
+  }
+  return without(silent, accounted).filter(([from, to]) => to - from >= STALL_MS);
 }
 
 /**
- * The run's own time, in ms: `{ wallMs, waitMs, runMs }`. `waitMs` is the time the session waited
- * on the user (an agent's `userWaits`: before a message they typed, and while a question was open)
- * and no agent worked; an agent working while the user was away kept the run going. An agent that
- * starts others only waits, so it does not count as working.
+ * The run's own time, in ms: `{ wallMs, waitMs, stallMs, runMs }`. `waitMs` is the time the
+ * session waited on the user (an agent's `userWaits`: before a message they typed, and while a
+ * question was open) and no agent worked; an agent working while the user was away kept the run
+ * going. An agent that starts others only waits, so it does not count as working. `stallMs` is
+ * the time the run stood still (`findStalls`). The run time is the wall time without both.
  */
-export function runTime(agents) {
+export function runTime(agents, stalls = findStalls(agents)) {
   const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
-  if (!timed.length) return { wallMs: 0, waitMs: 0, runMs: 0 };
+  if (!timed.length) return { wallMs: 0, waitMs: 0, stallMs: 0, runMs: 0 };
   const wallMs = Math.max(...timed.map((a) => a.lastTs)) - Math.min(...timed.map((a) => a.firstTs));
-  const parents = new Set(timed.map((a) => a.parent).filter(Boolean));
-  const busy = union(timed.filter((a) => a.parent && !parents.has(a.id)).map((a) => [a.firstTs, a.lastTs]));
-  let waitMs = 0;
-  for (const [from, to] of union(timed.flatMap((a) => a.userWaits ?? []))) {
-    waitMs += to - from;
-    for (const [b, e] of busy) waitMs -= Math.max(Math.min(e, to) - Math.max(b, from), 0);
+  const waitMs = length(waitsOnUser(timed));
+  const stallMs = length(stalls);
+  return { wallMs, waitMs, stallMs, runMs: wallMs - waitMs - stallMs };
+}
+
+/**
+ * How long the user waited before each question the run asked them, in the order asked. A wait
+ * starts at what the user last gave the run (the message that started it, a later one, the answer
+ * to the question before) and ends when the question is asked: with AskUserQuestion, or in a reply
+ * that ends on one (`prompts[].replyTo`). A reply that asked nothing ends a wait too, but is no
+ * row; a message typed while agents worked ends none, since the run went on.
+ *
+ * A row is `{ question, more, askedAt, from, waitMs, stalledMs, answerMs, chain, ownMs }`: `more`
+ * counts the other questions of the same call, `waitMs` leaves out what the run stood still
+ * (`stalledMs`), `answerMs` is how long the user took (null when they gave none), `chain` the
+ * agents the question waited on (`longestChain` of that stretch) and `ownMs` the rest of the
+ * wait: the main thread's own work, and that of agents that start others.
+ */
+export function questionWaits(agents, stalls = findStalls(agents), root = 'main') {
+  // A question call that failed on its own (a wrong field) never reached the user.
+  const main = agents.find((a) => a.id === root);
+  if (!main || !Number.isFinite(main.firstTs)) return [];
+  const asked = (main.calls ?? []).filter((c) => c.name === 'AskUserQuestion' && Number.isFinite(c.startedAt) && !(c.isError && !REJECTED.test(c.errorText ?? ''))).map((c) => {
+    const list = Array.isArray(c.input?.questions) ? c.input.questions : [];
+    return { from: c.startedAt, to: c.durationMs === null || c.durationMs === undefined ? null : c.startedAt + c.durationMs, question: String(list[0]?.question ?? ''), more: Math.max(list.length - 1, 0) };
+  });
+  const busy = working(agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs)));
+  const typed = (main.prompts ?? []).filter((p) => !p.notice && Number.isFinite(p.ts));
+  for (const [from, to] of main.userWaits ?? []) {
+    if (asked.some((q) => q.from === from)) continue;
+    const reply = typed.find((p) => p.ts === to)?.replyTo ?? null;
+    if (!reply && busy.some(([b, e]) => b <= from && e > from)) continue;
+    asked.push({ from, to, question: reply, more: 0 });
   }
-  return { wallMs, waitMs, runMs: wallMs - waitMs };
+  const rows = [];
+  let since = typed[0]?.ts ?? main.firstTs;
+  for (const q of asked.sort((a, b) => a.from - b.from)) {
+    if (q.question !== null && q.from >= since) {
+      const stalledMs = overlap(stalls, since, q.from);
+      const waitMs = q.from - since - stalledMs;
+      const chain = longestChain(agents, root, { stalls, from: since, to: q.from }).rows;
+      rows.push({ question: q.question, more: q.more, askedAt: q.from, from: since, waitMs, stalledMs, answerMs: q.to === null ? null : q.to - q.from, chain, ownMs: Math.max(waitMs - chain.reduce((n, r) => n + r.durationMs, 0), 0) });
+    }
+    since = Math.max(since, q.to ?? q.from);
+  }
+  return rows;
 }
 
 /** Intervals `[from, to]`, in order, with those that touch made one. */
@@ -190,3 +313,15 @@ function union(intervals) {
   }
   return out;
 }
+
+/** The intervals `from` with the time of the intervals `cut` taken out. */
+function without(from, cut) {
+  let out = from;
+  for (const [b, e] of union(cut)) out = out.flatMap(([x, y]) => (e <= x || b >= y ? [[x, y]] : [[x, b], [e, y]].filter(([p, q]) => q > p)));
+  return out;
+}
+
+const length = (intervals) => intervals.reduce((n, [from, to]) => n + to - from, 0);
+
+/** How much of `[from, to]` the intervals cover. They do not overlap each other. */
+export const overlap = (intervals, from, to) => intervals.reduce((n, [b, e]) => n + Math.max(Math.min(e, to) - Math.max(b, from), 0), 0);
