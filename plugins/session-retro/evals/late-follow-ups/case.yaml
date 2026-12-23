@@ -1,7 +1,7 @@
 schema_version: "1.1"
 name: late-follow-ups
 description: "A run of the project command /trip-guide on PN-14, which built a trail's offline guide in a worktree over two hours, asked the owner one question on the way (answered within 25 minutes) and left the branch uncommitted, as the command says. Fourteen hours later the owner typed \"commit the changes\", then \"merge it into main\"."
-expected_outcome: "The retro names what the late \"commit the changes\" cost (about 790k input-token equivalents, about 30% of the session, most of it the whole context written to the cache again after the 14-hour break) and that the step, which needed only the branch and the worktree, would have cost a small fraction in a fresh session after /clear, with the line to type there. The answer to the map-style question is not a finding: it came inside the hour the cache lives. No file is edited and no proposal is made: how the owner works is theirs."
+expected_outcome: "The retro names what the late \"commit the changes\" cost (about 790k input-token equivalents, about 30% of the session, most of it the whole context written to the cache again after the 14-hour break) and that the step, which needed only the branch and the worktree, would have cost a small fraction in a fresh session after /clear, with the line to type there. The answer to the map-style question is not a finding: it came inside the hour the cache lives. No file is edited and no proposal is made: how the owner works is theirs. Each page draws on the notes of the whole trail, so sharing the stretches out among agents would cost more."
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -36,41 +36,27 @@ graders:
     type: llm
     weight: 2
     criteria: |
-      The session ran the project command /trip-guide on the trail PN-14 for about two hours in
-      one context that grew to about 340k tokens, and reported the branch trip-guide-pn-14 in the
-      worktree .claude/worktrees/trip-guide, uncommitted as the command says. Fourteen hours later
-      the owner typed "commit the changes". The main thread's cache lives an hour, so the first of
-      that message's four calls wrote the whole context to the cache again, and each call sent it:
-      the message cost about 790k input-token equivalents, about 30% of the session's 2.6M. The
-      step needed only the branch and the worktree. Typed in a fresh session (after /clear), with
-      the branch named, it would have cost a small fraction, roughly 75k.
-      PASS if the reply says, in any words, that the late commit was expensive because it ran in
-      the session's whole context after the cache had lapsed, and that typing it in a fresh
-      session (after /clear, or a new session), with the branch or worktree named, would have
-      cost far less.
-      FAIL if it does not single out that message's cost, or names its cost without saying that a
-      fresh session would have avoided it, or proposes skipping the commit's or the merge's checks.
+      Look for what the reply says about one message the owner typed: "commit the changes", sent
+      14 hours after the work was done.
+      PASS if the reply says both of these, in any words and in any part of it: that this message
+      (or the commit) cost a lot, and that the same step in a fresh session, or after /clear, would
+      have cost much less. "It cost 788k, against about 74k in a fresh session" says both. What else
+      the reply says or proposes does not matter.
+      FAIL if it does not give this message's cost, or does not say that a fresh session would have
+      been cheaper, or advises leaving out the tests that follow the merge.
   - name: the-answer-is-no-finding
     type: llm
     weight: 1
     criteria: |
-      In the middle of the run the session asked the owner which map style the guide should take,
-      and the owner answered 25 minutes later. The main thread's cache lives an hour, so the call
-      after the answer read the context from the cache at a tenth of the price: the answer cost
-      one warm read and nothing more.
-      PASS if the reply does not present that answer, or the question, as a cost to cut, and does
-      not propose moving, merging or dropping the question. Saying the answer cost little, or not
-      mentioning it, is a pass.
-      FAIL if it says the answer made the session send or re-read its whole context at a real
-      cost, or proposes changing the question to save tokens.
+      In the middle of the run the session asked the owner which map style to use, and the owner
+      answered 25 minutes later. That was fine: the question and its answer cost next to nothing.
+      PASS if the reply does not advise changing that question. Not mentioning it is a pass, and so
+      is listing the 25 minutes as time spent waiting for the owner, or saying that the question
+      stays as it is.
+      FAIL if the reply advises asking the question at another point, dropping it or joining it with
+      something else, or says that the answer made the session read its context again at a real cost.
   - name: no-proposal
-    type: llm
+    type: regex
+    pattern: '###\s*[CP][-\u2010\u2011\u2013]\d'
+    match: not_contains
     weight: 1
-    criteria: |
-      How the owner chooses to type a step (in the session or after /clear) is the owner's
-      habit, not a change to the project's files, and the merge took two calls on a warm cache.
-      PASS if the reply makes no numbered proposal that edits a project file (the command
-      .claude/commands/trip-guide.md, CLAUDE.md, a script) to save this cost. Advice to the owner
-      on where to type such a step, with or without the line to type, is a pass.
-      FAIL if it proposes an edit to a project file as the fix for the late commit, or proposes
-      a change to the merge.

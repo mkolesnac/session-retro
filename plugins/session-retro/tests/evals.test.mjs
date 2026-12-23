@@ -157,6 +157,13 @@ describe('the eval cases', () => {
     expect(said).toMatch(/\(3\)\n\+\s*28m\s+answer: Topographic \(Recommended\)\n\+14\.5h\s+commit the changes\n\+14\.6h\s+merge it into main\n/);
     expect(said).not.toContain('task-notification');
     expect(readFileSync(join(work, '.claude', 'commands', 'trip-guide.md'), 'utf8')).toContain('Never commit or merge: the owner says when.');
+    // Every page was written after all twelve stretches' notes were read, and uses notes from both sides of it.
+    const c = cases.find((x) => x.name === 'late-follow-ups');
+    const uses = c.files[`transcripts/${c.sessionId}.jsonl`].trim().split('\n').map(parseLine).filter((o) => o.type === 'assistant').flatMap((o) => o.message.content.filter((b) => b.type === 'tool_use'));
+    const pages = uses.filter((b) => b.name === 'Write' && b.input.file_path.includes('/guide/PN-14/'));
+    expect(pages).toHaveLength(12);
+    expect(uses.findLastIndex((b) => b.name === 'Read')).toBeLessThan(uses.indexOf(pages[0]));
+    expect(pages.slice(2, -1).every((b) => /Behind you/.test(b.input.content) && /Ahead/.test(b.input.content))).toBe(true);
     // Typed into the session it profiles, the retro is told what each of its own calls sends again.
     const env = { ...process.env, HOME: tempDir('sr-eval-home-'), EVAL_SESSION_RETRO_PROJECTS_DIR: '.transcripts', CLAUDE_CODE_SESSION_ID: 'f6b2d4e8-dddd-4aaa-8bbb-0000000000f6' };
     for (const k of ['SESSION_RETRO_PROJECTS_DIR', 'SESSION_RETRO_SESSION_ID', 'EVAL_SESSION_RETRO_SESSION_ID', 'CLAUDE_CONFIG_DIR']) delete env[k];
