@@ -831,9 +831,9 @@ describe('silent stretches and the questions replies end on', () => {
   const at = (m) => new Date(Date.parse('2026-11-30T09:00:00Z') + m * 60e3).toISOString();
   const user = (m, content) => ({ type: 'user', timestamp: at(m), message: { role: 'user', content } });
   const reply = (m, id, text, out = 10) => ({ type: 'assistant', timestamp: at(m), message: { id, model: 'claude-opus-5-5', content: [{ type: 'text', text }], usage: { input_tokens: 1, output_tokens: out } } });
-  it('keeps each stretch of ten minutes or more without a line, with what ended it', () => {
+  it('keeps each stretch of five minutes or more without a line, with what ended it', () => {
     const p = profileTranscript([user(0, 'write the guide'), reply(12, 'a', 'Done. Which trail is next?', 9_000), user(40, 'PN-12'), reply(45, 'b', 'Done.')]);
-    expect(p.quiet.map((q) => [(q.to - q.from) / 60e3, q.out, q.idle])).toEqual([[12, 9_000, false], [28, 0, true]]);
+    expect(p.quiet.map((q) => [(q.to - q.from) / 60e3, q.out, q.idle])).toEqual([[12, 9_000, false], [28, 0, true], [5, 10, false]]);
     expect(p.prompts.map((x) => x.replyTo)).toEqual([undefined, 'Which trail is next?']);
   });
   it('reads the question of the last paragraph alone', () => {

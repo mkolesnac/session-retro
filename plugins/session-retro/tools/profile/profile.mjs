@@ -80,7 +80,7 @@
  * profile's `questionWaits` holds every row.
  *
  * Time in which the run stood still is in no figure of the run time, the chain or those waits:
- * stretches of ten minutes or more in which no transcript got a line, though the run did not wait
+ * stretches of five minutes or more in which no transcript got a line, though the run did not wait
  * on the user and no tool call accounts for it (a computer that slept, a service that was down).
  * The report's head gives their total, and the JSON profile's `stalls` each one.
  *

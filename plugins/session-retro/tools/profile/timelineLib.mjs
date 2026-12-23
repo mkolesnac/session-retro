@@ -178,8 +178,13 @@ export function longestChain(agents, root = 'main', { stalls = [], from: since =
   return { rows, spanMs: end - begin, onChain: rows.length, beside: leaves.length - rows.length };
 }
 
-/** A stretch in which nothing was written counts as a stall from this length: a long answer takes minutes to write. */
-export const STALL_MS = 10 * 60e3;
+/**
+ * A stretch in which nothing was written counts as a stall from this length. A sleeping laptop wakes
+ * for under a minute every few minutes, and an agent's retry then writes a line, so one night is
+ * many short silences: on a real run of fifteen hours, beside the system's own sleep log, five
+ * minutes found nearly all of the sleep and nothing else, and ten minutes found half of it.
+ */
+export const STALL_MS = 5 * 60e3;
 
 /** Calls that answer at once: one that stays open for long is not at work (it waits on a permission prompt, or the computer slept). */
 const AT_ONCE = new Set(['Read', 'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Grep', 'Glob', 'Skill', 'ToolSearch', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'SendMessage']);
@@ -195,13 +200,28 @@ function working(timed) {
   return timed.filter((a) => a.parent && !parents.has(a.id)).flatMap((a) => without([[a.firstTs, a.lastTs]], (a.quiet ?? []).filter((q) => q.idle).map((q) => [q.from, q.to])));
 }
 
-/** The time the session waited on the user and no agent worked, as intervals. */
-const waitsOnUser = (timed) => without(union(timed.flatMap((a) => a.userWaits ?? [])), working(timed));
+/** The stretches in which every transcript of the run was silent at once, between a main thread's first line and its last. */
+function allSilent(timed) {
+  // Outside its first and last line an agent is silent too.
+  let silent = union(timed.filter((a) => !a.parent).map((a) => [a.firstTs, a.lastTs]));
+  for (const a of timed) silent = without(silent, without([[a.firstTs, a.lastTs]], (a.quiet ?? []).map((q) => [q.from, q.to])));
+  return silent;
+}
 
 /**
- * The stretches of ten minutes or more in which the run stood still, as `[from, to]` in order:
+ * The time the session waited on the user and no agent worked, as intervals. While a question is
+ * open an agent that writes nothing is not at work, even one that goes on after the answer.
+ */
+function waitsOnUser(timed) {
+  const open = union(timed.flatMap((a) => (a.calls ?? []).filter((c) => c.name === 'AskUserQuestion' && Number.isFinite(c.startedAt) && c.durationMs > 0).map((c) => [c.startedAt, c.startedAt + c.durationMs])));
+  const answering = allSilent(timed).flatMap(([from, to]) => open.map(([b, e]) => [Math.max(b, from), Math.min(e, to)]).filter(([b, e]) => e - b >= STALL_MS));
+  return union([...without(union(timed.flatMap((a) => a.userWaits ?? [])), working(timed)), ...answering]);
+}
+
+/**
+ * The stretches of five minutes or more in which the run stood still, as `[from, to]` in order:
  * no transcript of the run got a line, and nothing in them accounts for that. Not a stall:
- *   - a wait on the user while no agent worked;
+ *   - a wait on the user while no agent worked, and any silence while a question was open;
  *   - a tool call at work: until its limit for a call that has one (a Bash call's `timeout`, else
  *     ten minutes), until its result for one that has none (an MCP server's tool). A call that
  *     answers at once (Read, Edit) is never at work that long, and an agent's own transcript
@@ -215,11 +235,7 @@ const waitsOnUser = (timed) => without(union(timed.flatMap((a) => a.userWaits ??
  */
 export function findStalls(agents) {
   const timed = agents.filter((a) => Number.isFinite(a.firstTs) && Number.isFinite(a.lastTs));
-  const mains = timed.filter((a) => !a.parent);
-  // Where every transcript was silent at once: outside an agent's first and last line it is silent too.
-  let silent = union(mains.map((a) => [a.firstTs, a.lastTs]));
-  for (const a of timed) silent = without(silent, without([[a.firstTs, a.lastTs]], (a.quiet ?? []).map((q) => [q.from, q.to])));
-  silent = silent.filter(([from, to]) => to - from >= STALL_MS);
+  const silent = allSilent(timed).filter(([from, to]) => to - from >= STALL_MS);
   if (!silent.length) return [];
   const accounted = [...waitsOnUser(timed)];
   const ids = new Set(timed.map((a) => a.id));

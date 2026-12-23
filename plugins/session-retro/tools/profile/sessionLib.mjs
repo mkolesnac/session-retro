@@ -434,7 +434,7 @@ export function profileTranscript(lines) {
 }
 
 /** A stretch without a line in one transcript is kept from this length: the least a run's stall lasts (`timelineLib.mjs`). */
-const QUIET_MS = 10 * 60e3;
+const QUIET_MS = 5 * 60e3;
 
 /** The question a reply ends on (its last paragraph holds one), clipped, or null. */
 export function closingQuestion(text) {
