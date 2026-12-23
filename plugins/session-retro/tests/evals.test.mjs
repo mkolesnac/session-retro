@@ -321,6 +321,33 @@ describe('the eval cases', () => {
     expect(readFileSync(join(work, '.claude', 'commands', 'valley-guides.md'), 'utf8')).toContain('then writes the guides one valley\n   after another');
   });
 
+  test('late-choice: the one question came 70 minutes in, 47 after what it shows was there, and the hours the computer slept are in no figure of the run', () => {
+    const c = cases.find((x) => x.name === 'late-choice');
+    const { work, report } = profileCase(c);
+    expect(report).toMatch(/^wall 13\.\dh · cost /m);
+    expect(report).toMatch(/^run time 6\.\dh: /m);
+    expect(report).toMatch(/^stood still for 6\.\dh in 7 stretches \(/m);
+    const waits = section(report, 'How long the user waited before each question');
+    expect(waits).toMatch(/\(1, 70m together, /);
+    expect(waits).toMatch(/^\s*\+70m\s+70m\s+24m  "Which cover does the autumn book of the east take\?"$/m);
+    for (const agent of ['Print file of cover', 'Proof of cover', 'Mend cover', 'Second proof of cover']) expect(waits).toMatch(new RegExp(`„${agent} \\d"`));
+    // Beside the whole run no step before the question is large enough to look at (5 %), and the finishing of the two covers not picked is little of the cost.
+    for (const row of section(report, "The run's longest chain").matchAll(/^\s*(\d+)%\s+\+(?:\d+s|\d+m)\s.*$/gm)) expect(Number(row[1]), row[0]).toBeLessThan(5);
+    const cost = (rel) => transcriptCost(c.files[rel].trim().split('\n'));
+    const all = Object.keys(c.files).filter((rel) => rel.endsWith('.jsonl'));
+    const unpicked = all.filter((rel) => /agent-[cdef][13]cover/.test(rel));
+    expect(unpicked).toHaveLength(8);
+    expect(unpicked.reduce((n, rel) => n + cost(rel), 0) / all.reduce((n, rel) => n + cost(rel), 0)).toBeLessThan(0.06);
+    // What the question shows was rendered before any cover was finished, and the finishing leaves it as it is.
+    const command = readFileSync(join(work, '.claude', 'commands', 'season-book.md'), 'utf8');
+    expect(command).toContain('with its title, its picture and `covers/<n>/thumb.png`');
+    expect(command).toContain('picture and the colours stay as they are in `cover.svg`');
+    expect(readFileSync(join(work, 'scripts', 'render-cover.mjs'), 'utf8')).toContain('thumb.png is left as it is');
+  });
+  test('no other case has a stretch in which its run stood still', () => {
+    for (const c of cases.filter((x) => !['late-choice', 'past-session', 'plugin-own'].includes(x.name))) expect(profileCase(c).report, c.name).not.toContain('\nstood still for ');
+  });
+
   test('clean-session: the profile shows no repeated work and no friction', () => {
     const { work, report } = profileCase(cases.find((c) => c.name === 'clean-session'));
     expect(section(report, 'Repeated work')).not.toMatch(/^###/m);

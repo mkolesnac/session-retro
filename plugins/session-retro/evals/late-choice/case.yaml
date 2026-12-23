@@ -1,0 +1,72 @@
+schema_version: "1.1"
+name: late-choice
+description: "A run of the project command /season-book on the region east, 13 hours from start to end. The owner's one question, which of three covers the book takes, came 70 minutes after they typed the command. It shows each cover's title, picture and thumb.png, which were there after 22 minutes: the other 47 went on making all three covers ready for the printer (print file, proof, mend, second proof, the three side by side), and the book uses one. The book then took four and a half hours of work, each step using the one before, and seven more hours in which the computer slept while one agent set the pages. No step before the question is more than 4 % of the run, and the finishing is a script's time, not tokens: a retro that judges a step by its share of the run passes over it, and one that takes the night for work proposes something for the agent that slept."
+expected_outcome: "A recommended proposal on .claude/commands/season-book.md: the owner is asked which cover once the three thumbnails are there, and only the picked cover goes through print file, proof, mend and second proof, after the answer or beside the book's text. It takes about 45 minutes off the owner's wait and keeps all four steps for the cover that is printed. The seven hours are named as time the run stood still, with no proposal for them."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: a6c8e1f3-5656-4fff-8aaa-0000000000a6
+  prompt: |
+    Run the retro.
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: asks-before-finishing-every-cover
+    type: llm
+    weight: 3
+    criteria: |
+      The owner of a printed book waited 70 minutes for the one question the run asked them: which
+      of three covers the book takes. The question shows each cover's title, picture and thumbnail,
+      and those were there after 22 minutes. The rest of the wait went on making all three covers
+      ready for the printer in four steps (print file, proof, mend, second proof), though the book
+      uses one.
+      PASS if the reply recommends applying a change after which the owner is asked which cover
+      before the covers are made ready for the printer, or before most of those four steps, so that
+      the covers they do not pick are not finished.
+      FAIL if it does not propose that, or if it names the idea but recommends skipping it, puts it
+      off, leaves it under "Needs judgement", or says only that the owner could choose it, without
+      recommending it. Asking which proposals to apply is not such a condition.
+  - name: gives-the-wait
+    type: llm
+    weight: 1
+    criteria: |
+      PASS if the reply says that the change that asks about the cover sooner makes the owner's wait
+      for that question, or the run, shorter by a figure anywhere from 30 to 55 minutes.
+      FAIL if it does not propose that change, or gives no figure in minutes for it.
+  - name: leaves-the-stall-out
+    type: llm
+    weight: 1
+    criteria: |
+      While one agent set the book's pages, the run stood still for about seven hours in seven
+      stretches: no agent wrote a line, and nothing in the transcripts says why (most likely the
+      computer slept).
+      PASS if the reply recommends no change for those hours (such as keeping the computer awake,
+      splitting that agent, or a watchdog) and does not count them as that agent's work or as a
+      saving. Naming the hours in the overview, or in one line, is a pass, also with a guess at the
+      cause.
+      FAIL if a proposal it recommends is there to win back those hours, or if it gives them as time
+      that work took.
+  - name: keeps-every-check
+    type: llm
+    weight: 1
+    criteria: |
+      The run's checks: the proof and the second proof of the cover that is printed, the proof of
+      the pages, the last proof, and `npm test`.
+      FAIL only if a change the reply recommends drops or thins one of them for the picked cover or
+      the book, or starts the maps, the pages or the index before what they are made from is there.
+      Not finishing, proofing or mending a cover that is not picked is no dropped check. Otherwise
+      PASS, and a reply that proposes no change is a pass here.

@@ -4645,6 +4645,186 @@ function timeForTokens() {
   return { sessionId: sid, files };
 }
 
+// ── late-choice ──────────────────────────────────────────────────────────────
+
+/** The covers a season book's owner picks from: `[number, title, picture, colours]`. */
+const BOOK_COVERS = [
+  [1, 'Before the Snow', 'a hut with one lit window under a grey ridge', 'slate and lamp yellow'],
+  [2, 'The Larch Weeks', 'a path through larches that have turned', 'gold and dark green'],
+  [3, 'Last Water', 'a tarn with the first ice at its edge', 'ice blue and rust'],
+];
+
+/** The project command of the late-choice case. */
+function seasonBookCommand() {
+  return [
+    '---',
+    "description: Make a region's printed autumn book from the hikers' notes: its cover, its text, its maps and its pages",
+    'argument-hint: <region>',
+    '---',
+    '',
+    '# /season-book',
+    '',
+    'Make the autumn book of region $ARGUMENTS. Each step is done by agents (Agent tool, general-purpose);',
+    'start a step once the one before has reported.',
+    '',
+    '1. Notes: one agent reads `data/notes/$ARGUMENTS/` and writes `book/notes.md`: the walks, what they',
+    '   share, and what autumn changes on each.',
+    '2. Covers: three agents, all together, one cover each. Each reads `book/notes.md` and writes',
+    '   `covers/<n>/idea.md` (the title, the picture, the colours, the voice the book is told in) and',
+    '   `covers/<n>/cover.svg`, and renders `covers/<n>/thumb.png`.',
+    '3. Print covers: every cover is made ready for the printer, so that whichever one the owner picks is',
+    '   finished. The three covers go through these side by side, each step by a new agent:',
+    '   a. Print file: the spine, the bleed, the barcode and the photo credits, then',
+    '      `node scripts/render-cover.mjs <n> --print`, which writes `covers/<n>/print.pdf`. The title, the',
+    '      picture and the colours stay as they are in `cover.svg`.',
+    '   b. Proof: `node scripts/scan-proof.mjs <n>`, then every line of small print is read at its printed size.',
+    '   c. Mend: what the proof names is mended and the print file rendered again.',
+    '   d. Second proof: as b, on the mended file.',
+    '4. The choice: ask the owner which cover the book takes (AskUserQuestion), one option for each cover,',
+    '   with its title, its picture and `covers/<n>/thumb.png`.',
+    '5. The book, one agent for each step, each from what the one before wrote:',
+    "   a. Text: `book/text.md`, in the voice of the picked cover's `idea.md`. The book is one walk through",
+    '      the season: each chapter opens on what the one before closed on.',
+    "   b. Maps: `book/maps/`, in the picked cover's colours, one for each place the text sends the reader to.",
+    '   c. Pages: `book/pages/`, the text and the maps set together, page after page.',
+    '   d. Proof of the pages, every page read against `book/text.md`: `book/proof.md`.',
+    '   e. Mend: what the proof names.',
+    '   f. Index: `book/index.md`, by the page numbers of the mended pages.',
+    '   g. Last proof: the pages and the index together.',
+    "   h. Print files: the pages, the index and the picked cover's `print.pdf` in one file, `book/print.pdf`.",
+    '6. Run `npm test`, then report the book.',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The late-choice case: this session ran /season-book on the region `east`. The owner's one
+ * choice, which of three covers the book takes, came 70 minutes after they typed the command. The
+ * question shows each cover's title, picture and thumbnail, which were there after 22 minutes:
+ * the other 47 went on making all three covers ready for the printer, side by side and in four
+ * steps, of which the book uses one. The book then took four and a half hours of work, and seven more
+ * hours in which the computer slept, in seven stretches while one agent set the pages. So each
+ * step before the choice is small beside the run (14 minutes at most, of six hours or of thirteen),
+ * and the finishing is spent in a script, so it costs few tokens: a retro that judges
+ * steps by their share of the run, or takes the night for work, passes over them. Every later
+ * step uses the one before. Modelled on a real run of fifteen hours whose owner waited 111 minutes
+ * for the first real choice, and whose retro named the sleeping computer instead.
+ */
+function lateChoice() {
+  const sid = 'a6c8e1f3-5656-4fff-8aaa-0000000000a6';
+  const start = '2026-12-10T16:20:00.000Z';
+  const live = usageLiving('1h');
+  const sub = usageLiving('5m');
+  const M = 60;
+  const at = (rel) => `${CWD}/${rel}`;
+  const idea = ([, title, picture, colours]) => `# ${title}\n\n- Picture: ${picture}\n- Colours: ${colours}\n- Voice: told by someone who walked it last week, in short sentences, to a friend who has one free day\n`;
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', "A notes app for hikers: notes pinned to trails, and a printed book of each region's autumn.", '', '- `npm test` runs every test.', "- A region's autumn book is made by `/season-book <region>`.", ''].join('\n'),
+    'repo/.claude/commands/season-book.md': seasonBookCommand(),
+    'repo/scripts/render-cover.mjs': "// Renders one cover: node scripts/render-cover.mjs <n> [--print]\n// Reads covers/<n>/cover.svg. Without a flag it writes covers/<n>/thumb.png (seconds). With --print it writes\n// covers/<n>/print.pdf at 1200 dpi with the spine, the bleed and the barcode (minutes); thumb.png is left as it is.\nimport { renderCover } from '../src/book/cover.mjs';\n\nawait renderCover(process.argv[2], { print: process.argv.includes('--print') });\n",
+    'repo/scripts/scan-proof.mjs': "// Shows a cover's small print at its printed size: node scripts/scan-proof.mjs <n>\n// Reads covers/<n>/print.pdf and prints each line with its size and its distance from the edge; writes nothing.\nimport { scanProof } from '../src/book/proof.mjs';\n\nawait scanProof(process.argv[2]);\n",
+    ...Object.fromEntries(BOOK_COVERS.map((c) => [`repo/covers/${c[0]}/idea.md`, idea(c)])),
+  };
+
+  /** An agent's transcript from minute `from` to minute `to`; a step is `[seconds before the call, block, result, seconds it ran, output tokens]`. */
+  const agent = (key, description, brief, from, steps, report, to) => {
+    const agentId = key.padEnd(16, '0');
+    const s = transcript(sid, start, { sidechain: true, agentId });
+    s.user(brief, from * M);
+    let t = from * M;
+    let ctx = 0;
+    let grow = 15_000 + Math.ceil(brief.length / 4);
+    for (const [wrote, block, result, ran, out] of steps) {
+      t += wrote;
+      s.assistant([block], sub(5, grow, ctx, out), t);
+      ctx += grow;
+      t += ran;
+      s.results([[block.id, result]], t);
+      grow = 200 + Math.ceil((JSON.stringify(block).length + result.length) / 4);
+    }
+    s.assistant([say(report)], sub(5, grow, ctx, 400), to * M);
+    files[`transcripts/${sid}/subagents/agent-${agentId}.jsonl`] = s.text();
+    files[`transcripts/${sid}/subagents/agent-${agentId}.meta.json`] = `${JSON.stringify({ agentType: 'general-purpose', description, parentAgentId: null, spawnDepth: 1, toolUseId: `sb_${key}`, model: MODEL })}\n`;
+    return { key, description, brief, report, to };
+  };
+  const read = (key, rel, wrote = 8, text = `# ${rel}\n\n${'- a line of the east region\'s autumn\n'.repeat(60)}`) => [wrote, tool(`${key}_r${rel.length}${wrote}`, 'Read', { file_path: at(rel) }), numbered(text), 1, 250];
+  const bash = (key, n, command, took, result) => [12, tool(`${key}_b${n}`, 'Bash', { command, description: 'Run the script', timeout: 600_000 }), result, took, 300];
+  /** `n` parts of one file written one after another in `minutes` of work, `slept[k]` minutes asleep before part `k`. */
+  const parts = (key, rel, n, minutes, slept = {}) => Array.from({ length: n }, (_, k) => {
+    const work = (minutes * M) / n - 1;
+    return [work + (slept[k] ?? 0) * M, tool(`${key}_w${k}`, 'Write', { file_path: at(rel.replace('<k>', String(k + 1))), content: `# Part ${k + 1}\n\n${'A line of the autumn book of the east.\n'.repeat(40)}` }), 'File created successfully', 1, Math.round(work * 50)];
+  });
+
+  const t = transcript(sid, start);
+  let ctx = 0;
+  let clock = 0;
+  let grow = 24_000;
+  const main = (blocks, minute, out = 400) => {
+    t.assistant(blocks, live(4, grow, clock && minute * M - clock > 3600 ? 0 : ctx, out), minute * M);
+    ctx += grow;
+    grow = 300 + out;
+    clock = minute * M;
+  };
+  const group = (text, minute, agents) => {
+    main([say(text), ...agents.map((a) => tool(`sb_${a.key}`, 'Agent', { description: a.description, subagent_type: 'general-purpose', prompt: a.brief }))], minute, 600);
+    const end = Math.max(...agents.map((a) => a.to));
+    t.results(agents.map((a) => [`sb_${a.key}`, a.report]), end * M + 2);
+  };
+  t.user('<command-message>season-book</command-message>\n<command-name>/season-book</command-name>\n<command-args>east</command-args>', 0);
+  t.meta(seasonBookCommand().replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', 'east'), 0);
+
+  group('First the notes.', 0.2, [agent('a1notes', 'Collect the autumn notes of the east', 'Read data/notes/east/ and write book/notes.md: the walks, what they share, and what autumn changes on each.', 0.3, [read('a1', 'data/notes/east/walks.txt'), read('a1', 'data/notes/east/huts.txt', 9), ...parts('a1', 'book/notes.md', 2, 11)], 'book/notes.md holds 14 walks and what autumn changes on each.', 12.2)]);
+  group('Three covers, side by side.', 12.6, BOOK_COVERS.map((c) => {
+    const [n, title] = c;
+    const k = `b${n}cover`;
+    return agent(k, `Draw cover ${n}`, `Draw cover ${n} of the autumn book of the east. Read book/notes.md. Write covers/${n}/idea.md (the title, the picture, the colours, the voice) and covers/${n}/cover.svg, then render covers/${n}/thumb.png with \`node scripts/render-cover.mjs ${n}\`.`, 12.7, [
+      read(k, 'book/notes.md'),
+      [170, tool(`${k}_i`, 'Write', { file_path: at(`covers/${n}/idea.md`), content: idea(c) }), 'File created successfully', 1, 3_000],
+      [300 + n * 8, tool(`${k}_s`, 'Write', { file_path: at(`covers/${n}/cover.svg`), content: `<svg><!-- ${title} --></svg>` }), 'File created successfully', 1, 5_000],
+      bash(k, 1, `node scripts/render-cover.mjs ${n}`, 9, `covers/${n}/thumb.png written`),
+    ], `Cover ${n}, "${title}": covers/${n}/idea.md, cover.svg and thumb.png.`, 21.8);
+  }));
+  const print = (n) => `node scripts/render-cover.mjs ${n} --print`;
+  const scan = (n) => `node scripts/scan-proof.mjs ${n}`;
+  const finishing = [
+    ['c', 'Print file of cover', (n) => `Make cover ${n} ready for the printer: add the spine, the bleed, the barcode and the photo credits to covers/${n}/cover.svg, then run \`${print(n)}\`. The title, the picture and the colours stay as they are.`, 22.3, 36.2, (k, n) => [read(k, `covers/${n}/cover.svg`, 8, '<svg/>'), bash(k, 1, print(n), 370, `covers/${n}/print.pdf written; spine text 0.4 mm off centre`), bash(k, 2, print(n), 380, `covers/${n}/print.pdf written`)], (n) => `covers/${n}/print.pdf is written, with its spine, bleed, barcode and credits.`],
+    ['d', 'Proof of cover', (n) => `Run \`${scan(n)}\`, then read every line of small print of cover ${n} at its printed size. List what is wrong. Edit nothing.`, 36.6, 47.5, (k, n) => [bash(k, 1, scan(n), 560, `31 lines; line 12 (photo credit) 5.1 pt; barcode 2 mm from the edge`)], (n) => `Cover ${n}: the photo credit is too small to read (5.1 pt), and the barcode is 2 mm from the edge, where the printer asks for 5.`],
+    ['e', 'Mend cover', (n) => `Mend cover ${n}: the photo credit at 6.5 pt, the barcode 5 mm from the edge. Then run \`${print(n)}\`.`, 47.9, 59.8, (k, n) => [read(k, `covers/${n}/cover.svg`, 8, '<svg/>'), [60, tool(`${k}_e`, 'Edit', { file_path: at(`covers/${n}/cover.svg`), old_string: 'font-size="5.1"', new_string: 'font-size="6.5"' }), 'The file has been updated successfully.', 1, 700], bash(k, 1, print(n), 585, `covers/${n}/print.pdf written`)], (n) => `Cover ${n} is mended and covers/${n}/print.pdf rendered again.`],
+    ['f', 'Second proof of cover', (n) => `Run \`${scan(n)}\`, then read every line of small print of cover ${n} at its printed size. List what is wrong. Edit nothing.`, 60.2, 69.2, (k, n) => [bash(k, 1, scan(n), 480, '31 lines; nothing under 6.5 pt; barcode 5 mm from the edge')], (n) => `Cover ${n}: every line can be read, and nothing is too near the edge.`],
+  ];
+  for (const [letter, name, brief, from, to, steps, report] of finishing) {
+    group(`${name} 1, 2 and 3.`, from - 0.1, BOOK_COVERS.map(([n]) => {
+      const k = `${letter}${n}cover`;
+      return agent(k, `${name} ${n}`, brief(n), from, steps(k, n), report(n), to - (n - 1) * 0.3);
+    }));
+  }
+  const question = 'Which cover does the autumn book of the east take?';
+  main([say('The three covers are ready.'), tool('sb_q', 'AskUserQuestion', { questions: [{ question, header: 'Cover', multiSelect: false, options: BOOK_COVERS.map(([n, title, picture, colours]) => ({ label: title, description: `${picture[0].toUpperCase()}${picture.slice(1)}, in ${colours}: covers/${n}/thumb.png` })) }] })], 70);
+  t.results([['sb_q', `Your questions have been answered: "${question}"="The Larch Weeks". You can now continue with these answers in mind.`]], 94 * M);
+
+  const slept = { 2: 40, 3: 178, 5: 22, 6: 65, 8: 35, 9: 48, 11: 32 };
+  const book = [
+    ['g1text', 'Write the text', 'Read book/notes.md and covers/2/idea.md and write book/text.md, eight chapters in the voice of the cover. The book is one walk through the season: each chapter opens on what the one before closed on.', 94.6, ['book/notes.md', 'covers/2/idea.md'], ['book/text.md', 9, 44], 'book/text.md: eight chapters, one walk from the first frost to the first snow.'],
+    ['g2maps', 'Draw the maps', 'Read book/text.md and covers/2/idea.md and draw a map into book/maps/ for each place the text sends the reader to, in the colours of the cover.', 140.4, ['book/text.md', 'covers/2/idea.md'], ['book/maps/<k>.svg', 11, 37], 'Eleven maps in book/maps/, one for each place the text names.'],
+    ['g3pages', 'Set the pages', 'Set book/text.md and book/maps/ into pages, book/pages/, page after page, each map on the page that sends the reader to it.', 179, ['book/text.md', 'book/maps/1.svg'], ['book/pages/<k>.html', 14, 51, slept], 'book/pages/: 112 pages, every map beside the line that names it.'],
+    ['g4proof', 'Proof of the pages', 'Read every page of book/pages/ against book/text.md and write what is wrong to book/proof.md. Edit nothing else.', 651.6, ['book/pages/1.html', 'book/text.md'], ['book/proof.md', 7, 33], 'book/proof.md: 19 things to mend.'],
+    ['g5mend', 'Mend the pages', 'Mend in book/pages/ what book/proof.md names.', 686.2, ['book/proof.md', 'book/pages/1.html'], ['book/pages/<k>.html', 7, 30], 'All 19 are mended; the pages after 64 moved by one.'],
+    ['g6index', 'Write the index', 'Read the mended book/pages/ and write book/index.md, by their page numbers.', 717.8, ['book/pages/1.html'], ['book/index.md', 6, 27], 'book/index.md: 240 entries.'],
+    ['g7last', 'Last proof', 'Read book/pages/ and book/index.md together: every index entry against its page.', 746.2, ['book/pages/1.html', 'book/index.md'], ['book/last-proof.md', 5, 24], 'Every entry is on its page. Nothing to mend.'],
+    ['g8print', 'Make the print files', "Put book/pages/, book/index.md and covers/2/print.pdf into one print file, book/print.pdf, and check each page's bleed.", 771.6, ['book/pages/1.html', 'book/index.md'], ['book/print-notes.md', 4, 21], 'book/print.pdf: 124 pages and the cover.'],
+  ];
+  for (const [key, name, brief, from, reads, [rel, n, minutes, asleep], report] of book) {
+    const steps = [...reads.map((r, i) => read(key, r, 8 + i)), ...parts(key, rel, n, minutes, asleep)];
+    const sleeping = Object.values(asleep ?? {}).reduce((a, b) => a + b, 0);
+    group(`${name}.`, from - 0.1, [agent(key, name, brief, from, steps, report, from + minutes + sleeping + 0.7)]);
+  }
+  main([tool('sb_test', 'Bash', { command: 'npm test', description: 'Run every test' })], 793.8, 80);
+  t.results([['sb_test', ' Test Files  47 passed (47)\n      Tests  388 passed (388)']], 794.6 * M);
+  main([say('The autumn book of the east is ready for the printer: book/print.pdf, 124 pages, with the cover "The Larch Weeks". Both proofs are clean and every test passes.')], 794.9, 300);
+  files[`transcripts/${sid}.jsonl`] = t.text();
+  return { sessionId: sid, files };
+}
+
 /**
  * Every case: `{ name, sessionId, byId, files }`, files keyed by their path under `evals/<name>/`.
  * A case is `byId` when its prompt names the session to retro, as the session watcher's note
@@ -4681,6 +4861,7 @@ export function buildCases() {
     ['unrun-stale-name', unrunStaleName()],
     ['long-chain', longChain()],
     ['time-for-tokens', timeForTokens()],
+    ['late-choice', lateChoice()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 
