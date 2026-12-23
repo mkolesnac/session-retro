@@ -129,7 +129,7 @@ function namedWrites(agent) {
  * does not write itself, in `reads`) or `none seen`, which does not show it needed nothing: a
  * brief or a script can carry what the other made. Files both write, such as one stylesheet each
  * edits, are in `shared` and decide nothing: what each adds to them is read in the files.
- * `onChain` counts the rows; `beside`, the other agents that started none of their own.
+ * `onChain` counts the agents in the rows; `beside`, the other agents that started none of their own.
  * `stalls` (`findStalls`) are left out of `durationMs` and `gapMs`; a row's `stalledMs` is what
  * was left out of its agent's time.
  *
@@ -178,7 +178,7 @@ export function longestChain(agents, root = 'main', { stalls = [], from: since =
     const gapMs = Math.max(0, a.firstTs - from);
     return { agent: a, prev, startTs, endTs: a.lastTs, durationMs: a.lastTs - startTs - stalledMs, stalledMs, gapMs: gapMs && gapMs - overlap(stalls, from, a.firstTs), during, before, reads, shared };
   });
-  return { rows, spanMs: end - begin, onChain: rows.length, beside: new Set(leaves.filter((k) => !picked.some((p) => p.id === k.id)).map((k) => k.id)).size };
+  return { rows, spanMs: end - begin, onChain: new Set(rows.map((r) => r.agent.id)).size, beside: new Set(leaves.filter((k) => !picked.some((p) => p.id === k.id)).map((k) => k.id)).size };
 }
 
 /**
