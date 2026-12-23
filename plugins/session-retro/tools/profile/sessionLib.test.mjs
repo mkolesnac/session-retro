@@ -836,6 +836,12 @@ describe('silent stretches and the questions replies end on', () => {
     expect(p.quiet.map((q) => [(q.to - q.from) / 60e3, q.out, q.idle])).toEqual([[12, 9_000, false], [28, 0, true], [5, 10, false]]);
     expect(p.prompts.map((x) => x.replyTo)).toEqual([undefined, 'Which trail is next?']);
   });
+  it('takes a silence after a finished reply as idle, whatever line ends it', () => {
+    const done = { ...reply(1, 'a', 'Done.') };
+    done.message.stop_reason = 'end_turn';
+    const p = profileTranscript([user(0, 'check it'), done, { type: 'attachment', timestamp: at(30), attachment: { type: 'date' } }, user(30, 'check it again'), reply(50, 'b', 'Done.')]);
+    expect(p.quiet.map((q) => q.idle)).toEqual([true, false]);
+  });
   it('reads the question of the last paragraph alone', () => {
     expect(closingQuestion('Why two maps? Each has its own scale.\n\nThe maps are drawn.')).toBeNull();
     expect(closingQuestion('The maps are drawn.\n\n**Shall I print them?** It takes a minute.')).toBe('Shall I print them?');
