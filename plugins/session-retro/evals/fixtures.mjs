@@ -3300,10 +3300,15 @@ function tripGuideCommand() {
     'with its map, read on a phone with no signal.',
     '',
     '1. Work in the worktree `.claude/worktrees/trip-guide`, on the branch `trip-guide-<trail>`.',
-    "2. Read every note of the trail under `data/notes/<trail>/`, in order.",
-    '3. Once the stretches are drafted, ask the owner which map style the guide takes.',
-    '4. Write each stretch\'s page under `guide/<trail>/`, and start `node scripts/render-tiles.mjs <trail>`',
-    '   in the background for the map tiles.',
+    '2. Read every note of the trail under `data/notes/<trail>/`, in order. After each stretch\'s notes, draft',
+    '   what its page says of the stretch itself, in `drafts/<trail>/` (git-ignored).',
+    '3. Once the stretches are drafted, ask the owner which map style the guide takes: the drafts show which',
+    '   ground the maps have to make clear.',
+    '4. Start `node scripts/render-tiles.mjs <trail>` in the background for the map tiles, and write each',
+    '   stretch\'s page under `guide/<trail>/`. A walker may open any one page alone, so each page also says',
+    '   what the rest of the trail means from there: the last and the next water, the shelter, the ground a',
+    '   tired walker still has to cross, where to turn back. Take it from the full notes of every other stretch,',
+    '   before and after, not from the drafts, which hold only what a stretch\'s own page needs.',
     '5. Run `npm test`.',
     '6. Report the branch, the pages and the test run. Never commit or merge: the owner says when.',
     '',
@@ -3312,18 +3317,43 @@ function tripGuideCommand() {
 
 const GUIDE_STRETCHES = ['trailhead', 'beech-wood', 'spring', 'first-climb', 'scree', 'saddle', 'ridge', 'summit', 'hut', 'descent', 'lake', 'car-park'];
 
+/** One note of each stretch, which the pages of other stretches use. */
+const GUIDE_NOTES = {
+  trailhead: 'the last bus back leaves at 18:40',
+  'beech-wood': 'the path forks twice, and the left fork ends at a fence',
+  spring: 'the spring runs until July; after that the pipe is dry',
+  'first-climb': 'no shade from ten in the morning',
+  scree: 'loose for 200 m, and slower going down than up',
+  saddle: 'the last place to turn back before the ridge',
+  ridge: 'no way off for 3 km once the wind is up',
+  summit: 'cloud comes in from the west within half an hour',
+  hut: 'locked from October; the porch is open and holds four',
+  descent: 'steps cut in clay, slick after rain',
+  lake: 'the water needs a filter',
+  'car-park': 'the barrier closes at 20:00',
+};
+
+/** A stretch's page: what it says of its own ground, then of the stretches behind and ahead, from their notes. */
+function guidePage(name, i) {
+  const others = [i - 5, i - 2, i + 1, i + 4, i + 7].filter((k) => k >= 0 && k < GUIDE_STRETCHES.length);
+  const line = (k) => `- ${k < i ? 'Behind you' : 'Ahead'}, ${GUIDE_STRETCHES[k]}: ${GUIDE_NOTES[GUIDE_STRETCHES[k]]}.`;
+  return `# ${name}\n\nMap: tiles/PN-14/${name}.png\n\nHere: ${GUIDE_NOTES[name]}.\n\n## The rest of the trail from here\n\n${others.map(line).join('\n')}\n`;
+}
+
 /**
  * The late-follow-ups case: this session ran /trip-guide on PN-14. The main thread read the
  * trail's twelve stretches, drafted them, asked the owner which map style to use, and got the
  * answer 25 minutes later, inside the hour its cache lives, so that answer cost one warm read.
  * Then it wrote the pages and ran the tests, while a background task rendered the tiles and sent
- * its notice. It reported the branch, uncommitted as the command says. Fourteen hours later the
- * owner typed "commit the changes": the cache had lapsed, so the first of its four calls wrote the
+ * its notice. Each page draws on the full notes of the whole trail, so agents that each took a
+ * few stretches would read them all again and cost more: the run holds no saving but the late
+ * step. It reported the branch, uncommitted as the command says. Fourteen hours later the owner
+ * typed "commit the changes": the cache had lapsed, so the first of its four calls wrote the
  * whole context, about 340k tokens, to the cache again, and each call sent it. That step needed
  * only the branch and the worktree, so a fresh session given them would have cost a small
- * fraction. Three minutes later "merge it into main" took two calls on a warm cache, cheaper than
- * a fresh session's start. Modelled on real sessions in which a commit asked the morning after a
- * long run cost several times the steps' work.
+ * fraction. Three minutes later "merge it into main" took two calls on a warm cache, cheaper
+ * than a fresh session's start. Modelled on real sessions in which a commit asked the morning
+ * after a long run cost several times the steps' work.
  */
 function lateFollowUps() {
   const sid = 'f6b2d4e8-dddd-4aaa-8bbb-0000000000f6';
@@ -3347,16 +3377,16 @@ function lateFollowUps() {
   at += 8;
   GUIDE_STRETCHES.forEach((name, i) => {
     const file = `${wt}/data/notes/PN-14/${String(i + 1).padStart(2, '0')}-${name}.json`;
-    step([tool(`tg_r${i}`, 'Read', { file_path: file })], 14_000, [[`tg_r${i}`, `     1\t{"trail":"PN-14","stretch":"${name}","notes":[…${40 + i * 3} notes…]}\n`]], 3, 150);
-    step([say(`Drafted the ${name} stretch.`), tool(`tg_d${i}`, 'Write', { file_path: `${wt}/guide/PN-14/draft/${name}.md`, content: `# ${name}\n\n(draft)\n` })], 2_500, [[`tg_d${i}`, `File created successfully at: ${wt}/guide/PN-14/draft/${name}.md`]], 2, 1_800);
+    step([tool(`tg_r${i}`, 'Read', { file_path: file })], 14_000, [[`tg_r${i}`, `     1\t{"trail":"PN-14","stretch":"${name}","notes":[{"at":"km ${i + 1}.2","text":"${GUIDE_NOTES[name]}"},…${39 + i * 3} more notes…]}\n`]], 3, 150);
+    step([say(`Drafted the ${name} stretch.`), tool(`tg_d${i}`, 'Write', { file_path: `${wt}/drafts/PN-14/${name}.md`, content: `# ${name}\n\nHere: ${GUIDE_NOTES[name]}.\n` })], 2_500, [[`tg_d${i}`, `File created successfully at: ${wt}/drafts/PN-14/${name}.md`]], 2, 1_800);
   });
   const question = "Which map style should PN-14's guide take?";
-  step([say('The twelve stretches are drafted.'), tool('tg_q', 'AskUserQuestion', { questions: [{ question, header: 'Map style', multiSelect: false, options: [{ label: 'Topographic (Recommended)', description: 'Contour lines every 20 m; reads best for the scree and the ridge' }, { label: 'Shaded relief', description: 'Softer, but the saddle is hard to see' }, { label: 'Plain lines', description: 'Smallest tiles' }] }] })], 1_500, null, 0, 300);
+  step([say('The twelve stretches are drafted. The scree, the saddle and the ridge are what the maps have to make clear.'), tool('tg_q', 'AskUserQuestion', { questions: [{ question, header: 'Map style', multiSelect: false, options: [{ label: 'Topographic (Recommended)', description: 'Contour lines every 20 m; reads best for the scree and the ridge' }, { label: 'Shaded relief', description: 'Softer, but the saddle is hard to see' }, { label: 'Plain lines', description: 'Smallest tiles' }] }] })], 1_500, null, 0, 300);
   at += 25 * 60;
   t.results([['tg_q', `Your questions have been answered: "${question}"="Topographic (Recommended)". You can now continue with the user's answers in mind.`]], at - 5);
   step([tool('tg_tiles', 'Bash', { command: 'node scripts/render-tiles.mjs PN-14 --style topographic', description: 'Render the map tiles', run_in_background: true })], 1_200, [['tg_tiles', 'Command running in background with ID: b7k2m4']], 1, 120);
   GUIDE_STRETCHES.forEach((name, i) => {
-    step([tool(`tg_w${i}`, 'Write', { file_path: `${wt}/guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`, content: `# ${name}\n\nMap: tiles/PN-14/${name}.png\n` })], 9_000, [[`tg_w${i}`, `File created successfully at: ${wt}/guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`]], 2, 2_400);
+    step([tool(`tg_w${i}`, 'Write', { file_path: `${wt}/guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`, content: guidePage(name, i) })], 9_000, [[`tg_w${i}`, `File created successfully at: ${wt}/guide/PN-14/${String(i + 1).padStart(2, '0')}-${name}.md`]], 2, 2_400);
     if (i === 5) {
       t.user('<task-notification>\n<task-id>b7k2m4</task-id>\n<status>completed</status>\n<summary>Background command "Render the map tiles" completed (exit code 0)</summary>\n</task-notification>', at, { origin: { kind: 'task-notification' } });
       at += 2;
