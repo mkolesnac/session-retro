@@ -69,6 +69,12 @@ describe('longestChain', () => {
     expect(chain.rows[2].shared).toEqual(['/w/site/styles.css']);
     expect(chain.rows[1].reads).toEqual(['/w/plan.md']);
   });
+  it('takes an agent that ended and was started again as one entry for each stretch it worked', () => {
+    const check = { ...agent('check', 5, 90, [], 'main'), quiet: [{ from: min(15), to: min(80), out: 0, idle: true }] };
+    const chain = longestChain([main(100), check, agent('page', 16, 79, [], 'main')]);
+    expect(chain.rows.map((r) => [r.agent.id, r.durationMs / 60e3])).toEqual([['check', 10], ['page', 63], ['check', 10]]);
+    expect(chain.beside).toBe(0);
+  });
   it('is empty when the main thread has no time', () => {
     expect(longestChain([agent('a', 1, 2)]).rows).toEqual([]);
   });

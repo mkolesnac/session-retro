@@ -133,6 +133,9 @@ function namedWrites(agent) {
  * `stalls` (`findStalls`) are left out of `durationMs` and `gapMs`; a row's `stalledMs` is what
  * was left out of its agent's time.
  *
+ * An agent that ended and was started again later is one entry for each stretch it worked: what the
+ * run did in between was not a wait on it.
+ *
  * With `from` and `to` it is the chain of that stretch of the run alone: back from `to`, over the
  * agents that ended in it. An agent still running at `to` ran beside it, and one that was running
  * already at `from` counts from there.
@@ -144,7 +147,7 @@ export function longestChain(agents, root = 'main', { stalls = [], from: since =
   const begin = since ?? top.firstTs;
   const end = until ?? top.lastTs;
   const parents = new Set(timed.map((a) => a.parent).filter(Boolean));
-  const leaves = timed.filter((a) => a.id !== root && !parents.has(a.id) && (since === null ? a.firstTs >= begin : a.lastTs > begin && a.firstTs < end));
+  const leaves = timed.filter((a) => a.id !== root && !parents.has(a.id)).flatMap(stints).filter((a) => (since === null ? a.firstTs >= begin : a.lastTs > begin && a.firstTs < end));
   // A last line can fall a moment after the call that started the next agent.
   const slack = 5e3;
   const picked = [];
@@ -175,7 +178,7 @@ export function longestChain(agents, root = 'main', { stalls = [], from: since =
     const gapMs = Math.max(0, a.firstTs - from);
     return { agent: a, prev, startTs, endTs: a.lastTs, durationMs: a.lastTs - startTs - stalledMs, stalledMs, gapMs: gapMs && gapMs - overlap(stalls, from, a.firstTs), during, before, reads, shared };
   });
-  return { rows, spanMs: end - begin, onChain: rows.length, beside: leaves.length - rows.length };
+  return { rows, spanMs: end - begin, onChain: rows.length, beside: new Set(leaves.filter((k) => !picked.some((p) => p.id === k.id)).map((k) => k.id)).size };
 }
 
 /**
@@ -193,6 +196,13 @@ const BOUNDED = new Set(['Bash', 'PowerShell', 'BashOutput', 'TaskOutput', 'WebF
 const CALL_LIMIT_MS = 10 * 60e3;
 /** Output tokens a model writes in a second, at the slowest: a long reply is written before its line appears. */
 const SLOWEST_TOKENS_PER_S = 30;
+
+/** An agent as the stretches it worked, each with its own times and calls: itself, where it never ended and was started again. */
+function stints(a) {
+  const idle = (a.quiet ?? []).filter((q) => q.idle);
+  if (!idle.length) return [a];
+  return without([[a.firstTs, a.lastTs]], idle.map((q) => [q.from, q.to])).map(([firstTs, lastTs]) => ({ ...a, firstTs, lastTs, calls: (a.calls ?? []).filter((c) => c.startedAt >= firstTs && c.startedAt <= lastTs) }));
+}
 
 /** The agents that started none of their own, each with the stretches it was at work: from its first line to its last, without the time it had ended and waited to be started again. */
 function working(timed) {
