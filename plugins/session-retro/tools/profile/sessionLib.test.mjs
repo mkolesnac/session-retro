@@ -219,7 +219,7 @@ describe('a CLAUDE.md attached during the work', () => {
   });
   it('is a load of the agent, only where loads are asked for', () => {
     expect(profileTranscript([nested, bash]).loads).toBe(undefined);
-    expect(profileTranscript([nested, bash], { loads: true }).loads).toMatchObject([{ path: '/hike/app/CLAUDE.md', how: 'attached later', pairs: [[1, 'Run `scripts/check-map.sh`.']] }]);
+    expect(profileTranscript([nested, bash], { loads: true }).loads).toMatchObject([{ path: '/hike/app/CLAUDE.md', how: 'attached later', chars: 28 }]);
   });
 });
 

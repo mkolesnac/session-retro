@@ -86,8 +86,7 @@
  *
  * It lists the instructions and docs the agents loaded (`loadsLib.mjs`): each instruction file,
  * skill, command text and markdown file the run did not write itself, with what sending it on
- * every later call cost, and the agents that read well past the passages of a file their brief
- * named. A small file loaded by every agent, or a large one an orchestrator keeps for the whole
+ * every later call cost. A small file loaded by every agent, or a large one an orchestrator keeps for the whole
  * run, is no large call and no repeat, so no other section shows it. Whether a text was used is
  * not measured: a rule that is followed leaves no sign. The JSON profile's
  * `agents[].instructions` holds every row.
@@ -704,7 +703,7 @@ function report({ session, agents }, top, scripts, { run = null, known = null, o
   say(`\n## Instructions and docs the agents loaded (${loaded.length} file${loaded.length === 1 ? '' : 's'}${loaded.length ? `, ${fmtK(loadedCost)}, ${pct(loadedCost)} of cost` : ''})`);
   if (!loaded.length) say('none');
   else {
-    say('every CLAUDE.md, skill and command text attached, and every markdown file read that the run did not write itself · cost = writing the text to the cache once and sending it on every later call · this says what was loaded, not whether it was used: a rule an agent follows leaves no sign');
+    say('every CLAUDE.md, skill and command text attached, and every markdown file read that the run did not write itself · cost = writing the text to the cache once and sending it on every later call · this says what was loaded, not whether it was used: a rule an agent follows leaves no sign, and a document the run worked on may be among them');
     say('  cost  share  agents   chars  how             file');
     const large = loaded.filter((f) => f.cost >= total / 100).slice(0, top);
     for (const f of large) {
@@ -712,14 +711,6 @@ function report({ session, agents }, top, scripts, { run = null, known = null, o
       say(`        ${f.agents.slice(0, 3).map((x) => `${label.get(x.id)} ${fmtK(x.cost)}`).join(', ')}${f.agents.length > 3 ? ', …' : ''}`);
     }
     if (loaded.length > large.length) say(`… ${loaded.length - large.length} more${large.length < top ? ', each under 1% of the cost,' : ''} in the JSON profile (agents[].instructions)`);
-    const past = agents.flatMap((a) => (a.instructions ?? []).filter((l) => l.past).map((l) => ({ ...l, agent: a.id }))).sort((x, y) => y.past.cost - x.past.cost);
-    if (past.length) {
-      say(`\n### Read past the passage the brief named (${past.length}, ${fmtK(past.reduce((n, l) => n + l.past.cost, 0))})`);
-      say('the brief names a part of the file (a heading, a number, lines, quoted words) and the agent read at least as much again beside it · cost = that of the text beside. What the agent did with it, and whether another text sent it there, is read in its calls');
-      say('  cost   named  beside  agent and file');
-      for (const l of past.slice(0, top)) say(`${fmtK(l.past.cost).padStart(6)}  ${fmtK(l.past.named).padStart(6)}  ${fmtK(l.past.chars).padStart(6)}  ${label.get(l.agent)}: ${clip(known.nameOf(l.file), 80)}`);
-      if (past.length > top) say(`… ${past.length - top} more in the JSON profile (agents[].instructions[].past)`);
-    }
   }
 
   say('\n## Tools (result chars = context loaded)');
@@ -974,13 +965,11 @@ const scripts = scriptHistoryReport(new Set([sessionId, ...(run?.loaded ?? [])])
 const known = projectKnowledge();
 // One name for the copies of a file: a worktree's or the main tree's by its path in the project, a plugin's without its version.
 known.nameOf = (path) => pluginFile(path) ?? projectRelative(path, [...known.roots, ...data.agents.slice(0, 1).map((a) => a.cwd).filter(Boolean)]) ?? path;
-// What each agent loaded, without what the run wrote itself; a file of the run that a brief hands its agent is part of the brief.
+// What each agent loaded, without what the run made: a file it wrote, or one in a temporary folder.
 const made = new Set(data.agents.flatMap((a) => [...writtenFiles({ calls: a.calls.filter((c) => c.name !== 'Edit' && c.name !== 'MultiEdit') })])); // an edit changes a doc, it does not make one
-const ofTheRun = (p) => made.has(p) || /(?:^|\/)(?:tmp|scratchpad)\//.test(p);
 for (const a of data.agents) {
-  const handed = (a.loads ?? []).filter((l) => ofTheRun(l.path) && a.firstPrompt?.includes(l.path));
-  a.instructions = loadsOf(a, { skip: ofTheRun, briefs: a.id === 'main' || a.id.startsWith('main@') ? [] : [a.firstPrompt, ...handed.map((l) => l.pairs.map((x) => x[1]).join('\n'))] });
-  delete a.loads; // the texts: the report and the JSON keep only their sizes
+  a.instructions = loadsOf(a.loads ?? [], { skip: (p) => made.has(p) || /(?:^|\/)(?:tmp|scratchpad)\//.test(p) });
+  delete a.loads;
 }
 // The committed tools each Bash call ran, for the session ledger and whoever queries the JSON.
 for (const c of data.agents.flatMap((a) => a.calls)) {
