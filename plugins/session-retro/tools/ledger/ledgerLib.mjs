@@ -93,7 +93,13 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
   for (const a of agents) for (const k of Object.keys(usage)) usage[k] += a.usage?.[k] ?? 0;
   // A run over several sessions is profiled whole, but each of its sessions has a line of its own.
   const own = agents.filter((a) => !a.session || a.session === profile.session);
-  const instructions = (main.instructionFiles ?? []).map((f) => ({ path: ledgerPath(f.path, roots, home), kind: f.kind ?? null, chars: f.chars }));
+  // The main thread's instruction files, then those only a subagent loaded (a nested CLAUDE.md in
+  // the folder it worked in), marked `sub` and in no size: they are no part of what the session carried.
+  const inLedger = (f) => ({ path: ledgerPath(f.path, roots, home), kind: f.kind ?? null, chars: f.chars });
+  const instructions = (main.instructionFiles ?? []).map(inLedger);
+  for (const f of own.filter((a) => a !== main).flatMap((a) => a.instructionFiles ?? []).map(inLedger)) {
+    if (!instructions.some((x) => x.path === f.path)) instructions.push({ ...f, sub: true });
+  }
   // The run of the command that opened the session: where the user interrupted it, and its commits.
   const run = runEnd(main);
   return {
@@ -121,7 +127,7 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
     byHand: byHandOf(profile),
     refusals: refusalsOf(own),
     instructions,
-    instructionChars: sumBy(instructions, (f) => f.chars),
+    instructionChars: sumBy(instructions.filter((f) => !f.sub), (f) => f.chars),
     signals: signalsOf(profile).map(({ kind, text }) => ({ kind, text })),
     noted: Boolean(noted),
     ranRetro: ranTheRetro(agents),

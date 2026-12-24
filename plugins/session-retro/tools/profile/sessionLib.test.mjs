@@ -5,6 +5,7 @@ import {
   briefOverlap,
   carriedCost,
   callKey,
+  carryPrice,
   classifyCommand,
   closingQuestion,
   commandLine,
@@ -204,6 +205,33 @@ describe('profileTranscript', () => {
       { path: '/hike/CLAUDE.md', kind: 'Project', chars: 120 },
       { path: '/home/u/.claude/CLAUDE.md', kind: 'User', chars: 10 },
     ]);
+  });
+});
+
+describe('a CLAUDE.md attached during the work', () => {
+  const nested = JSON.stringify({ type: 'attachment', timestamp: '2025-03-04T10:00:02Z', attachment: { type: 'nested_memory', path: '/hike/app/CLAUDE.md', displayPath: 'app/CLAUDE.md', content: { path: '/hike/app/CLAUDE.md', type: 'Project', content: 'Run `scripts/check-map.sh`.', contentDiffersFromDisk: false } } });
+  const bash = assistant('m1', [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'bash scripts/check-map.sh' } }], '2025-03-04T10:00:03Z');
+
+  it('is an instruction file of the session, and a text a failed name can stand in', () => {
+    const p = profileTranscript([nested, bash, toolResult('t1', 'Exit code 127\nbash: scripts/check-map.sh: No such file or directory', '2025-03-04T10:00:04Z', true)]);
+    expect(p.instructionFiles).toEqual([{ path: '/hike/app/CLAUDE.md', kind: 'Project', chars: 27 }]);
+    expect(p.calls[0].namedIn).toEqual(['/hike/app/CLAUDE.md']);
+  });
+  it('is a load of the agent, only where loads are asked for', () => {
+    expect(profileTranscript([nested, bash]).loads).toBe(undefined);
+    expect(profileTranscript([nested, bash], { loads: true }).loads).toMatchObject([{ path: '/hike/app/CLAUDE.md', how: 'attached later', pairs: [[1, 'Run `scripts/check-map.sh`.']] }]);
+  });
+});
+
+describe('carryPrice', () => {
+  const turn = (context, write, ttl = '5m') => ({ context, cacheWrite5m: ttl === '5m' ? write : 0, cacheWrite1h: ttl === '1h' ? write : 0 });
+  it('writes a token once and reads it on each later call', () => {
+    expect(carryPrice([turn(1000, 900), turn(1100, 100), turn(1200, 100)])).toBeCloseTo(1.45);
+    expect(carryPrice([turn(1000, 900, '1h')])).toBe(2);
+    expect(carryPrice([])).toBe(0);
+  });
+  it('writes it again where a call wrote the context again', () => {
+    expect(carryPrice([turn(1000, 900), turn(1100, 1100)])).toBe(2.5);
   });
 });
 
