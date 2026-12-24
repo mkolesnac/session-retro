@@ -61,6 +61,13 @@ describe('entryFor', () => {
     expect(e.usage).toEqual({ input: 150, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 1500, output: 150 });
   });
 
+  it('names the instruction files only a subagent loaded, outside the session\'s own size', () => {
+    const p = profile();
+    p.agents.find((a) => a.depth === 1).instructionFiles = [{ path: '/hike/notes/app/CLAUDE.md', kind: 'Project', chars: 400 }, { path: '/hike/notes/CLAUDE.md', kind: 'Project', chars: 900 }];
+    const e = entryFor(p, { roots: ['/hike/notes'], home: '/home/u' });
+    expect(e.instructions.filter((f) => f.sub)).toEqual([{ path: 'app/CLAUDE.md', kind: 'Project', chars: 400, sub: true }]);
+    expect(e.instructionChars).toBe(1000);
+  });
   it('never counts more waiting than the session lasted', () => {
     const e = entryFor(profile({ main: { promptWaitMs: 90 * min } }));
     expect(e.userWaitMs).toBe(30 * min);

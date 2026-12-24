@@ -17,12 +17,16 @@
  *     — a PreToolUse/Stop hook refused something.
  *   - `type: 'system'` with `subtype === 'compact_boundary'` — a compaction.
  *   - `type: 'attachment'` with `attachment.type === 'instructions'` — the instruction
- *     files loaded (`files[]`: path, type, content); and a `user` line with `isMeta` — text
+ *     files loaded (`files[]`: path, type, content); with `'nested_memory'`, one loaded later,
+ *     when the agent first touched its folder (`path`, `content`: path, type, content); and a `user` line with `isMeta` — text
  *     Claude Code added: a skill's, which starts "Base directory for this skill: <folder>",
  *     or a slash command's. These are the texts the session was given.
  *   - every line carries an ISO `timestamp`.
  */
 
+import { isAbsolute, join } from 'node:path';
+
+import { numberedLines, plainLines, printedMarkdown, unbundled } from './loadsLib.mjs';
 import { calledName, committedScriptOf, errorNamesCall, isMissingName, programsIn } from './scriptHistoryLib.mjs';
 
 /**
@@ -198,7 +202,7 @@ const emptyBuckets = () => ({ input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheR
  * usage, turns, context size, tool calls with their result sizes, durations
  * and share of their turn's cost and time, hook blocks, compactions, first prompt.
  */
-export function profileTranscript(lines) {
+export function profileTranscript(lines, { loads: withLoads = false } = {}) {
   const seenMessages = new Set();
   const usage = emptyBuckets();
   let turns = 0;
@@ -234,6 +238,11 @@ export function profileTranscript(lines) {
   const givenTexts = []; // { source, text }: the instruction files, skills' and slash commands' texts
   let cwd = null; // the working folder of the first line that names one
   let finalText = null; // the last text the model wrote: a subagent's report
+  const loads = []; // with `loads`: each instruction text and markdown file, `{ path, how, pairs, turn, until }`
+  const load = (path, how, pairs) => {
+    if (!withLoads) return;
+    for (const p of unbundled(path, pairs)) loads.push({ path: isAbsolute(p.path) || !p.bundle || !cwd ? p.path : join(cwd, p.path), how: p.bundle ? 'bundle' : how, pairs: p.pairs, turn: turnLog.length, until: null });
+  };
   let followUp = null; // the prompt typed after the first whose model calls are being counted, and its calls
 
   for (const line of lines) {
@@ -259,12 +268,14 @@ export function profileTranscript(lines) {
     }
 
     if (cwd === null && typeof o.cwd === 'string') cwd = o.cwd;
-    if (o.type === 'system' && o.subtype === 'compact_boundary') compactions++;
-    if (o.type === 'attachment' && o.attachment?.type === 'instructions') {
-      for (const f of Array.isArray(o.attachment.files) ? o.attachment.files : []) {
-        if (typeof f?.path === 'string') instructionFiles.set(f.path, { path: f.path, kind: f.type ?? null, chars: String(f.content ?? '').length });
-        if (typeof f?.path === 'string' && f.content) givenTexts.push({ source: f.path, text: String(f.content) });
-      }
+    if (o.type === 'system' && o.subtype === 'compact_boundary') {
+      compactions++;
+      for (const l of loads) l.until ??= turnLog.length; // the summary took the place of what was loaded
+    }
+    for (const f of attachedInstructions(o)) {
+      instructionFiles.set(f.path, { path: f.path, kind: f.kind, chars: f.text.length });
+      if (f.text) givenTexts.push({ source: f.path, text: f.text });
+      if (f.text) load(f.path, f.later ? 'attached later' : 'attached', plainLines(f.text));
     }
     if (o.type === 'attachment' && o.attachment?.type === 'hook_blocking_error') {
       hookBlocks++;
@@ -328,6 +339,9 @@ export function profileTranscript(lines) {
         const text = typeof content === 'string' ? content : resultText(content);
         const dir = /^Base directory for this skill: (\S+)/.exec(text)?.[1];
         if (text) givenTexts.push({ source: dir ? `skill at ${dir}` : "a slash command's text", text });
+        // A meta line may also be a message or a notice: only a text with a heading is a command's.
+        if (dir) load(`${dir}/SKILL.md`, 'skill', plainLines(text));
+        else if (withLoads && commands.length && /^#\s/m.test(text)) load(`/${commands.at(-1).name.replace(/^\//, '')} (the command's text)`, 'command', plainLines(text));
       }
       if (!o.isMeta) {
         const text = promptText(content);
@@ -369,6 +383,13 @@ export function profileTranscript(lines) {
         if (call.name === 'AskUserQuestion' && !call.isError) {
           const words = askAnswers(o.toolUseResult, resultText(block.content));
           if (words) answers.push({ ts: Number.isFinite(ts) ? ts : null, words: words.slice(0, 2000), waitMs: call.startedAt !== null && Number.isFinite(ts) ? Math.max(ts - call.startedAt, 0) : null });
+        }
+        if (withLoads && !call.isError) {
+          if (call.name === 'Read' && /\.md$/.test(call.input?.file_path ?? '')) load(call.input.file_path, 'read', numberedLines(resultText(block.content)));
+          if (call.name === 'Bash' && /\.md\b/.test(call.input?.command ?? '')) {
+            const files = printedMarkdown(call.input.command, resultText(block.content), o.cwd ?? cwd);
+            for (const f of files ?? []) load(f.path, 'read', f.pairs);
+          }
         }
         if (call.name === 'Bash') {
           const costs = printedModelCosts(resultText(block.content));
@@ -434,7 +455,28 @@ export function profileTranscript(lines) {
     cacheRewrites: findCacheRewrites(turnLog),
     cwd,
     finalText,
+    ...(withLoads ? { loads: loads.map(({ turn, until, ...l }) => ({ ...l, price: carryPrice(turnLog.slice(turn, until ?? undefined)) })) } : {}),
   };
+}
+
+/** The instruction files an attachment line holds: `[{ path, kind, text, later }]`, `later` for a nested file attached during the work. */
+function attachedInstructions(o) {
+  const a = o.type === 'attachment' ? o.attachment : null;
+  const files = a?.type === 'instructions' && Array.isArray(a.files) ? a.files : a?.type === 'nested_memory' ? [{ ...a.content, path: a.path ?? a.content?.path }] : [];
+  return files.filter((f) => typeof f?.path === 'string').map((f) => ({ path: f.path, kind: f.type ?? null, text: String(f.content ?? ''), later: a.type === 'nested_memory' }));
+}
+
+/**
+ * What one token cost that entered the context before the first of `turns` (a turn log's
+ * entries): written to the cache by that call, then sent again on each later one, at the read
+ * price, or at the write price where the call wrote more than half its context again.
+ */
+export function carryPrice(turns) {
+  const writePrice = (t) => {
+    const wrote = t.cacheWrite5m + t.cacheWrite1h;
+    return wrote ? (t.cacheWrite5m * COST_WEIGHTS.cacheWrite5m + t.cacheWrite1h * COST_WEIGHTS.cacheWrite1h) / wrote : COST_WEIGHTS.input;
+  };
+  return turns.reduce((n, t, i) => n + (i === 0 || t.cacheWrite5m + t.cacheWrite1h > t.context / 2 ? writePrice(t) : COST_WEIGHTS.cacheRead), 0);
 }
 
 /** A stretch without a line in one transcript is kept from this length: the least a run's stall lasts (`timelineLib.mjs`). */
