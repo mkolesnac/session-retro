@@ -698,12 +698,16 @@ function report({ session, agents }, top, scripts, { run = null, known = null, o
 
   // A text's cost is its size times the calls it is sent on, so neither the largest results nor
   // the repeats show a small file every agent carries, or a doc an orchestrator keeps for hours.
-  const loaded = loadsByFile(agents, { nameOf: known.nameOf });
+  // A check run again loads its files again because it ran again: that is "Checks run again", which holds
+  // its whole cost, so only its first run counts here. Counted in both, it reads as a load to regroup.
+  const ranAgain = new Set(rechecks.flatMap((g) => g.again.map((r) => r.agent)));
+  const loaded = loadsByFile(agents.filter((a) => !ranAgain.has(a.id)), { nameOf: known.nameOf });
   const loadedCost = loaded.reduce((n, f) => n + f.cost, 0);
   say(`\n## Instructions and docs the agents loaded (${loaded.length} file${loaded.length === 1 ? '' : 's'}${loaded.length ? `, ${fmtK(loadedCost)}, ${pct(loadedCost)} of cost` : ''})`);
   if (!loaded.length) say('none');
   else {
     say('every CLAUDE.md, skill and command text attached, and every markdown file read that the run did not write itself · cost = writing the text to the cache once and sending it on every later call · this says what was loaded, not whether it was used: a rule an agent follows leaves no sign, and a document the run worked on may be among them');
+    if (ranAgain.size) say(`checks run again count once, by their first run (left out: ${ranAgain.size}): why they ran again, and what that cost, is under "Checks run again"`);
     say('  cost  share  agents   chars  how             file');
     const large = loaded.filter((f) => f.cost >= total / 100).slice(0, top);
     for (const f of large) {
