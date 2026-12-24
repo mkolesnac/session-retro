@@ -4675,6 +4675,138 @@ function timeForTokens() {
   return { sessionId: sid, files };
 }
 
+// ── opening-reads ────────────────────────────────────────────────────────────
+
+/** The rule pages every pass guide follows, in the order the command names them: `[slug, title, rule, second rule]`. */
+const PASS_RULES = [
+  ['voice', 'The voice', 'Write to one hiker, in the present, with the verb early. No sentence opens on "Whether you".', 'A line that is only pretty is cut, in a heading and a caption as much as in the text.'],
+  ['numbers', 'Numbers', 'Distances in kilometres with one decimal, climbs in metres to the nearest ten, hours in halves.', 'A number stands in the sentence it matters to, never in brackets after it.'],
+  ['names', 'Names', 'A place is called what its signpost says, with the map\'s name once, where the two differ.', 'A hut\'s name never takes "the" before it, wherever on the page it stands.'],
+  ['sources', 'Sources', 'Every claim rests on a note, and the later of two notes that disagree wins, with its date.', 'What no note says is left out, whichever part of the page it would have gone to.'],
+  ['months', 'Months and seasons', 'A season is given by its months. "Summer" is never used alone.', 'Snow, water and huts each take their own months, in every part that names them.'],
+  ['warnings', 'Warnings', 'A hazard is told once, before the stretch it is on, with its months.', 'No other part of the page makes light of it, the opening and the closing included.'],
+  ['water', 'Water', 'Water is named only where a note says someone drank it, with the month.', 'Each part that sends the hiker on says how far the next water is.'],
+  ['shelter', 'Shelter', 'A hut has its months, its beds and whether it cooks, in that order.', 'A part that passes a shut hut says that it is shut.'],
+  ['transport', 'Transport', 'A bus is given with its last departure and the days it runs.', 'No part tells the hiker to go on past the point where that bus is missed without saying so.'],
+  ['turning-back', 'Turning back', 'Every part names the last place from which turning back is the shorter way.', 'It is given as a place and an hour, not as advice.'],
+  ['links', 'Links', 'A trail is linked at its first mention on the page, and nowhere after.', 'A hut and a bus stop are linked the same way.'],
+  ['length', 'Length', 'The page is under 900 words, and no part of it over 250.', 'What goes over is cut from the views first and never from the hazards.'],
+  ['layout', 'The page', 'One file, five parts: the opening, the way up, the pass, the way down, the way home.', 'Each part has a heading that says where the hiker is.'],
+  ['reading-aloud', 'Reading aloud', 'The page is read aloud in a hut. A sentence nobody can say in one breath is two sentences.', 'Two parts never open on the same word.'],
+];
+
+/** One rule page: about 2.5k tokens, all of it on how every part of the page is written. */
+function passRulePage([slug, title, rule, second], k) {
+  const parts = ['The opening', 'The way up', 'The pass', 'The way down', 'The way home'];
+  const out = [`# ${title}`, '', 'Holds for every part of a pass guide.', '', `1. ${rule}`, `2. ${second}`, ''];
+  parts.forEach((part, i) => {
+    out.push(`## ${part}`, '');
+    out.push(`${rule} In "${part.toLowerCase()}" this is broken most often by a sentence carried over from a note as it stood. The note was written on the hill by someone who knew where they were; the reader does not. Say it again from where the reader stands, and keep what the note measured.`, '');
+    out.push(`${second} A draft of "${part.toLowerCase()}" for the pass at Hallin (guide ${100 + k * 5 + i}) kept to the first rule and broke this one, and two hikers wrote in about it. The line was put right in the part it stood in and in the part after it, which had repeated it in other words. Read the parts on both sides before calling a part done.`, '');
+    out.push(`Kept from letters on ${slug.replace('-', ' ')}, for "${part.toLowerCase()}": "I read this at the bus stop with cold hands and wanted one thing from it." "You said it on the way up and said the opposite on the way down." "I could not tell whether this was about May or about August." Each is asked of the part before it is handed on, together with the two rules above.`, '');
+  });
+  return out.join('\n');
+}
+
+/** The project command of the opening-reads case. */
+function passGuideCommand() {
+  return [
+    '---',
+    'description: Write the guide to a mountain pass from the hikers\' notes',
+    'argument-hint: <pass>',
+    '---',
+    '',
+    '# /pass-guide',
+    '',
+    "Write the guide to the pass $ARGUMENTS, `guides/passes/<pass>.md`, from the hikers' notes. This session does all of it.",
+    '',
+    '1. Read the rule pages, one after another, in this order, each whole:',
+    ...PASS_RULES.map(([slug]) => `   - \`docs/pass-guide/${slug}.md\``),
+    '   Every rule holds for every part of the page, so all of them are read before the first line is written.',
+    '2. Read the notes of the pass, `data/notes/passes/<pass>.txt`.',
+    '3. Write the page, part by part: the opening, the way up, the pass, the way down, the way home. After each part run',
+    '   `node scripts/check-pass.mjs <pass>`, which checks the parts written so far against the rules, and mend what it names.',
+    '4. Read the whole page once against the rules, and mend what breaks one.',
+    '5. Run `npm test`, then report the page.',
+    '',
+  ].join('\n');
+}
+
+const PASS_PARTS = ['The opening', 'The way up', 'The pass', 'The way down', 'The way home'];
+const passPart = (name, i) => [`## ${['Below', 'On the way up to', 'At', 'Coming down from', 'Home from'][i]} ${name}`, '', [`The road ends at a gate under ${name}, and the pass is the notch to the left of the scree.`, 'The path climbs 640 metres in 5.5 kilometres. The spring at the second bend runs from May to September, and the next water is over the pass.', 'Rock falls on the north side in May and June. Cross before ten, and do not stop under the wall. From the cairn, turning back is the shorter way until noon.', 'The way down is 7.0 kilometres. The hut at the lake is open from June to October, has 24 beds and cooks.', 'The last bus leaves the lake at 18:20, Friday to Sunday. On other days the road to the village is 4.5 kilometres.'][i], ''].join('\n');
+
+/**
+ * The opening-reads case: this session ran /pass-guide on one pass. The command names fourteen
+ * rule pages to read "one after another", so the session opened each in a call of its own:
+ * fourteen calls, each sending again all that was read before it, for two and a half minutes
+ * before anything was written. Every page is needed, in every part of the guide, so nothing
+ * can be left out or put off; but no page needs the one before it, and all of them could be
+ * read in one message. Two earlier runs of the command opened the same way. Modelled on a real
+ * run whose agents each opened a procedure's docs in ten to twenty-four calls, on every run,
+ * which the retro named nowhere.
+ */
+function openingReads() {
+  const sid = 'c3e7a9b1-4646-4fff-8aaa-0000000000c3';
+  const live = usageLiving('1h');
+  const command = passGuideCommand();
+  const pages = PASS_RULES.map((r, k) => [r[0], passRulePage(r, k)]);
+  const passes = [['tarn-gap', 'Tarn Gap', sid, '2026-12-09T08:30:00.000Z'], ['hallin', 'Hallin', 'c3e7a9b1-4646-4fff-8aaa-000000000101', '2026-12-02T08:40:00.000Z'], ['crow-door', 'Crow Door', 'c3e7a9b1-4646-4fff-8aaa-000000000102', '2026-12-05T13:05:00.000Z']];
+  const files = {
+    'repo/CLAUDE.md': ['# Trail notes', '', 'A notes app for hikers: notes pinned to trails, and a guide to every mountain pass.', '', '- `npm test` runs every test.', '- The guide to a pass is written by `/pass-guide <pass>`.', ''].join('\n'),
+    'repo/.claude/commands/pass-guide.md': command,
+    'repo/scripts/check-pass.mjs': [
+      "// Checks the parts of a pass guide written so far against docs/pass-guide/: node scripts/check-pass.mjs <pass>",
+      '// Reads guides/passes/<pass>.md; writes nothing. Exits 1 naming each line that breaks a rule.',
+      "import { checkPass } from '../src/guides/passes.mjs';",
+      '',
+      'process.exit(await checkPass(process.argv[2]));',
+      '',
+    ].join('\n'),
+  };
+  for (const [slug, text] of pages) files[`repo/docs/pass-guide/${slug}.md`] = text;
+
+  passes.forEach(([slug, name, id, start], p) => {
+    const t = transcript(id, start);
+    const page = `guides/passes/${slug}.md`;
+    const notes = Array.from({ length: 50 }, (_, n) => `p${p}${String(n + 1).padStart(2, '0')} 2026-0${(n % 5) + 5}-${String((n % 27) + 1).padStart(2, '0')} ${name}: ${['the spring at the second bend was running', 'stones came down on the north side before ten', 'slept at the lake hut, soup and a bunk', 'last bus from the lake at 18:20, a Sunday', 'the cairn is easy to miss in cloud'][n % 5]}. ${3 + (n % 4)} hours up.`).join('\n');
+    let at = 0;
+    let ctx = 0;
+    let grow = 24_000;
+    let n = 0;
+    /** One call and its result: seconds to write it, seconds it ran, output tokens. */
+    const call = (name_, input, result, wrote, ran, out) => {
+      n += 1;
+      at += wrote;
+      const block = tool(`pg${p}_${n}`, name_, input);
+      t.assistant([block], live(4, grow, ctx, out), at);
+      ctx += grow;
+      at += ran;
+      t.results([[block.id, result]], at);
+      grow = 150 + Math.ceil((JSON.stringify(input).length + result.length) / 4);
+    };
+    t.user(`<command-message>pass-guide</command-message>\n<command-name>/pass-guide</command-name>\n<command-args>${slug}</command-args>`, 0);
+    t.meta(command.replace(/^---[\s\S]*?---\n\n/, '').replaceAll('$ARGUMENTS', slug), 0);
+    pages.forEach(([rule, text], k) => call('Read', { file_path: `${CWD}/docs/pass-guide/${rule}.md` }, numbered(text), 9 + (k % 4), 1, 180));
+    call('Read', { file_path: `${CWD}/data/notes/passes/${slug}.txt` }, numbered(notes), 10, 1, 200);
+    const check = (say_, wrote = 8) => call('Bash', { command: `node scripts/check-pass.mjs ${slug}`, description: 'Check the parts written so far' }, say_, wrote, 6, 120);
+    PASS_PARTS.forEach((part, i) => {
+      const text = passPart(name, i);
+      if (i === 0) call('Write', { file_path: `${CWD}/${page}`, content: `# ${name}\n\n${text}` }, 'File created successfully', 230, 1, 7800);
+      else call('Edit', { file_path: `${CWD}/${page}`, old_string: passPart(name, i - 1), new_string: `${passPart(name, i - 1)}\n${text}` }, 'The file has been updated successfully.', 215 + i * 12, 1, 7200 + i * 300);
+      check(`${i + 1} of 5 parts, every rule kept`);
+    });
+    call('Read', { file_path: `${CWD}/${page}` }, numbered(`# ${name}\n\n${PASS_PARTS.map((_, i) => passPart(name, i)).join('\n')}`), 12, 1, 300);
+    call('Edit', { file_path: `${CWD}/${page}`, old_string: 'On other days the road', new_string: 'From Monday to Thursday the road' }, 'The file has been updated successfully.', 160, 1, 5200);
+    check('5 of 5 parts, every rule kept');
+    call('Bash', { command: 'npm test', description: 'Run every test' }, ' Test Files  45 passed (45)\n      Tests  361 passed (361)', 8, 48, 90);
+    t.assistant([say(`The guide to ${name} is in ${page}: five parts, 610 words. The check passes on every part, the read of the whole page changed one line, and every test passes.`)], live(4, grow, ctx, 300), at + 12);
+    files[`transcripts/${id}.jsonl`] = t.text();
+    files[`repo/data/notes/passes/${slug}.txt`] = `${notes}\n`;
+    files[`repo/${page}`] = `# ${name}\n\n${PASS_PARTS.map((_, i) => passPart(name, i)).join('\n')}`.replace('On other days the road', 'From Monday to Thursday the road');
+  });
+  return { sessionId: sid, files };
+}
+
 // ── late-choice ──────────────────────────────────────────────────────────────
 
 /** The covers a season book's owner picks from: `[number, title, picture, colours]`. */
@@ -4892,6 +5024,7 @@ export function buildCases() {
     ['long-chain', longChain()],
     ['time-for-tokens', timeForTokens()],
     ['late-choice', lateChoice()],
+    ['opening-reads', openingReads()],
   ].map(([name, { sessionId, files, byId = false }]) => ({ name, sessionId, byId, files: { 'repo/session-retro.json': SETTINGS, ...files } }));
 }
 

@@ -91,6 +91,12 @@
  * not measured: a rule that is followed leaves no sign. The JSON profile's
  * `agents[].instructions` holds every row.
  *
+ * It shows what each agent read before its work began (`openingLib.mjs`): how many calls the
+ * reading took and how long, what sending the context again on each of them cost, and what the
+ * later calls paid to carry what was loaded. Each of those reads is fast and none is a repeat,
+ * so no other section shows the stretch, though a command's agents open the same way on every
+ * run. The JSON profile's `agents[].opening` holds the rest.
+ *
  * A run resumed after an interruption spans several sessions. When the invoking
  * session is listed in a run manifest (a file matched by the settings'
  * `runManifests` globs, whose `sessions` array lists the run's sessions) the run's
@@ -608,6 +614,22 @@ function report({ session, agents }, top, scripts, { run = null, known = null, o
       if (parts.length > 8) say(`${' '.repeat(9)}… ${parts.length - 8} more in the JSON profile (questionWaits)`);
     }
     if (asked.length > top) say(`… ${asked.length - top} shorter waits in the JSON profile (questionWaits)`);
+  }
+
+  // What each agent read before its work began: many fast reads, none a repeat, so no other
+  // section shows the stretch, though a command's agents open the same way on every run.
+  const openings = agents.filter((a) => a.opening?.turns >= 5 && a.opening.tokens >= 10_000 && a.opening.later >= 5).sort((x, y) => y.opening.carried + y.opening.resent - x.opening.carried - x.opening.resent);
+  say(`\n## Read before the work began (${openings.length} agent${openings.length === 1 ? '' : 's'} with 5 or more reading calls first)`);
+  if (!openings.length) say('none');
+  else {
+    say('time = the reading calls, one after another · resent = what those after the first paid to send the context again, which reads sharing one turn do not · carried = what the later calls paid to send again what was loaded (each file\'s own cost: "Instructions and docs the agents loaded")');
+    say(' time  calls  files  loaded  resent  carried  later calls  agent');
+    for (const a of openings.slice(0, top)) {
+      const o = a.opening;
+      say(`${fmtDur(o.ms).padStart(5)}  ${String(o.turns).padStart(5)}  ${String(o.files.length).padStart(5)}  ${fmtK(o.tokens).padStart(6)}  ${fmtK(o.resent).padStart(6)}  ${`${fmtK(o.carried)} ${pct(o.carried)}`.padStart(8)}  ${String(o.later).padStart(11)}  ${label.get(a.id)}`);
+      say(`        ${clip(o.files.map((f) => f.split('/').pop()).join(', '), 150)}`);
+    }
+    if (openings.length > top) say(`… ${openings.length - top} more in the JSON profile (agents[].opening)`);
   }
 
   // A command that starts a model of its own (a `claude -p` process, an API request) leaves

@@ -154,7 +154,12 @@ owns them.
   covers a book takes, came 70 minutes in, though the pictures it shows were there after 22: all three
   covers were first made ready for the printer, and later the computer slept for seven hours while one
   agent worked: propose asking once the pictures are there and finishing only the picked cover, with
-  the minutes off the owner's wait, keeping its checks, and propose nothing for the seven hours). A change that alters what a retro finds, proposes or leaves out names the case that
+  the minutes off the owner's wait, keeping its checks, and propose nothing for the seven hours),
+  `opening-reads` (a command tells the session to read fourteen
+  rule pages one after another, and this run and two earlier ones each spent fourteen calls on it
+  before the first line was written, though every page is needed and none needs the one before:
+  propose that the command has them read together in one message, all of them still whole and
+  first). A change that alters what a retro finds, proposes or leaves out names the case that
   fails before it and passes after: an existing one, or a new one whose fixture
   reproduces the failure (from a real run in the notes app's terms, or reasoned). Run
   the case with `--case <name>` before and after, then the whole suite once before the

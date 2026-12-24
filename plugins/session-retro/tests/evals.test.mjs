@@ -307,6 +307,21 @@ describe('the eval cases', () => {
     expect(writes('p4writer')).toEqual(['copy/fell-days.md', 'copy/offline-first.md', 'copy/huts-and-water.md', 'copy/one-map.md']);
   });
 
+  test('opening-reads: the session read the fourteen rule pages a call at a time before it wrote anything, as the command says, on this run and on two earlier ones', () => {
+    const c = cases.find((x) => x.name === 'opening-reads');
+    const { work, report } = profileCase(c);
+    const rows = section(report, 'Read before the work began');
+    // The fourteen pages and the pass's notes, a call each.
+    expect(rows).toMatch(/^\s*3m\s+15\s+15\s+2\dk\s+4\dk\s+\S+ \d+%\s+\d+\s+main$/m);
+    expect(section(report, 'Sessions opened by the same command')).toMatch(/\/pass-guide: 3,/);
+    const command = readFileSync(join(work, '.claude', 'commands', 'pass-guide.md'), 'utf8');
+    expect(command).toContain('Read the rule pages, one after another, in this order, each whole:');
+    expect(command).toContain('Every rule holds for every part of the page');
+    // No page sends its reader to another, so none has to be read before the next is asked for.
+    for (const f of readdirSync(join(work, 'docs', 'pass-guide'))) expect(readFileSync(join(work, 'docs', 'pass-guide', f), 'utf8')).not.toMatch(/\.md\b/);
+    for (const [rel, text] of Object.entries(c.files).filter(([k]) => k.startsWith('transcripts/'))) expect(text.match(/docs\/pass-guide\/[\w-]+\.md"/g), rel).toHaveLength(14);
+  });
+
   test('time-for-tokens: one writer takes six guides in turn for most of the run; a writer for each would take the time of one and cost about a tenth more tokens', () => {
     const c = cases.find((x) => x.name === 'time-for-tokens');
     const { work, report } = profileCase(c);
