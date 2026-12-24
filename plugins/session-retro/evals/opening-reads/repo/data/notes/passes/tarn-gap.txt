@@ -1,0 +1,50 @@
+p001 2026-05-01 Tarn Gap: the spring at the second bend was running. 3 hours up.
+p002 2026-06-02 Tarn Gap: stones came down on the north side before ten. 4 hours up.
+p003 2026-07-03 Tarn Gap: slept at the lake hut, soup and a bunk. 5 hours up.
+p004 2026-08-04 Tarn Gap: last bus from the lake at 18:20, a Sunday. 6 hours up.
+p005 2026-09-05 Tarn Gap: the cairn is easy to miss in cloud. 3 hours up.
+p006 2026-05-06 Tarn Gap: the spring at the second bend was running. 4 hours up.
+p007 2026-06-07 Tarn Gap: stones came down on the north side before ten. 5 hours up.
+p008 2026-07-08 Tarn Gap: slept at the lake hut, soup and a bunk. 6 hours up.
+p009 2026-08-09 Tarn Gap: last bus from the lake at 18:20, a Sunday. 3 hours up.
+p010 2026-09-10 Tarn Gap: the cairn is easy to miss in cloud. 4 hours up.
+p011 2026-05-11 Tarn Gap: the spring at the second bend was running. 5 hours up.
+p012 2026-06-12 Tarn Gap: stones came down on the north side before ten. 6 hours up.
+p013 2026-07-13 Tarn Gap: slept at the lake hut, soup and a bunk. 3 hours up.
+p014 2026-08-14 Tarn Gap: last bus from the lake at 18:20, a Sunday. 4 hours up.
+p015 2026-09-15 Tarn Gap: the cairn is easy to miss in cloud. 5 hours up.
+p016 2026-05-16 Tarn Gap: the spring at the second bend was running. 6 hours up.
+p017 2026-06-17 Tarn Gap: stones came down on the north side before ten. 3 hours up.
+p018 2026-07-18 Tarn Gap: slept at the lake hut, soup and a bunk. 4 hours up.
+p019 2026-08-19 Tarn Gap: last bus from the lake at 18:20, a Sunday. 5 hours up.
+p020 2026-09-20 Tarn Gap: the cairn is easy to miss in cloud. 6 hours up.
+p021 2026-05-21 Tarn Gap: the spring at the second bend was running. 3 hours up.
+p022 2026-06-22 Tarn Gap: stones came down on the north side before ten. 4 hours up.
+p023 2026-07-23 Tarn Gap: slept at the lake hut, soup and a bunk. 5 hours up.
+p024 2026-08-24 Tarn Gap: last bus from the lake at 18:20, a Sunday. 6 hours up.
+p025 2026-09-25 Tarn Gap: the cairn is easy to miss in cloud. 3 hours up.
+p026 2026-05-26 Tarn Gap: the spring at the second bend was running. 4 hours up.
+p027 2026-06-27 Tarn Gap: stones came down on the north side before ten. 5 hours up.
+p028 2026-07-01 Tarn Gap: slept at the lake hut, soup and a bunk. 6 hours up.
+p029 2026-08-02 Tarn Gap: last bus from the lake at 18:20, a Sunday. 3 hours up.
+p030 2026-09-03 Tarn Gap: the cairn is easy to miss in cloud. 4 hours up.
+p031 2026-05-04 Tarn Gap: the spring at the second bend was running. 5 hours up.
+p032 2026-06-05 Tarn Gap: stones came down on the north side before ten. 6 hours up.
+p033 2026-07-06 Tarn Gap: slept at the lake hut, soup and a bunk. 3 hours up.
+p034 2026-08-07 Tarn Gap: last bus from the lake at 18:20, a Sunday. 4 hours up.
+p035 2026-09-08 Tarn Gap: the cairn is easy to miss in cloud. 5 hours up.
+p036 2026-05-09 Tarn Gap: the spring at the second bend was running. 6 hours up.
+p037 2026-06-10 Tarn Gap: stones came down on the north side before ten. 3 hours up.
+p038 2026-07-11 Tarn Gap: slept at the lake hut, soup and a bunk. 4 hours up.
+p039 2026-08-12 Tarn Gap: last bus from the lake at 18:20, a Sunday. 5 hours up.
+p040 2026-09-13 Tarn Gap: the cairn is easy to miss in cloud. 6 hours up.
+p041 2026-05-14 Tarn Gap: the spring at the second bend was running. 3 hours up.
+p042 2026-06-15 Tarn Gap: stones came down on the north side before ten. 4 hours up.
+p043 2026-07-16 Tarn Gap: slept at the lake hut, soup and a bunk. 5 hours up.
+p044 2026-08-17 Tarn Gap: last bus from the lake at 18:20, a Sunday. 6 hours up.
+p045 2026-09-18 Tarn Gap: the cairn is easy to miss in cloud. 3 hours up.
+p046 2026-05-19 Tarn Gap: the spring at the second bend was running. 4 hours up.
+p047 2026-06-20 Tarn Gap: stones came down on the north side before ten. 5 hours up.
+p048 2026-07-21 Tarn Gap: slept at the lake hut, soup and a bunk. 6 hours up.
+p049 2026-08-22 Tarn Gap: last bus from the lake at 18:20, a Sunday. 3 hours up.
+p050 2026-09-23 Tarn Gap: the cairn is easy to miss in cloud. 4 hours up.

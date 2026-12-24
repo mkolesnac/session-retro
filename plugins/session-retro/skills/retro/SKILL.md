@@ -297,6 +297,7 @@ found.
 |---|---|---|
 | The same URL, search or source-script call in several agents, or sibling briefs whose *task* paragraphs overlap (not just shared boilerplate) | The orchestrating command split work by document or section, but the facts underneath (a provision, a reference page) cut across that split, so each agent verified them again | Split by fact, not by document. Or add one verification stage whose output, a verified-facts file in the run's scratchpad, later stages read instead of re-fetching |
 | A large file read by most agents (the command itself, a whole reference document) | Every brief says "read X" when the agent needs one section of it | The brief passes the section (line range, or an extract the orchestrator writes once). Or the file is split so a stage loads only its part |
+| A row in "Read before the work began" with 8 or more reading calls, where a text of the harness orders the reading (a command, a skill, a doc or brief either hands the agent) | The text names its docs one by one, or "one after another", or names a file too large for one read, so the agent opens them a call at a time. Each call waits for the model and sends again all that was read before it, on every run | First ask of each file whether the agent needs it at all, and by which step (the question below the table: `carried` is what it cost to keep). For what it must read first, change that text so that it is read together: the files in one list, with the line ranges of a file too large for one read, and the words "read these in one message". Every file is still read, whole where the text said whole, before the work that rests on it. The saving is `resent` and most of the row's `time` on every run: give both for one run, and count the runs in "Sessions opened by the same command". Where no text orders the reading (the agent looked for what it needed, each read led to by the one before), it is the agent's pace: nothing to say |
 | One external source reached through many WebFetch / curl / pdftotext / ad-hoc parsing calls, or a source script run with hand-tuned flags over and over | No tool answers the question directly, so agents rebuild the lookup each time | A script among the project's source tools (Harness → **Source tools**), modelled on the ones there: the source's facts in the header, a cache, retries that never turn a failure into "nothing found", exit codes that tell found, not found and inconclusive apart, a pure lib with a test. Then the command or skill that should call it |
 | A row in "Failed on a name that does not exist, named in a text the session was given" | The text names a command or script by a name it no longer has (renamed, moved), so every session that follows it fails once and finds the name again: the text's cost, not the session's slip | Correct the name in that text, cited with the earlier sessions' count. A text in an installed plugin: "A cause in an installed plugin" (Step 3) says where the fix goes |
 | A broken name with `certain` true in `session-retro lint`, whether or not any session failed on it | The text names a file, script, import, hook or command that the project renamed or deleted, or a package script its package file does not have, so the next session that follows the line fails on it | Correct the name in that text: to the new name the lint gives, or to the one the project uses now, read in the file the lint names (the closest scripts it lists are candidates, not answers). The lint's evidence is the history or the file itself, so no failed call is needed, and the saving is every session that follows the line. A name with `certain` false is not a finding: a run may write that file. The standing load is sizes, not a finding |
@@ -503,7 +504,8 @@ A change in a command that runs again is judged over its usual run, not only thi
 
 **Minutes count from five up.** A change that takes less than that off a run is worth nothing
 for its time, whatever share it is: a large share of a short run is still a short wait. Judge
-it by its tokens alone.
+it by its tokens alone. The one exception is the opening reading a command's text orders: it is the same wait
+on every run and costs nothing to remove, so its minutes count summed over the command's runs.
 
 ### Cost proposals: the quality guard
 
@@ -552,7 +554,8 @@ itself. So is the pace at which an agent works through it: two reads or edits th
 shared a turn, a test run before the full one, a call that could have been joined to the next.
 Those are not avoidable cost, and a line that tells the next session to batch its calls is not
 a proposal. Leave them out of the reply altogether, also as an aside. (Hundreds of calls that one script
-would replace are the table's row, not this.) A large audit is expensive because it is large. A cost driver earns a
+would replace are the table's row, not this. So is a row of "Read before the work began" that a
+text of the harness orders: that is the text's cost, on every run, not the agent's pace.) A large audit is expensive because it is large. A cost driver earns a
 proposal only when the profile shows avoidable work: a repeat whose reason you
 read, a refusal, a re-spawn, a load the agent did not need, a script kind
 that earlier sessions also wrote by hand, a text naming what the project no longer has
@@ -564,8 +567,9 @@ observed whose cause you would first measure is not), or
 that is worth under ~2 % and would not recur in the next run
 of the same command, goes on the skip list, not the recommended one. A script
 kind that the cross-session section shows in earlier sessions *has* recurred,
-and so has a row of "The same outside input fetched again", so judge either by
-its saving summed over those sessions, not by its share of this one.
+so has a row of "The same outside input fetched again", and so does the opening reading a
+command orders, so judge each by its saving summed over those sessions, not by its share of
+this one.
 
 ### Prevention proposals
 

@@ -101,6 +101,12 @@ A slow tool costs minutes and almost no tokens, so the token ranking never shows
 
 The run time is the wall time without the time in which nothing ran and the session waited on the user. A run is as long as the chain of work it waited on: an agent, then the agent that started once that one ended, and so on, at every level. An agent that ran beside the chain did not make the run longer, and an agent that only starts others and waits is as long as its own chain. So a change makes the run shorter only when it shortens something on the chain, and only until what ran beside it becomes the longest.
 
+## Reading before the work
+
+An agent that opens by reading its docs pays for them twice over. **How it reads them** is time: each reading call waits for the model, several seconds whatever the size of the file, and sends again everything read before it. Twenty files in twenty calls take over a minute and a half, and the last call sends the other nineteen; the same twenty asked for in one message take about as long as one call, and nothing is sent twice. **What it reads** is tokens: everything loaded is sent again on every later call, at the read price, and written again after a wait longer than the cache lives. It hardly slows the calls themselves: what a call takes follows what the model writes.
+
+So the two have two remedies. Reads that a text orders one by one are asked for together. A doc that only a later step uses is opened by that step, or by a fresh agent that does it. The profile's `resent` and `carried` are the two costs.
+
 ## Trading tokens for time
 
 Work split among agents that run at the same time takes as long as its longest piece, plus any step that joins the pieces. The tokens go one of three ways:
@@ -109,7 +115,7 @@ Work split among agents that run at the same time takes as long as its longest p
 - **Fewer**, where one agent carried a growing context through every unit ("Sizing long agent runs" has the sum).
 - **More**, where each new agent loads a large starting context for a short unit: about (agents − 1) × the starting context × 1.25, less what the one agent carried from unit to unit.
 
-The two are then compared as shares: the minutes of the run time, the tokens of the session's cost. Three more agents that each load 40k tokens add about 150k. In a session of 3M that is 5 %: if they take a run of 90 minutes down to 70, which is 22 %, the change saves far more than it spends. The same 150k for one minute is a loss: under five minutes off a run, time counts for nothing, whatever share of a short run it is.
+The two are then compared as shares: the minutes of the run time, the tokens of the session's cost. Three more agents that each load 40k tokens add about 150k. In a session of 3M that is 5 %: if they take a run of 90 minutes down to 70, which is 22 %, the change saves far more than it spends. The same 150k for one minute is a loss: under five minutes off a run, time counts for nothing, whatever share of a short run it is. The opening reading a command orders is the exception ("Reading before the work").
 
 ## A repeat is not waste until its reason is read
 
