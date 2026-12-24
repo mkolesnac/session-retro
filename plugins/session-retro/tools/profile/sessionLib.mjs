@@ -26,7 +26,7 @@
 
 import { isAbsolute, join } from 'node:path';
 
-import { numberedLines, plainLines, printedMarkdown, unbundled } from './loadsLib.mjs';
+import { filesIn, numberedLine, printedMarkdown } from './loadsLib.mjs';
 import { calledName, committedScriptOf, errorNamesCall, isMissingName, programsIn } from './scriptHistoryLib.mjs';
 
 /**
@@ -238,10 +238,10 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
   const givenTexts = []; // { source, text }: the instruction files, skills' and slash commands' texts
   let cwd = null; // the working folder of the first line that names one
   let finalText = null; // the last text the model wrote: a subagent's report
-  const loads = []; // with `loads`: each instruction text and markdown file, `{ path, how, pairs, turn, until }`
-  const load = (path, how, pairs) => {
+  const loads = []; // with `loads`: each instruction text and markdown file, `{ path, how, chars, turn, until }`
+  const load = (path, how, text, lineOf) => {
     if (!withLoads) return;
-    for (const p of unbundled(path, pairs)) loads.push({ path: isAbsolute(p.path) || !p.bundle || !cwd ? p.path : join(cwd, p.path), how: p.bundle ? 'bundle' : how, pairs: p.pairs, turn: turnLog.length, until: null });
+    for (const p of filesIn(path, text, lineOf)) loads.push({ path: isAbsolute(p.path) || !p.bundle || !cwd ? p.path : join(cwd, p.path), how: p.bundle ? 'bundle' : how, chars: p.chars, turn: turnLog.length, until: null });
   };
   let followUp = null; // the prompt typed after the first whose model calls are being counted, and its calls
 
@@ -275,7 +275,7 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
     for (const f of attachedInstructions(o)) {
       instructionFiles.set(f.path, { path: f.path, kind: f.kind, chars: f.text.length });
       if (f.text) givenTexts.push({ source: f.path, text: f.text });
-      if (f.text) load(f.path, f.later ? 'attached later' : 'attached', plainLines(f.text));
+      if (f.text) load(f.path, f.later ? 'attached later' : 'attached', f.text);
     }
     if (o.type === 'attachment' && o.attachment?.type === 'hook_blocking_error') {
       hookBlocks++;
@@ -340,8 +340,8 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
         const dir = /^Base directory for this skill: (\S+)/.exec(text)?.[1];
         if (text) givenTexts.push({ source: dir ? `skill at ${dir}` : "a slash command's text", text });
         // A meta line may also be a message or a notice: only a text with a heading is a command's.
-        if (dir) load(`${dir}/SKILL.md`, 'skill', plainLines(text));
-        else if (withLoads && commands.length && /^#\s/m.test(text)) load(`/${commands.at(-1).name.replace(/^\//, '')} (the command's text)`, 'command', plainLines(text));
+        if (dir) load(`${dir}/SKILL.md`, 'skill', text);
+        else if (withLoads && commands.length && /^#\s/m.test(text)) load(`/${commands.at(-1).name.replace(/^\//, '')} (the command's text)`, 'command', text);
       }
       if (!o.isMeta) {
         const text = promptText(content);
@@ -385,10 +385,10 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
           if (words) answers.push({ ts: Number.isFinite(ts) ? ts : null, words: words.slice(0, 2000), waitMs: call.startedAt !== null && Number.isFinite(ts) ? Math.max(ts - call.startedAt, 0) : null });
         }
         if (withLoads && !call.isError) {
-          if (call.name === 'Read' && /\.md$/.test(call.input?.file_path ?? '')) load(call.input.file_path, 'read', numberedLines(resultText(block.content)));
+          if (call.name === 'Read' && /\.md$/.test(call.input?.file_path ?? '')) load(call.input.file_path, 'read', resultText(block.content), numberedLine);
           if (call.name === 'Bash' && /\.md\b/.test(call.input?.command ?? '')) {
             const files = printedMarkdown(call.input.command, resultText(block.content), o.cwd ?? cwd);
-            for (const f of files ?? []) load(f.path, 'read', f.pairs);
+            for (const f of files ?? []) load(f.path, 'read', f.text);
           }
         }
         if (call.name === 'Bash') {

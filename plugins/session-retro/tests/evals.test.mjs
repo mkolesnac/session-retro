@@ -178,6 +178,7 @@ describe('the eval cases', () => {
     expect(report).toMatch(/main 5\d% · subagents 26 /);
     expect(report).toMatch(/main thread: 81 turns · mean context 189k · max 243k/);
     expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
+    expect(section(report, 'Instructions and docs the agents loaded')).toMatch(/^.*\(6 files, 1\.8M, 45% of cost\)[\s\S]*read\s+docs\/guide\/chapters\.md\n\s+main 487k, /);
     expect(section(report, 'Messages typed after the first')).toBeNull();
     expect(section(report, 'What the user said')).toMatch(/\(2\)\n\+\s*19m\s+answer: Water and tarns \(Recommended\)\n\+\s*50m\s+answer: Go on \(Recommended\)\n/);
     expect(readFileSync(join(work, '.claude', 'commands', 'season-guide.md'), 'utf8')).toContain('so the orchestrator knows each stage before it starts');
