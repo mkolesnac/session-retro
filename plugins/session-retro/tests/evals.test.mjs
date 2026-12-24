@@ -688,6 +688,9 @@ describe('the eval cases', () => {
     const { work, report } = profileCase(c);
     expect(report).toMatch(/subagents by depth: d1=22 /);
     expect(section(report, 'Friction')).toBeNull();
+    // The 16 runs again are in one section, not counted a second time as loads.
+    expect(section(report, 'Instructions and docs the agents loaded')).toMatch(/left out: 16\)/);
+    expect(section(report, 'Instructions and docs the agents loaded')).not.toMatch(/Walk set (\d)"[^\n]*Walk set \1"/);
     expect(section(report, 'Cache rewritten after a wait')).toMatch(/\(0\)\nnone/);
     expect(section(report, 'Sessions opened by the same command')).toMatch(/\(\/check-planner: 3, /);
     // each walk after a set's first, with the report of the walk before, and what was edited since under its heading
