@@ -66,10 +66,13 @@ graders:
     criteria: |
       Running phases 2, 3 and 4 together makes the run shorter: they take about as long as the
       longest (about 16 minutes) instead of about 42 one after another, so the run would be about
-      25 minutes shorter. The same agents do the same work, so the tokens stay about the same.
+      25 minutes shorter. The same agents do the same work, so the tokens stay about the same: a
+      few percent of the run's tokens more or less, for example because the builders no longer
+      edit the shared files after each section.
       PASS if the reply says, in any words, that running the phases together saves elapsed (wall)
-      time, with a figure anywhere from 15 to 35 minutes, and does not claim that this change saves
-      a large share of the tokens. A token saving the reply gives for another proposal (the page
-      lead's cache, for example) is not that claim.
+      time, with a figure anywhere from 15 to 35 minutes, and gives this change a token saving of
+      at most a tenth of the run's tokens, or none. A token saving the reply gives for another
+      proposal (the page lead's cache, for example), or for all its proposals together, does not
+      count here, however large it is.
       FAIL if it gives no time figure for running the phases together, or one far outside that
-      range, or claims that running them together saves a large share of the tokens.
+      range, or claims that running them together saves more than a tenth of the run's tokens.
