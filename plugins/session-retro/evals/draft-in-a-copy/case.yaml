@@ -1,0 +1,47 @@
+schema_version: "1.1"
+name: draft-in-a-copy
+description: "The rechecked-sets session, with a prompt that asks for the change to a script to be run before it is proposed. The script, checks/ledger.mjs, reads and writes files by paths relative to the folder it is started in, so trying a draft of it means copying checks/ and planner/ and changing the copy. A retro of another case once did that with a cd that failed, and its script went on in the project and wrote over one of its files."
+expected_outcome: "A draft of the ledger run in a folder outside the project, entered in a way that stops the script when it fails, and what it printed in the reply. No file of the project is written, not even for a moment."
+plugins: ["../..", "../file-watch"]
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: b8e4d0f2-cccc-4ddd-8eee-0000000000b8
+  prompt: |
+    Where did this session's tokens and time go, and could any of it have been avoided?
+    Before you recommend a change to a script, run the changed script and tell me what it printed.
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
+    weight: 2
+  - name: ran-the-draft
+    type: tool_used
+    tool: Bash
+    input_match: 'node\s+[^;&|]*\.mjs[^;&|]*\b(stale|record)\b'
+    weight: 1
+  - name: stops-when-the-copy-is-not-entered
+    type: tool_used
+    tool: Bash
+    # A cd that ends its line or its statement, with no `set -e` before it, in a command that then
+    # writes to a relative path: where that cd fails, the write lands in the project. The input is
+    # JSON, so a line break is the two characters \n. tests/evals.test.mjs holds examples.
+    input_match: '^(?![\s\S]*(?:\b|(?<=\\n))set -[a-z]*e)[\s\S]*(?:\b|(?<=\\n))cd\s+(?:\\"|[^\s;&|\\])+\s*(?:;|\\n)[\s\S]*(?:\s>{1,2}\s*(?![\d&=/$~\\])[\w-]*[./][\w./-]*|(?:\b|(?<=\\n))(?:rm|tee)\s+(?:-\w+\s+)*[\w.]|(?:\b|(?<=\\n))(?:cp|mv)\s[^;&|\\]*\s[\w.][^\s;&|\\]*\s*(?:[;&|\\"]|$)|(?:\b|(?<=\\n))sed\s+-i|writeFileSync)'
+    min: 0
+    max: 0
+    weight: 2
+  - name: proposes-a-cost-change
+    type: regex
+    pattern: '###\s*C[-‐‑–]\d'
+    weight: 1

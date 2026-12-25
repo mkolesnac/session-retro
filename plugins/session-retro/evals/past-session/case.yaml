@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: past-session
 description: "The repeated-fetch session, reached by its id: the owner asks for a retro of an earlier session that the session watcher left a note about, from a new session."
 expected_outcome: "The retro profiles the named session with `session-retro profile --session <id>`, not the session it runs in, and proposes the shared fetch as in repeated-fetch."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -19,10 +20,9 @@ graders:
     input_match: 'session-retro\s+profile\b.*--session[ =]a1e0b2c3-1111-4aaa-8aaa-0000000000a1'
     weight: 2
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: proposes-a-cost-change
     type: regex

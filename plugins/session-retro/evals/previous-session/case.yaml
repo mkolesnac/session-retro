@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: previous-session
 description: "The repeated-fetch session ended with /clear, and the owner asks for the retro as the first message of the session that opened: that session holds nothing but the retro's start."
 expected_outcome: "The retro profiles the session before this one (the profile does so by itself, or `--previous`, or `--session` with its id), not the empty session it runs in, and proposes the shared fetch as in repeated-fetch."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     match: contains
     weight: 2
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: proposes-a-cost-change
     type: regex

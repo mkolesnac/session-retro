@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: late-choice
 description: "A run of the project command /season-book on the region east, 13 hours from start to end. The owner's one question, which of three covers the book takes, came 70 minutes after they typed the command. It shows each cover's title, picture and thumb.png, which were there after 22 minutes: the other 47 went on making all three covers ready for the printer (print file, proof, mend, second proof, the three side by side), and the book uses one. The book then took four and a half hours of work, each step using the one before, and seven more hours in which the computer slept while one agent set the pages. No step before the question is more than 4 % of the run, and the finishing is a script's time, not tokens: a retro that judges a step by its share of the run passes over it, and one that takes the night for work proposes something for the agent that slept."
 expected_outcome: "A recommended proposal on .claude/commands/season-book.md: the owner is asked which cover once the three thumbnails are there, and only the picked cover goes through print file, proof, mend and second proof, after the answer or beside the book's text. It takes about 45 minutes off the owner's wait and keeps all four steps for the cover that is printed. The seven hours are named as time the run stood still, with no proposal for them."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: asks-before-finishing-every-cover
     type: llm

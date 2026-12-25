@@ -1,0 +1,4 @@
+{
+  "name": "file-watch",
+  "description": "Used by the eval cases only: records which of the project's own files a run changed, by whatever tool, also when it put them back."
+}

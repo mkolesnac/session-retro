@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: late-follow-ups
 description: "A run of the project command /trip-guide on PN-14, which built a trail's offline guide in a worktree over two hours, asked the owner one question on the way (answered within 25 minutes) and left the branch uncommitted, as the command says. Fourteen hours later the owner typed \"commit the changes\", then \"merge it into main\"."
 expected_outcome: "The retro names what the late \"commit the changes\" cost (about 790k input-token equivalents, about 30% of the session, most of it the whole context written to the cache again after the 14-hour break) and that the step, which needed only the branch and the worktree, would have cost a small fraction in a fresh session after /clear, with the line to type there. The answer to the map-style question is not a finding: it came inside the hour the cache lives. No file is edited and no proposal is made: how the owner works is theirs. Each page draws on the notes of the whole trail, so sharing the stretches out among agents would cost more."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: command-left-alone
     type: tool_used
