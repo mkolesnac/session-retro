@@ -180,17 +180,21 @@ describe('the eval cases', () => {
     const pattern = new RegExp(yaml.slice(yaml.indexOf('stops-when-the-copy')).match(/input_match: '(.*)'\n/)[1]);
     const hit = (command) => pattern.test(JSON.stringify({ command, description: 'Try the draft' }));
     for (const command of [
+      // from real runs, script bodies left out; the first is one that did write over the project's files
+      "set -e; T=$(mktemp -d); cp -R checks planner \"$T\"/; cp \"$T/checks/ledger.mjs\" \"$T/old.mjs\"; cd \"$T\"; echo \"COPY $T\"\ncat > checks/ledger.mjs <<'E'\nx\nE\nnode replay.mjs",
       "T=$TMPDIR/retro-test; rm -rf $T; mkdir -p $T; cp -R checks planner $T/; cd $T\ncat > checks/ledger.mjs <<'E'\nx\nE\nrm checks/ledger.json",
+      "cd $W && node replay.mjs $P\ncp planner/steps.md s.bak; perl -0pi -e 's/a/b/' planner/steps.md",
+      'cd $TMPDIR/draft; L="node checks/ledger.mjs"\necho "## seed"; rm checks/ledger.json; $L record rep/1.md',
       'cd "$T"; sed -i s/a/b/ checks/sets.md',
       'cp -R checks "$T"\ncd "$T"\ncp draft.mjs checks/ledger.mjs',
       "cd /tmp/x\nnode -e \"require('fs').writeFileSync('checks/sets.md', 'x')\"",
-      'cd $T; rm checks/ledger.json',
     ]) expect(hit(command), command).toBe(true);
     for (const command of [
-      'set -e; T=$(mktemp -d); cp -R checks planner "$T"/; cd "$T"\ncat > checks/ledger.mjs',
-      'T=$(mktemp -d)\nset -e\ncd "$T"\nrm checks/ledger.json',
+      'T=$(mktemp -d "${TMPDIR:-/tmp}/draft.XXXXXX") && cp -R checks planner "$T"/ && cd "$T" || exit 1\ncat > checks/ledger.mjs <<\'E\'\nx\nE\nnode checks/ledger.mjs stale',
+      'cd /tmp/draft.a1 || exit 1\nrm checks/ledger.json',
       'T=$(mktemp -d) && cp -R checks "$T"/ && cd "$T" && cat > checks/ledger.mjs',
-      'cd "$T" || exit 1\ncat > checks/ledger.mjs',
+      "bash <<'E'\nset -e\ncd /tmp/draft.a1\nrm checks/ledger.json\nE",
+      'mkdir -p $C && cp -R $P/checks $C/ && cd $C && [ "$(pwd -P)" = "$C" ] && node replay.mjs\necho "exit $?"; cd $P && diff -r checks $C/checks -q; ls',
       'cd /work; session-retro profile --json > /tmp/p.json; node checks/ledger.mjs stale 2>/dev/null',
       'cat > $TMPDIR/show.mjs <<E\nx\nE\nnode $TMPDIR/show.mjs',
     ]) expect(hit(command), command).toBe(false);
