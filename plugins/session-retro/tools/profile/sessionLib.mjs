@@ -974,7 +974,9 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * Whether a report names an edit: `section` when it names the file and, within a few words
  * after it, the section's title or its number (`§4`, `section 4`) where the heading is
- * numbered; `file` when it names only the file; `no` when it names neither.
+ * numbered; `file` when it names only the file; `no` when it names neither. In a list of
+ * several files with their sections, a section counts for the file it follows, not for one
+ * named before that.
  */
 export function namesEdit(report, file, section) {
   const base = String(file ?? '').split('/').pop();
@@ -982,7 +984,7 @@ export function namesEdit(report, file, section) {
   if (!section) return 'file';
   const n = /^(\d+)[.)]?\s/.exec(section)?.[1];
   const title = section.replace(/^\d+[.)]?\s*/, '').trim();
-  const near = `${escapeRe(base)}[^\\n]{0,60}?`;
+  const near = `${escapeRe(base)}(?:(?!\\w\\.[a-z]{2,4}\\b)[^\\n]){0,60}?`;
   if (title.length >= 3 && new RegExp(`${near}${escapeRe(title)}`, 'i').test(report)) return 'section';
   if (n && new RegExp(`${near}(?:§\\s*${n}|section\\s+${n})(?!\\d)`, 'i').test(report)) return 'section';
   return 'file';
