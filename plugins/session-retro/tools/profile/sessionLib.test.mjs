@@ -718,6 +718,10 @@ describe('checks run again', () => {
     expect(namesEdit('- R1.1: glacier.md §2', '/t/planner/glacier.md', '4. Seasons')).toBe('file');
     expect(namesEdit('- R1.1: glacier.md §24', '/t/planner/glacier.md', '2. Hazards')).toBe('file');
     expect(namesEdit('- R1.1: glacier.md §2', '/t/planner/steps.md', '2. Weather')).toBe('no');
+    // a list of files, each with its sections: §3 is the coast's
+    expect(namesEdit('- R4.1: canyon.md §1 §2, coast.md §3', '/t/planner/canyon.md', '3. Camps')).toBe('file');
+    expect(namesEdit('- R4.1: canyon.md §1 §2, coast.md §3', '/t/planner/canyon.md', '2. Hazards')).toBe('section');
+    expect(namesEdit('- R4.1: canyon.md §1 §2, coast.md §3', '/t/planner/coast.md', '3. Camps')).toBe('section');
     expect(namesEdit(null, '/t/planner/steps.md', null)).toBe('no');
     expect(namesEdit('see steps.md', '/t/planner/steps.md', null)).toBe('file');
   });
