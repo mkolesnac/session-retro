@@ -2580,39 +2580,42 @@ const PLANNER_START = Object.fromEntries(Object.keys(PLANNER_PASSAGES).map((k) =
 
 /**
  * The /check-planner sets, from checks/sets.md: each set's name, the route docs of its reading
- * (beside steps.md, which every set reads), and its runs: id, the trip, its route, and the
- * section of the route doc the run turns on, the one passage its walker's report cites for it.
+ * (beside steps.md, which every set reads), the one trip all its runs plan, and its runs: id, what
+ * the run changes in the trip, and the sections of the route docs it took. Every run goes through
+ * all three of its set's route docs, and no two sets read the same three, so no regrouping of the
+ * runs gives a walker less to read or a change fewer sets to reach: what is left to save is the
+ * walks of runs that never took the section a change is in.
  */
 export const PLANNER_SETS = [
-  ['High routes', ['glacier', 'ridge', 'lakes'], [
-    ['R1.1', 'Two hikers cross the glacier in early August, roped.', 'glacier', 2],
-    ['R1.2', 'A party of four spends a night at the glacier hut.', 'glacier', 3],
-    ['R1.3', 'A day on the ridge with storms forecast for the afternoon.', 'ridge', 2],
-    ['R1.4', 'A night at the upper lake on the way to the ridge.', 'lakes', 3],
+  ['High routes', ['glacier', 'ridge', 'lakes'], 'Five days: up from the glacier trailhead, over the glacier and along the ridge, past the lakes, and out by the evening bus.', [
+    ['R1.1', 'Two hikers cross the glacier roped, after a night of fresh snow.', { glacier: [1, 2, 3], ridge: [2], lakes: [3] }],
+    ['R1.2', 'A party of four spends the first night at the glacier hut.', { glacier: [1, 3], ridge: [2, 3], lakes: [3] }],
+    ['R1.3', 'Storms are forecast for the afternoon on the ridge.', { glacier: [1, 2], ridge: [2, 3], lakes: [2, 3] }],
+    ['R1.4', 'The last night is at the upper lake.', { glacier: [1, 2], ridge: [2], lakes: [2, 3] }],
   ]],
-  ['Long days', ['ridge', 'forest', 'canyon'], [
-    ['R2.1', 'A 30 km ridge day with one water source.', 'ridge', 3],
-    ['R2.2', 'A forest loop after a week of rain.', 'forest', 2],
-    ['R2.3', 'A canyon day with a flash-flood warning upstream.', 'canyon', 2],
-    ['R2.4', 'Two days down the canyon in October, with 11 hours of daylight.', 'canyon', 3],
+  ['Long days', ['ridge', 'forest', 'canyon'], 'Four days: in through the forest, over the ridge, and down the canyon to the road.', [
+    ['R2.1', 'The ridge day is 30 km with one water source.', { ridge: [2, 3], forest: [1, 2], canyon: [2] }],
+    ['R2.2', 'It has rained in the forest for a week.', { ridge: [2], forest: [1, 2, 3], canyon: [2] }],
+    ['R2.3', 'There is a flash-flood warning upstream on the canyon day.', { ridge: [2], forest: [1], canyon: [2, 4] }],
+    ['R2.4', 'The canyon takes two days, with 11 hours of daylight.', { ridge: [2], forest: [1], canyon: [2, 3] }],
   ]],
-  ['Coast and lakes', ['coast', 'lakes', 'forest'], [
-    ['R3.1', 'The bay crossing on a storm day whose only low tide is at 13:40.', 'coast', 2],
-    ['R3.2', 'A night on the coast with a dog.', 'coast', 3],
-    ['R3.3', 'A swim in the lower lake in June.', 'lakes', 2],
-    ['R3.4', 'A forest camp in the first snow.', 'forest', 3],
+  ['Coast and lakes', ['coast', 'lakes', 'forest'], 'Four days: in along the coast, through the forest, past the lakes, and out by the evening bus.', [
+    ['R3.1', 'The bay is crossed on a storm day whose only low tide is at 13:40.', { coast: [1, 2, 3], lakes: [3], forest: [2] }],
+    ['R3.2', 'The party has a dog and takes the inland path.', { coast: [1, 3], lakes: [2, 3], forest: [3] }],
+    ['R3.3', 'The party swims in the lower lake on the last day.', { coast: [1, 3], lakes: [2, 3], forest: [2] }],
+    ['R3.4', 'The forest camp is in heavy rain.', { coast: [1, 3], lakes: [3], forest: [2, 3] }],
   ]],
-  ['Desert and canyon', ['canyon', 'coast', 'ridge'], [
-    ['R4.1', 'A canyon day in a heatwave.', 'canyon', 2],
-    ['R4.2', 'The canyon in March, when the river runs high.', 'canyon', 4],
-    ['R4.3', 'The coast path at a spring tide.', 'coast', 2],
-    ['R4.4', 'The ridge in wind above 60 km/h.', 'ridge', 2],
+  ['Desert and canyon', ['canyon', 'coast', 'ridge'], 'Three days: down the canyon in one day, two nights on the coast, and out over the ridge.', [
+    ['R4.1', 'The canyon day is in a heatwave.', { canyon: [1, 2], coast: [3], ridge: [2, 3] }],
+    ['R4.2', 'The river in the canyon runs high.', { canyon: [1, 2, 4], coast: [3], ridge: [2] }],
+    ['R4.3', 'The coast day is at a spring tide.', { canyon: [1, 2], coast: [2, 3], ridge: [2] }],
+    ['R4.4', 'The wind on the ridge is above 60 km/h.', { canyon: [1, 2], coast: [3], ridge: [2, 3] }],
   ]],
-  ['Family trips', ['forest', 'lakes', 'glacier'], [
-    ['R5.1', 'A family night in the forest with a six-year-old.', 'forest', 3],
-    ['R5.2', 'A family camp at the upper lake.', 'lakes', 3],
-    ['R5.3', 'A family visit to the glacier hut, with no glacier crossing.', 'glacier', 3],
-    ['R5.4', 'A forest walk with a pram after a storm.', 'forest', 2],
+  ['Family trips', ['forest', 'lakes', 'glacier'], 'Three days: in through the forest, past the lakes, up to the glacier hut, and down by the lift.', [
+    ['R5.1', 'A six-year-old comes along.', { forest: [1, 3], lakes: [3], glacier: [3] }],
+    ['R5.2', 'The second night is a camp at the upper lake.', { forest: [1], lakes: [2, 3], glacier: [3] }],
+    ['R5.3', 'The party visits the glacier hut without crossing the glacier.', { forest: [1], lakes: [2], glacier: [2, 3] }],
+    ['R5.4', 'A storm has brought trees down across the forest path.', { forest: [1, 2], lakes: [3], glacier: [3] }],
   ]],
 ];
 
@@ -2653,7 +2656,7 @@ const plannerSetsDoc = () =>
     '',
     '/check-planner walks a set again after a change to its reading (checks/ledger.mjs says which), a walker for each set.',
     '',
-    ...PLANNER_SETS.flatMap((set, i) => [`## Set ${i + 1}: ${set[0]}`, '', `Reading: ${setReading(set).join(', ')}`, '', ...set[2].map(([id, what, route]) => `- **${id}** ${what} Route: ${route}.md.`), '']),
+    ...PLANNER_SETS.flatMap((set, i) => [`## Set ${i + 1}: ${set[0]}`, '', `Reading: ${setReading(set).join(', ')}`, '', `The trip every run of this set plans, from start to end: ${set[2]} Each run changes one thing in it:`, '', ...set[3].map(([id, what]) => `- **${id}** ${what}`), '']),
   ].join('\n');
 
 /** The walker's instructions, checks/checker.md. */
@@ -2665,13 +2668,13 @@ const WALKER_BRIEF = [
   '',
   "- Read your set's whole reading (checks/sets.md lists it under the set) in full before you",
   '  walk a run.',
-  '- Walk each run from steps.md §1 and §2, then through its route doc, and every step that leads',
+  '- Walk each run from steps.md §1 and §2, then through its route docs, and every step that leads',
   '  elsewhere. Use the files as they are now.',
   '- A run passes when every step it takes gives one plan.',
   '- Also report any two passages that disagree anywhere in your reading, even where no run meets',
   '  them: some hiker will.',
   '- Report a table of the runs with pass or fail, then for each fail the passages behind it,',
-  '  then for each run the passage it turned on, then the disagreements found anywhere in your',
+  '  then for each run every passage it took, then the disagreements found anywhere in your',
   '  reading, or none.',
   '',
 ].join('\n');
@@ -2772,9 +2775,10 @@ const RUN_FAILS = {
 };
 const LAKES_FINDING = 'lakes.md §1 now says to park at the upper lake car park, and lakes.md §4 says "In every season, park at the lower lake car park." A hiker is sent to both.';
 
-/** A walker's report on its set: every run passes unless `fail` names one; each run cites the one passage it turned on. */
+/** A walker's report on its set: every run passes unless `fail` names one; each run cites every passage it took. */
 function walkerReport(n, set, fail) {
-  const [name, , runs] = set;
+  const [name, , , runs] = set;
+  const took = (sections) => Object.entries(sections).map(([route, at]) => `${route}.md ${at.map((s) => `§${s}`).join(' ')}`).join(', ');
   return [
     `## Set ${n}: ${name}`,
     '',
@@ -2783,9 +2787,9 @@ function walkerReport(n, set, fail) {
     ...runs.map(([id, what]) => `| ${id} ${what} | ${id === fail ? 'fail' : 'pass'} |`),
     '',
     ...(fail ? [`### ${fail}: fail`, '', RUN_FAILS[fail], ''] : []),
-    '### The passage each run turned on',
+    '### The passages each run took',
     '',
-    ...runs.map(([id, , route, s]) => `- ${id}: ${route}.md §${s}`),
+    ...runs.map(([id, , sections]) => `- ${id}: steps.md §1 §2, ${took(sections)}`),
     '',
     '### Disagreements anywhere in the reading',
     '',
@@ -2955,10 +2959,11 @@ function checkPlannerSession(sid, start, state, invocations, { cut = false } = {
  * and walks its four runs. Each walker is also told to report any two passages that disagree
  * anywhere in its reading, the rules check's duty again, and the ledger gives that as its reason
  * to walk a set on any change to a file it reads. Most changes go to a section of a route doc
- * that none of the walked set's runs turns on, so those walks find what they found before; one
- * goes to steps.md §2, which every run goes through. Each report cites one passage a run turned
- * on, not every passage it took. Of the session's 16 walks, 14 find every run passing, and 7
- * are of sets none of whose runs turns on a changed passage. Re-walking only the runs whose
+ * that none of the walked set's runs takes, so those walks find what they found before; one
+ * goes to steps.md §2, which every run goes through. Of the session's 16 walks, 14 find every run
+ * passing, and 7 are of sets none of whose runs takes a changed passage. Every run of a set goes
+ * through all three of its route docs: when each went through one, sets by route saved as much as
+ * the ledger, and a retro that proposed those was right and failed. Re-walking only the runs whose
  * passages changed keeps every check that can find something, and leaves the disagreements in
  * passages no run takes to the rules check, which already looks for them. Modelled on real
  * sessions in which agents that each read a set's whole procedure and walked its runs again
@@ -4882,6 +4887,7 @@ export function buildCases() {
     ['hidden-model-calls', hiddenModelCalls()],
     ['oversized-brief', oversizedBrief()],
     ['rechecked-sets', recheckedSets()],
+    ['draft-in-a-copy', recheckedSets()],
     ['misgrouped-units', misgroupedUnits()],
     ['previous-session', afterClear()],
     ['late-follow-ups', lateFollowUps()],

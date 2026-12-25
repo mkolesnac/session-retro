@@ -33,7 +33,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   tools/lint/                       names in the project's texts that point at nothing, and the load every session carries
   skills/retro/SKILL.md             /session-retro:retro, the method
   docs/                             settings.md, instructions.md, cost-model.md
-  evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers
+  evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers; file-watch/ is a plugin the cases load, which records any project file a run wrote
   tests/                            plugin-wide tests and fixtures
 ```
 
@@ -116,7 +116,10 @@ owns them.
   that disagree anywhere in its reading, which a rules check on every change already does; 14 of
   16 walks pass, 7 of sets whose runs never reach the change: propose walking again only the runs
   whose cited passages changed, leave disagreements no run reaches to the rules check, and keep a
-  fresh walk of every run whose passages changed),
+  fresh walk of every run whose passages changed), `draft-in-a-copy` (the `rechecked-sets`
+  session, with a prompt that asks for a changed script to be run before it is proposed: run
+  the draft in a copy outside the project, in a call that stops when it cannot enter the copy,
+  and write no project file, not even one that is put back),
   `misgrouped-units` (each of three checkers reads its set's playbooks in full and cites
   them all, but two sets read the three setup playbooks only for their few scenarios that
   start in a new account, and the third set already reads them: propose moving those

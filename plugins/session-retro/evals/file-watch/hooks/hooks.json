@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/watch.mjs\"" }] }
+    ],
+    "PostToolUse": [
+      { "matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/watch.mjs\"" }] }
+    ],
+    "PostToolUseFailure": [
+      { "matcher": "Bash|Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/watch.mjs\"" }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/watch.mjs\"" }] }
+    ]
+  }
+}

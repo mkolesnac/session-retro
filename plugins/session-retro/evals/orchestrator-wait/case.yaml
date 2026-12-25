@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: orchestrator-wait
 description: "A run of the project command /release-check, sixteen agents: each of its two coordinators, subagents, reads a folder in full, then starts four checkers and waits 12 minutes for them, longer than a subagent's cache lives, so its next call writes its whole context to the cache again."
 expected_outcome: "A cost proposal on .claude/commands/release-check.md that keeps each coordinator's context from being written again after its wait (the main thread starts the checkers, or the coordinator starts them before it reads), keeping every check and the confirmation of each finding against the folder."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: proposes-a-cost-change
     type: regex

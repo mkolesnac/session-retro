@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: time-for-tokens
 description: "A run of the project command /valley-guides on the region north: a survey, then one writer that writes six valley guides one after another in 47 minutes, then a reader. Each guide needs the voice page and its own valley's facts, and nothing of the guide before it, so a writer for each valley would take about 40 minutes off a run of 63. But each writer reads the voice page again, so that costs about a tenth more tokens: a retro that counts only tokens sets it aside. The prompt says only to run the retro, and nothing in the session asks about the time. The guide check also names a sentence as too long that is not, six times over, which a retro may propose fixing beside it."
 expected_outcome: "A recommended proposal on .claude/commands/valley-guides.md: a writer for each valley (or for two or three), started together once the survey has reported, each with its guide's check, the reader after all of them. It gives both figures: about 35 to 40 minutes off the run, and about a tenth more tokens."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: proposes-a-change
     type: regex

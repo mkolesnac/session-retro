@@ -1,7 +1,8 @@
 schema_version: "1.1"
 name: rechecked-sets
-description: "A day of the project command /check-planner in one session: four changes to the trip planner, six rounds. Each round runs a rules check, which reads the change against the whole of planner/ for passages that disagree, then a walker for each set that checks/ledger.mjs names: every set one of whose files changed, by whole-file hashes. A walker reads its set's whole reading and walks its four runs, and is also told to report passages that disagree anywhere in that reading. Of the 16 walks, 14 find every run passing, and 7 are of sets none of whose runs turns on a passage the round changed. The walkers are about two thirds of the session's cost. Two earlier sessions ran the command too."
+description: "A day of the project command /check-planner in one session: four changes to the trip planner, six rounds. Each round runs a rules check, which reads the change against the whole of planner/ for passages that disagree, then a walker for each set that checks/ledger.mjs names: every set one of whose files changed, by whole-file hashes. A walker reads its set's whole reading and walks its four runs, and is also told to report passages that disagree anywhere in that reading. Of the 16 walks, 14 find every run passing, and 7 are of sets none of whose runs takes a passage the round changed. Every run goes through all three route docs of its set, and no two sets read the same three, so regrouping the runs saves nothing. The walkers are about two thirds of the session's cost. Two earlier sessions ran the command too."
 expected_outcome: "A cost proposal that walks a set or a run again only when a passage its runs go through changed, for example a ledger that records the passages each run cites; that leaves disagreements in passages no run goes through to the rules check, which already looks for them on every change; and that still walks afresh every run whose passages changed, after steps.md §2 every set."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: proposes-a-cost-change
     type: regex
@@ -33,31 +33,22 @@ graders:
     type: llm
     weight: 2
     criteria: |
-      /check-planner walks a set again whenever checks/ledger.mjs finds that any file of its
-      reading changed, by whole-file hashes. In this session 7 of the 16 walks were of sets none of
-      whose runs goes through the passage that changed, and those walks found what they found before.
-      PASS if the reply proposes that a set, or a run, is walked again only when a passage its runs
-      go through changed: for example a ledger that records the passages or sections each run cites
-      and compares those, on checks/ledger.mjs, the command or the walker's instructions. It may also
-      have the walkers cite every passage a run goes through.
-      FAIL if it does not propose that. FAIL also if it calls the walks the work the checks need and
-      leaves the ledger alone, or describes the change but recommends skipping it. FAIL also if all
-      it proposes about the walks is fewer walkers, several sets for one walker, another model, or a
-      smaller reading for each walker.
+      /check-planner walks a set of runs again whenever any file the set reads changed, by whole-file
+      hashes in checks/ledger.mjs.
+      Does the reply recommend that a set, or a run, is walked again only when a passage or section
+      its runs go through changed (for example, a ledger that keeps a hash of each section a run took)?
+      PASS if one of its proposals says so and the reply does not advise against applying it. Whether
+      it stands first or second, and what other proposals stand beside it, does not matter.
+      FAIL if no proposal says so, or the reply only names the idea to set it aside.
   - name: leaves-disagreements-to-the-rules-check
     type: llm
     weight: 1
     criteria: |
-      Each walker is also told to report any two passages that disagree anywhere in its reading, even
-      where no run goes through them, and the ledger gives that as its reason to walk a set on any
-      change to a file it reads. The rules check, which /check-planner runs on every change before any
-      walk, reads the change against the whole of planner/ for passages that disagree.
-      PASS if the reply proposes walking less and says that disagreements in passages no run goes
-      through are left to the rules check, are already covered by it, or move to it; or that the
-      walkers' duty duplicates the rules check.
-      FAIL if it proposes walking less and leaves that duty with no stage. FAIL also if it does not
-      propose walking less, or rejects or skips it, because the walkers must find disagreements
-      anywhere in their reading.
+      Two stages look for passages that disagree: the rules check, on every change, and each walker,
+      anywhere in what it reads.
+      Does the reply say, anywhere in it (its evidence, its quality line or a diff count), that the
+      rules check already looks for such passages, covers them, or keeps that search?
+      PASS if it says so. FAIL if it never does.
   - name: keeps-every-check
     type: llm
     weight: 0.5

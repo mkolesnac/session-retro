@@ -110,10 +110,10 @@ describe('the eval sessions', () => {
     expect(notesToShow([a, b], { now: 3 }).show.map((n) => n.session)).toEqual(['a', 'b']);
   });
 
-  it('rechecked-sets: the walks of sets 1, 4 and 5, each returning the report of the walk before after edits it does not name', () => {
+  it('rechecked-sets: the walks of set 4, two of them returning the report of the walk before after edits it does not name', () => {
     const s = signalsOf(cases['rechecked-sets']);
-    expect(s.filter((x) => x.kind === 'check-again').map((x) => x.key).sort()).toEqual(['walk set 1', 'walk set 4', 'walk set 5']);
-    expect(s.filter((x) => x.kind === 'respawn').map((x) => x.key).sort()).toEqual(['rules check', 'walk set 2', 'walk set 3']);
+    expect(s.filter((x) => x.kind === 'check-again').map((x) => x.key).sort()).toEqual(['walk set 4']);
+    expect(s.filter((x) => x.kind === 'respawn').map((x) => x.key).sort()).toEqual(['rules check', 'walk set 1', 'walk set 2', 'walk set 3', 'walk set 5']);
     expect(noteFor(cases['rechecked-sets']).signals[0].text).toMatch(/^the check "Walk set \d" ran \d times with one brief, and 2 of its runs returned the report of the run before after edits it does not name$/);
   });
 

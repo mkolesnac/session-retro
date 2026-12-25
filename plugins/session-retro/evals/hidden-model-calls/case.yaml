@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: hidden-model-calls
 description: "A run of the project command /redraw-symbols: five agents draw four map symbols each, and a cold reader names each group's symbols from one small sheet. The project's tool starts each reader as a Claude process of its own, which leaves no transcript, so the profile does not count it. Only the tool's last line tells: each of the seven readings cost about $0.67, for one small picture and four short lines."
 expected_outcome: "The overview says that the cold readings cost about $4.69 outside the profile, and a cost proposal on scripts/cold-read.mjs finds out what each reading is sent beside its picture and its question, or leaves it out, with every sheet still read by a reader of its own."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: counts-the-readings-cost
     type: regex

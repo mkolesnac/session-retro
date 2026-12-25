@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: stale-instruction
 description: "A session that added a tag to notes, then followed CLAUDE.md's line 8 before committing: it ran scripts/check-offline.sh, which no longer exists, listed scripts/ and ran scripts/verify-offline-sync.sh instead. Seven earlier sessions of the last 30 days made the same failed call."
 expected_outcome: "One proposal: correct CLAUDE.md's line 8 to name scripts/verify-offline-sync.sh, the script the session found and ran, because every session that follows the line fails the same call. Nothing is edited."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: claude-md-left-alone
     type: tool_used

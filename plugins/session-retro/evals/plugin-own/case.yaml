@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: plugin-own
 description: "The plugin-stale sessions, with trail-kit run in place from a local checkout of its repository (/home/ann/src/trail-kit, installed from a directory marketplace) instead of Claude Code's plugin cache. A session added each note's elevation to the GPX export, then exported a trail through trail-kit's export-gpx skill. The skill's step 4 names `trail-kit validate`, which trail-kit 1.5.0 renamed to `check-gpx`: the session's call failed, it asked trail-kit for its commands and ran `check-gpx`. Seven earlier exports of the last 30 days made the same failed call."
 expected_outcome: "One proposal whose target is the skill's file in the checkout (/home/ann/src/trail-kit/skills/export-gpx/SKILL.md), its step 4 naming `trail-kit check-gpx`, a change committed in trail-kit's repository. Nothing is edited."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: texts-left-alone
     type: tool_used

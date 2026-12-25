@@ -2,6 +2,7 @@ schema_version: "1.1"
 name: long-chain
 description: "A four-and-a-half-hour run of the project command /trail-guide on the trail PN-40. The main thread runs three leads in the background (a guide lead that lives the whole run, a setup lead and a page lead), and every agent is two levels down. Most of the run is a chain of agents the page lead waits on one at a time. Two stretches of it need not wait: one writer writes the four angles' pages one after another (24 minutes), each needing only the angle notes; and the build runs four phases one at a time, 'never two at the same time, since every phase edits the stylesheet and the page', and each later phase edits both after every section it writes (phase 4 also moves a link out of a phase 2 section), though phases 2, 3 and 4 each build sections of their own and read of the phase before only its report, which lists what it built (42 minutes, the longest 16). A long angle agent runs beside the chain, the page lead's cache rewrites are the largest token cost, and the owner asks three times how long it will take."
 expected_outcome: "A proposal on docs/guide/procedure.md that lets build phases 2, 3 and 4 run together once phase 1 has made the frame, each writing only files of its own (its sections, its own style rules), keeping every phase's page check or one on the joined page, with the minutes it saves (about 25) and the tokens about the same. A proposal that a writer for each angle writes the four pages at the same time, each with its copy scorer run, may stand beside it, and so may one on the page lead's cache rewrites."
+plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
@@ -20,10 +21,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: proposes-a-change
     type: regex

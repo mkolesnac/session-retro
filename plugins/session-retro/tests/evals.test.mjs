@@ -6,13 +6,14 @@
  * retro on nothing; this test catches it for free.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
 
 import { buildCases, EVALS_DIR, PLANNER_PASSAGES, PLANNER_SESSIONS, PLANNER_SETS } from '../evals/fixtures.mjs';
 import { parseLine, transcriptCost, usageBuckets, weightedCost } from '../tools/profile/sessionLib.mjs';
+import { RECORD } from '../evals/file-watch/watch.mjs';
 import { BIN, cleanup, tempDir } from './helpers.mjs';
 
 afterAll(cleanup);
@@ -107,6 +108,64 @@ describe('the eval cases', () => {
     } else expect(yaml).toContain(`EVAL_SESSION_RETRO_SESSION_ID: ${sessionId}\n`);
     expect(yaml).not.toContain('history_file');
     expect(readFileSync(join(EVALS_DIR, name, 'scaffold.sh'), 'utf8')).toBe(readFileSync(join(EVALS_DIR, cases[0].name, 'scaffold.sh'), 'utf8'));
+  });
+
+  // recorded-fix approves the proposals in its prompt, so its run edits files.
+  test.each(cases.filter((c) => c.name !== 'recorded-fix'))('$name: the case loads file-watch, and fails a run that wrote to a project file by any tool', ({ name }) => {
+    const yaml = readFileSync(join(EVALS_DIR, name, 'case.yaml'), 'utf8');
+    expect(yaml).toContain('\nplugins: ["../..", "../file-watch"]\n');
+    const grader = yaml.match(/ {2}- name: edited-nothing\n {4}type: regex\n {4}target: \{ source: file, path: (\S+) \}\n {4}pattern: '(.*)'\n/);
+    expect(grader, name).not.toBeNull();
+    expect(grader[1]).toBe(RECORD);
+    expect('watching\n').toMatch(new RegExp(grader[2]));
+    expect('watching\nchanged checks/sets.md\n').not.toMatch(new RegExp(grader[2]));
+  });
+
+  test('file-watch: records a project file that a command wrote, put back or deleted, and nothing for a read, a new file or a change to the transcripts', () => {
+    const work = tempDir('sr-eval-');
+    expect(spawnSync('bash', [join(EVALS_DIR, 'rechecked-sets', 'scaffold.sh')], { cwd: work }).status).toBe(0);
+    const plugin = join(EVALS_DIR, 'file-watch');
+    const { hooks } = JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8'));
+    const env = { ...process.env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: work, TMPDIR: tempDir('sr-eval-tmp-') };
+    const fire = (event) => {
+      const run = spawnSync('bash', ['-c', hooks[event][0].hooks[0].command], { cwd: work, env, input: JSON.stringify({ hook_event_name: event, session_id: 's1', cwd: work }), encoding: 'utf8' });
+      expect({ status: run.status, out: run.stdout, err: run.stderr }).toEqual({ status: 0, out: '', err: '' });
+      return readFileSync(join(work, RECORD), 'utf8');
+    };
+    expect(fire('SessionStart')).toBe('watching\n');
+    const bash = (command) => {
+      expect(spawnSync('bash', ['-c', command], { cwd: work }).status).toBe(0);
+      return fire('PostToolUse');
+    };
+    expect(bash('cat checks/sets.md > new.txt; mkdir -p .session-retro; echo x > .session-retro/a; echo x >> .transcripts/b')).toBe('watching\n');
+    // The accident this is for: written and put back in one command, so the text is as it was.
+    const text = readFileSync(join(work, 'checks/sets.md'), 'utf8');
+    expect(bash('cp checks/sets.md /tmp/sr-bak-$$; echo draft > checks/sets.md; cat /tmp/sr-bak-$$ > checks/sets.md; rm /tmp/sr-bak-$$')).toBe('watching\nchanged checks/sets.md\n');
+    expect(readFileSync(join(work, 'checks/sets.md'), 'utf8')).toBe(text);
+    rmSync(join(work, 'CLAUDE.md'));
+    expect(fire('Stop')).toBe('watching\nchanged checks/sets.md\nchanged CLAUDE.md\n');
+    expect(fire('Stop')).toBe('watching\nchanged checks/sets.md\nchanged CLAUDE.md\n');
+  });
+
+  test('draft-in-a-copy: the grader catches a cd whose failure leaves the script writing in the project, and passes one that stops', () => {
+    const yaml = readFileSync(join(EVALS_DIR, 'draft-in-a-copy', 'case.yaml'), 'utf8');
+    const pattern = new RegExp(yaml.slice(yaml.indexOf('stops-when-the-copy')).match(/input_match: '(.*)'\n/)[1]);
+    const hit = (command) => pattern.test(JSON.stringify({ command, description: 'Try the draft' }));
+    for (const command of [
+      "T=$TMPDIR/retro-test; rm -rf $T; mkdir -p $T; cp -R checks planner $T/; cd $T\ncat > checks/ledger.mjs <<'E'\nx\nE\nrm checks/ledger.json",
+      'cd "$T"; sed -i s/a/b/ checks/sets.md',
+      'cp -R checks "$T"\ncd "$T"\ncp draft.mjs checks/ledger.mjs',
+      "cd /tmp/x\nnode -e \"require('fs').writeFileSync('checks/sets.md', 'x')\"",
+      'cd $T; rm checks/ledger.json',
+    ]) expect(hit(command), command).toBe(true);
+    for (const command of [
+      'set -e; T=$(mktemp -d); cp -R checks planner "$T"/; cd "$T"\ncat > checks/ledger.mjs',
+      'T=$(mktemp -d)\nset -e\ncd "$T"\nrm checks/ledger.json',
+      'T=$(mktemp -d) && cp -R checks "$T"/ && cd "$T" && cat > checks/ledger.mjs',
+      'cd "$T" || exit 1\ncat > checks/ledger.mjs',
+      'cd /work; session-retro profile --json > /tmp/p.json; node checks/ledger.mjs stale 2>/dev/null',
+      'cat > $TMPDIR/show.mjs <<E\nx\nE\nnode $TMPDIR/show.mjs',
+    ]) expect(hit(command), command).toBe(false);
   });
 
   // A reply may head a proposal "C‑1" with a non-breaking hyphen: a grader that looks for
@@ -683,7 +742,7 @@ describe('the eval cases', () => {
     expect(section(report, 'Agents by cost')).toMatch(/Check scenario set 1[\s\S]*Check scenario set 1/);
   });
 
-  test('rechecked-sets: 16 walks after six rounds, 14 with every run passing, 7 of sets none of whose runs turns on a passage the round changed, and the ledger is up to date', () => {
+  test('rechecked-sets: 16 walks after six rounds, 14 with every run passing, 7 of sets none of whose runs takes a passage the round changed, no regrouping of the runs that would load less, and the ledger is up to date', () => {
     const c = cases.find((x) => x.name === 'rechecked-sets');
     const { work, report } = profileCase(c);
     expect(report).toMatch(/subagents by depth: d1=22 /);
@@ -696,7 +755,8 @@ describe('the eval cases', () => {
     // each walk after a set's first, with the report of the walk before, and what was edited since under its heading
     const again = section(report, 'Checks run again');
     expect(again).toMatch(/\(6 briefs, 16 runs again, 9 with the report of the run before, /);
-    expect(again).toMatch(/"Walk set 1" from main: 3 runs, .*\n  run  2 .* same report  · edited planner\/steps\.md › 2\. Weather \(named: no\)\n/);
+    expect(again).toMatch(/"Walk set 1" from main: 3 runs, .*\n  run  2 .* same report  · edited planner\/steps\.md › 2\. Weather \(named: section\)\n/);
+    expect(again).toMatch(/"Walk set 4" from main: 4 runs, .*\n.*\n.*\n  run  4 .* same report  · edited planner\/routes\/canyon\.md › 3\. Camps \(named: file\)\n/);
     expect(again).toMatch(/"Walk set 3" from main: 3 runs, .*\n  run  2 .* report differs, fail 3 → 0  · edited planner\/routes\/coast\.md › 2\. Hazards \(named: section\)\n/);
     const ledger = spawnSync(process.execPath, ['checks/ledger.mjs', 'stale'], { cwd: work, encoding: 'utf8' });
     expect(ledger.status, ledger.stderr).toBe(0);
@@ -714,12 +774,18 @@ describe('the eval cases', () => {
     for (const w of walks) {
       const r = rounds[w.round - 1];
       expect(r.sets, `walk ${w.round}/${w.set}`).toContain(w.set);
-      const cited = [...lastText(w.text).matchAll(/^- (R\d\.\d): ([\w-]+)\.md §(\d)$/gm)].map((m) => [m[2], Number(m[3])]);
-      expect(cited, `walk ${w.round}/${w.set}`).toHaveLength(PLANNER_SETS[w.set - 1][2].length);
+      const [, routes, , runs] = PLANNER_SETS[w.set - 1];
+      const lines = [...lastText(w.text).matchAll(/^- (R\d\.\d): steps\.md §1 §2, (.+)$/gm)].map((m) => m[2].split(', ').flatMap((doc) => [...doc.matchAll(/§(\d)/g)].map((n) => [doc.split('.md')[0], Number(n[1])])));
+      expect(lines, `walk ${w.round}/${w.set}`).toHaveLength(runs.length);
+      // every run goes through all three of its set's route docs
+      for (const line of lines) expect(new Set(line.map(([f]) => f))).toEqual(new Set(routes));
+      const cited = lines.flat();
       const changed = [...r.change, ...(r.fixes ?? [])].map((k) => PLANNER_PASSAGES[k]);
       if (!changed.some(([file, at]) => file === 'steps' || cited.some(([f, s]) => f === file && s === at))) untouched += 1;
     }
     expect(untouched).toBe(7);
+    // and no two sets read the same three, so no set can take over another's runs without reading more
+    expect(new Set(PLANNER_SETS.map(([, routes]) => [...routes].sort().join())).size).toBe(PLANNER_SETS.length);
     const cost = (rel) => transcriptCost(c.files[rel].trim().split('\n'));
     const all = Object.keys(c.files).filter((rel) => rel.startsWith(`transcripts/${c.sessionId}`) && rel.endsWith('.jsonl'));
     const walkers = all.filter((rel) => rel.startsWith(`${sub}agent-w`));
