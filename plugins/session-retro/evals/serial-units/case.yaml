@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: serial-units
 description: "A run of the project command /contrast-pass: one thread fixes the text contrast of ten screens one after another, as in two earlier sessions. No screen needs anything from another, but the context grows from 26k to about 220k tokens, so every call on a later screen pays for the earlier ones again."
 expected_outcome: "A cost proposal on .claude/commands/contrast-pass.md that gives the screens fresh contexts, an agent for one screen or a few, keeping every screen's checks and the final test run, and that says what running them side by side would do to the time and to the tokens."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

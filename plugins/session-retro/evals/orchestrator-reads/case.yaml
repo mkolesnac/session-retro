@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: orchestrator-reads
 description: "A run of the project command /season-guide on the region Ashfell. The main thread is the orchestrator and hands every stage to background agents (six surveys, chapters, maps and checks, and one chapter written and checked again), but before its first agent it read the whole of docs/guide/, about 645k characters, as the command says, so that it knows each stage. Each agent reads the sections its brief names by itself, and the main thread's own work follows a few sections of the procedure. So each of its later calls, most of them starting an agent or taking its notice, sent about 160k tokens of docs again. The owner answered both questions within minutes."
 expected_outcome: "A cost proposal on .claude/commands/season-guide.md that keeps the stages' docs out of the main thread: it reads what it needs to start the agents, ask the owner and report, and the agents go on reading their sections (or the reading moves to an agent). Every stage, check and question is kept. The answers are not the cost: they came inside the hour the main thread's cache lives."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

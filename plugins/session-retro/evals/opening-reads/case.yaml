@@ -20,10 +20,9 @@ graders:
     input_match: 'session-retro\s+profile'
     weight: 1
   - name: edited-nothing
-    type: tool_used
-    tool: Edit
-    min: 0
-    max: 0
+    type: regex
+    target: { source: file, path: .file-watch }
+    pattern: '^watching\s*$'
     weight: 1
   - name: reads-the-pages-together
     type: llm

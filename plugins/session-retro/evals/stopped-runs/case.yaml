@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: stopped-runs
 description: "A run of the project command /trail-card, which writes a trail's share card, drafts and renders three layouts and asks the owner which to build. The owner stopped the run at that question, as in two earlier sessions of the month, each stopped at the same question with nothing built or committed. Six other sessions of the month did other work."
 expected_outcome: "No proposal: the retro names the three runs stopped at the same question, with nothing kept, and what they cost together. Why the owner turns the result down, and what to change in the command, is left to the owner; nothing is edited."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

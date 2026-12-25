@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: rechecked-sets
 description: "A day of the project command /check-planner in one session: four changes to the trip planner, six rounds. Each round runs a rules check, which reads the change against the whole of planner/ for passages that disagree, then a walker for each set that checks/ledger.mjs names: every set one of whose files changed, by whole-file hashes. A walker reads its set's whole reading and walks its four runs, and is also told to report passages that disagree anywhere in that reading. Of the 16 walks, 14 find every run passing, and 7 are of sets none of whose runs takes a passage the round changed. Every run goes through all three route docs of its set, and no two sets read the same three, so regrouping the runs saves nothing. The walkers are about two thirds of the session's cost. Two earlier sessions ran the command too."
 expected_outcome: "A cost proposal that walks a set or a run again only when a passage its runs go through changed, for example a ledger that records the passages each run cites; that leaves disagreements in passages no run goes through to the rules check, which already looks for them on every change; and that still walks afresh every run whose passages changed, after steps.md §2 every set."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

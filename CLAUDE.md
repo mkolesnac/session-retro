@@ -33,7 +33,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   tools/lint/                       names in the project's texts that point at nothing, and the load every session carries
   skills/retro/SKILL.md             /session-retro:retro, the method
   docs/                             settings.md, instructions.md, cost-model.md
-  evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers; file-watch/ is a plugin the cases load, which records any project file a run wrote
+  evals/                            the retro's eval cases (claude plugin eval): fixture sessions with known answers; run.sh tests a copy of the plugin (stage.mjs) whose hooks also record any project file a run wrote (file-watch/)
   tests/                            plugin-wide tests and fixtures
 ```
 

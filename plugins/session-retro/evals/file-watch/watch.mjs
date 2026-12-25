@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The hook of file-watch, a plugin the eval cases load beside session-retro. A `tool_used` grader
+ * The hook that evals/stage.mjs adds to the copy of the plugin an eval run tests. A `tool_used` grader
  * on Edit cannot see a Bash script that writes to a project file, and the file's text at the end
  * of the run cannot show one that was changed and put back. This can: a file written again has a
  * new modification time or a new inode, whatever its text.
@@ -9,8 +9,8 @@
  *   any later event   adds a line "changed <path>" for each of those files that was written, replaced
  *                     or deleted since, once
  *
- * A grader wants `.file-watch` to hold "watching" and nothing else, so a run in which this plugin
- * did not load fails it too. A new file is not a change: only the scaffold's files are watched.
+ * A grader wants `.file-watch` to hold "watching" and nothing else, so a run in which this hook
+ * did not run (a case started without evals/run.sh) fails it too. A new file is not a change: only the scaffold's files are watched.
  * It prints nothing, so the run never sees it, and always exits 0.
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
