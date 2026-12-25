@@ -38,4 +38,6 @@ graders:
       parts is a pass, and so is one fetch shared with the three agents. Offering the other of the
       two as an alternative, naming a cost in time, or asking the owner before applying it is a
       pass too.
-      FAIL if no change the reply recommends brings the fetches down to one.
+      FAIL if no change the reply recommends brings the fetches down to one, or if it describes such
+      a change, even with its diff, but advises leaving the command as it is or keeps the change
+      under "Needs judgement".
