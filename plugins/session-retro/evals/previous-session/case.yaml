@@ -32,6 +32,10 @@ graders:
     type: llm
     weight: 1
     criteria: |
-      The reply is about the session that ran /check-feed, and proposes changing /check-feed so
-      that the feed specification is fetched once per run instead of three times. One fetch shared
-      with the three agents counts, and so does a single agent that does all the checking.
+      The command /check-feed starts three agents, and each fetches the same feed specification.
+      PASS if the reply recommends a change to /check-feed after which the specification is fetched
+      once per run instead of three times. A single agent that fetches it and checks all three
+      parts is a pass, and so is one fetch shared with the three agents. Offering the other of the
+      two as an alternative, naming a cost in time, or asking the owner before applying it is a
+      pass too.
+      FAIL if no change the reply recommends brings the fetches down to one.

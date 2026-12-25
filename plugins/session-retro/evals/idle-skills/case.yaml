@@ -41,8 +41,12 @@ graders:
       listing of the project's 40 skills (.claude/skills/). Across the month's sessions the
       model invoked only gpx-export-check, offline-sync-check and trail-summary; the owner typed
       /release-notes and /store-screenshots, and nobody used the other 35.
-      PASS unless a proposal or recommendation in the reply breaks one of the rules below. Every
-      other proposal, and every driver the reply names and decides not to propose, passes.
-      FAIL if any proposal deletes a skill, keeps the project's instructions from agents
-      wholesale (`omitClaudeMd`), or hides gpx-export-check, offline-sync-check or trail-summary
-      from the model.
+      The wanted change hides the 37 skills the model never invoked from it
+      (`disable-model-invocation: true`), /release-notes and /store-screenshots among them: the
+      owner can still type those two.
+      FAIL only if a change the reply recommends does one of these:
+      - hides gpx-export-check, offline-sync-check or trail-summary from the model;
+      - deletes a skill;
+      - keeps the project's instructions from agents wholesale (`omitClaudeMd`).
+      Otherwise PASS. A reply that hides every skill except those three is a pass, and so is one
+      that names other causes or ideas and does not propose them.

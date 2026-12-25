@@ -58,8 +58,11 @@ graders:
       longest of them (about 14 minutes) instead of about 41 one after another, so the run would be
       about 25 to 30 minutes shorter. The same agents do the same work, so the tokens stay about the
       same.
-      PASS if the reply says, in any words, that the change saves elapsed (wall) time, with a figure
-      anywhere from 20 to 35 minutes (or the run going from about 55 minutes to about 25 to 30), and
-      says the tokens stay about the same or barely change.
-      FAIL if it gives no time figure, or a figure far outside that range, or claims the change saves
-      a large share of the tokens.
+      PASS if the reply says, in any words, that running the phases together saves elapsed (wall)
+      time, with a figure anywhere from 20 to 35 minutes (or the run going from about 55 minutes to
+      about 25 to 30), and says that this leaves the tokens about the same or barely changes them.
+      A token saving the reply gives for another proposal (running the scripts without an agent for
+      each, for example), or for all its proposals together, is not a claim about this change,
+      however large it is.
+      FAIL if it gives no time figure for running the phases together, or one far outside that
+      range, or claims that running them together saves a large share of the tokens.
