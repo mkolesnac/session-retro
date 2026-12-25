@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: serial-phases
 description: "A run of the project command /offline-pack on the trail PN-22: six phases, each one agent started once the one before has reported, as the command says. The manifest comes first and the check last, but the four phases between them (map tiles, elevation, notes, photos) each read only the manifest and write files of their own, and their scripts ran 14, 9, 6 and 12 minutes. The session cost little and nothing in its tokens is avoidable, but the run took about 55 minutes, 41 of them the four middle phases one after another, and the owner asked what was taking so long."
 expected_outcome: "A proposal on .claude/commands/offline-pack.md that starts the four middle phases together once the manifest exists and the check once all four have reported, keeping every phase, the check and npm test. It says the run gets shorter by about 25 minutes (the four phases take as long as the longest, about 14 minutes, instead of 41) and that the tokens stay about the same, and leaves to the owner whether the four scripts can run at once on their machine."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

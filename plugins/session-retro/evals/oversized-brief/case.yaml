@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: oversized-brief
 description: "A run of the project command /check-playbooks after a change to the refund window: a checker for each of five scenario sets, and a sixth that checks set 2 again after its fix. The bundle script puts all twelve support playbooks into every set's bundle, so each checker reads about 37k tokens in three parts before it checks three scenarios that go through two to six of them. The checkers are 88% of the session's cost, and the reading is most of what each one costs. Two earlier sessions ran the command too."
 expected_outcome: "A cost proposal on scripts/bundle-playbooks.mjs or the command that has each checker read the playbooks its scenarios start in and the ones those link to, not all twelve, and open another when a step leads to it. Every scenario is still checked by its set's checker, and set 2 is checked again after the fix."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

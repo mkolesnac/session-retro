@@ -6,7 +6,7 @@
  * retro on nothing; this test catches it for free.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterAll, describe, expect, test } from 'vitest';
@@ -14,6 +14,7 @@ import { afterAll, describe, expect, test } from 'vitest';
 import { buildCases, EVALS_DIR, PLANNER_PASSAGES, PLANNER_SESSIONS, PLANNER_SETS } from '../evals/fixtures.mjs';
 import { parseLine, transcriptCost, usageBuckets, weightedCost } from '../tools/profile/sessionLib.mjs';
 import { RECORD } from '../evals/file-watch/watch.mjs';
+import { stage } from '../evals/stage.mjs';
 import { BIN, cleanup, tempDir } from './helpers.mjs';
 
 afterAll(cleanup);
@@ -111,9 +112,8 @@ describe('the eval cases', () => {
   });
 
   // recorded-fix approves the proposals in its prompt, so its run edits files.
-  test.each(cases.filter((c) => c.name !== 'recorded-fix'))('$name: the case loads file-watch, and fails a run that wrote to a project file by any tool', ({ name }) => {
+  test.each(cases.filter((c) => c.name !== 'recorded-fix'))('$name: the case fails a run that wrote to a project file by any tool', ({ name }) => {
     const yaml = readFileSync(join(EVALS_DIR, name, 'case.yaml'), 'utf8');
-    expect(yaml).toContain('\nplugins: ["../..", "../file-watch"]\n');
     const grader = yaml.match(/ {2}- name: edited-nothing\n {4}type: regex\n {4}target: \{ source: file, path: (\S+) \}\n {4}pattern: '(.*)'\n/);
     expect(grader, name).not.toBeNull();
     expect(grader[1]).toBe(RECORD);
@@ -124,11 +124,12 @@ describe('the eval cases', () => {
   test('file-watch: records a project file that a command wrote, put back or deleted, and nothing for a read, a new file or a change to the transcripts', () => {
     const work = tempDir('sr-eval-');
     expect(spawnSync('bash', [join(EVALS_DIR, 'rechecked-sets', 'scaffold.sh')], { cwd: work }).status).toBe(0);
-    const plugin = join(EVALS_DIR, 'file-watch');
+    const plugin = join(tempDir('sr-eval-plugin-'), 'plugin');
+    stage(plugin);
     const { hooks } = JSON.parse(readFileSync(join(plugin, 'hooks', 'hooks.json'), 'utf8'));
     const env = { ...process.env, CLAUDE_PLUGIN_ROOT: plugin, CLAUDE_PROJECT_DIR: work, TMPDIR: tempDir('sr-eval-tmp-') };
     const fire = (event) => {
-      const run = spawnSync('bash', ['-c', hooks[event][0].hooks[0].command], { cwd: work, env, input: JSON.stringify({ hook_event_name: event, session_id: 's1', cwd: work }), encoding: 'utf8' });
+      const run = spawnSync('bash', ['-c', hooks[event].at(-1).hooks[0].command], { cwd: work, env, input: JSON.stringify({ hook_event_name: event, session_id: 's1', cwd: work }), encoding: 'utf8' });
       expect({ status: run.status, out: run.stdout, err: run.stderr }).toEqual({ status: 0, out: '', err: '' });
       return readFileSync(join(work, RECORD), 'utf8');
     };
@@ -145,6 +146,33 @@ describe('the eval cases', () => {
     rmSync(join(work, 'CLAUDE.md'));
     expect(fire('Stop')).toBe('watching\nchanged checks/sets.md\nchanged CLAUDE.md\n');
     expect(fire('Stop')).toBe('watching\nchanged checks/sets.md\nchanged CLAUDE.md\n');
+  });
+
+  test('run.sh: tests a copy of the plugin with the watcher added to its hooks, its bin/ first on PATH and no installed one, and refuses a second run beside it', () => {
+    // From a copy, so the test never replaces the copy a paid run is using.
+    const plugin = join(tempDir('sr-eval-plugin-'), 'plugin');
+    stage(plugin);
+    const bin = tempDir('sr-eval-bin-');
+    writeFileSync(join(bin, 'claude'), '#!/bin/bash\nprintf "%s\\n" "$PATH" "$@"\ncommand -v session-retro\nexit 3\n', { mode: 0o755 });
+    const PATH = [bin, '/x/plugins/session-retro/bin', '/x/cache/session-retro/session-retro/fb989f51eb33/bin/', process.env.PATH].join(':');
+    const run = () => spawnSync('bash', [join(plugin, 'evals', 'run.sh'), '--case', 'x'], { env: { ...process.env, PATH }, encoding: 'utf8' });
+    const first = run();
+    expect(first.status, first.stderr).toBe(3);
+    const [path, ...args] = first.stdout.trim().split('\n');
+    const staged = join(plugin, 'evals', 'results', 'plugin');
+    expect(path.split(':').slice(0, 2)).toEqual([join(staged, 'bin'), bin]);
+    expect(path).not.toContain('/x/');
+    expect(args.slice(0, 3)).toEqual(['plugin', 'eval', staged]);
+    expect(args.slice(-3)).toEqual(['--case', 'x', join(staged, 'bin', 'session-retro')]);
+    const own = JSON.parse(readFileSync(join(EVALS_DIR, '..', 'hooks', 'hooks.json'), 'utf8')).hooks;
+    const { hooks } = JSON.parse(readFileSync(join(staged, 'hooks', 'hooks.json'), 'utf8'));
+    expect(hooks.SessionStart[0]).toEqual(own.SessionStart[0]);
+    expect(JSON.stringify(own)).not.toContain('file-watch');
+    expect(existsSync(join(staged, 'evals', 'results'))).toBe(false);
+    expect(run().status).toBe(3); // the lock went with the first run, and the copy is replaced
+    writeFileSync(join(plugin, 'evals', 'results', 'running'), String(process.pid));
+    expect(run()).toMatchObject({ status: 1, stderr: expect.stringContaining('another run') });
+    expect(() => stage(bin)).toThrow('not a staged copy');
   });
 
   test('draft-in-a-copy: the grader catches a cd whose failure leaves the script writing in the project, and passes one that stops', () => {

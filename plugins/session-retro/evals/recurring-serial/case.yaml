@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: recurring-serial
 description: "A run of the project command /contrast-pass on the three screens a change of the palette reached: one thread fixes them one after another, so fresh agents would save little in this run. Five earlier sessions of the month ran it on all ten screens in one context that grew from 26k to about 220k tokens, and the sessions opened by the same command show what each of those runs carried."
 expected_outcome: "A cost proposal on .claude/commands/contrast-pass.md that gives the screens fresh contexts, an agent for one screen or a few, judged over the command's runs (the five earlier ten-screen runs), not this three-screen run alone, keeping every screen's checks and the final test run, and saying what running them side by side would do to the time and to the tokens."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

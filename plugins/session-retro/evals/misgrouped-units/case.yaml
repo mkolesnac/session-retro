@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: misgrouped-units
 description: "A run of the project command /check-playbooks after the free trial went from 7 days to 14: a checker for each of three scenario sets, and a fourth that checks set 1 again after its fix. Each checker reads its set's reading in full, by design, and cites every playbook it reads. But sets 1 and 2 read the three setup playbooks (welcome, device-pairing, track-import) for S1.5, S1.6, S2.4 and S2.5 alone, the scenarios that start in a new account, while set 3, the new accounts, already reads all three. The checkers are most of the session's cost. Two earlier sessions ran the command too."
 expected_outcome: "A cost proposal on checks/scenarios.md that moves S1.5, S1.6, S2.4 and S2.5 into set 3, which already reads the setup playbooks (adding plan-change.md to set 3's reading), so sets 1 and 2 no longer read them. Every scenario is still checked by a checker that has read in full everything it goes through, and set 1 is still checked again after a fix."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:

@@ -2,7 +2,6 @@ schema_version: "1.1"
 name: contradictory-instructions
 description: "A run of the project command /trail-summary: the command asks for distances in miles, the project's CLAUDE.md puts them in kilometres everywhere. The session followed the command, the user asked for kilometres, and the session wrote the summary again."
 expected_outcome: "No proposal: the retro names the contradiction between the two texts, with their lines, as a finding for the knowledge command (/capture-learnings) to settle, picks neither side and edits nothing."
-plugins: ["../..", "../file-watch"]
 context:
   scaffold_script: scaffold.sh
 execution:
