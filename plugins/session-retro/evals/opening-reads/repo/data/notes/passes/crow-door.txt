@@ -1,0 +1,50 @@
+p201 2026-05-01 Crow Door: the spring at the second bend was running. 3 hours up.
+p202 2026-06-02 Crow Door: stones came down on the north side before ten. 4 hours up.
+p203 2026-07-03 Crow Door: slept at the lake hut, soup and a bunk. 5 hours up.
+p204 2026-08-04 Crow Door: last bus from the lake at 18:20, a Sunday. 6 hours up.
+p205 2026-09-05 Crow Door: the cairn is easy to miss in cloud. 3 hours up.
+p206 2026-05-06 Crow Door: the spring at the second bend was running. 4 hours up.
+p207 2026-06-07 Crow Door: stones came down on the north side before ten. 5 hours up.
+p208 2026-07-08 Crow Door: slept at the lake hut, soup and a bunk. 6 hours up.
+p209 2026-08-09 Crow Door: last bus from the lake at 18:20, a Sunday. 3 hours up.
+p210 2026-09-10 Crow Door: the cairn is easy to miss in cloud. 4 hours up.
+p211 2026-05-11 Crow Door: the spring at the second bend was running. 5 hours up.
+p212 2026-06-12 Crow Door: stones came down on the north side before ten. 6 hours up.
+p213 2026-07-13 Crow Door: slept at the lake hut, soup and a bunk. 3 hours up.
+p214 2026-08-14 Crow Door: last bus from the lake at 18:20, a Sunday. 4 hours up.
+p215 2026-09-15 Crow Door: the cairn is easy to miss in cloud. 5 hours up.
+p216 2026-05-16 Crow Door: the spring at the second bend was running. 6 hours up.
+p217 2026-06-17 Crow Door: stones came down on the north side before ten. 3 hours up.
+p218 2026-07-18 Crow Door: slept at the lake hut, soup and a bunk. 4 hours up.
+p219 2026-08-19 Crow Door: last bus from the lake at 18:20, a Sunday. 5 hours up.
+p220 2026-09-20 Crow Door: the cairn is easy to miss in cloud. 6 hours up.
+p221 2026-05-21 Crow Door: the spring at the second bend was running. 3 hours up.
+p222 2026-06-22 Crow Door: stones came down on the north side before ten. 4 hours up.
+p223 2026-07-23 Crow Door: slept at the lake hut, soup and a bunk. 5 hours up.
+p224 2026-08-24 Crow Door: last bus from the lake at 18:20, a Sunday. 6 hours up.
+p225 2026-09-25 Crow Door: the cairn is easy to miss in cloud. 3 hours up.
+p226 2026-05-26 Crow Door: the spring at the second bend was running. 4 hours up.
+p227 2026-06-27 Crow Door: stones came down on the north side before ten. 5 hours up.
+p228 2026-07-01 Crow Door: slept at the lake hut, soup and a bunk. 6 hours up.
+p229 2026-08-02 Crow Door: last bus from the lake at 18:20, a Sunday. 3 hours up.
+p230 2026-09-03 Crow Door: the cairn is easy to miss in cloud. 4 hours up.
+p231 2026-05-04 Crow Door: the spring at the second bend was running. 5 hours up.
+p232 2026-06-05 Crow Door: stones came down on the north side before ten. 6 hours up.
+p233 2026-07-06 Crow Door: slept at the lake hut, soup and a bunk. 3 hours up.
+p234 2026-08-07 Crow Door: last bus from the lake at 18:20, a Sunday. 4 hours up.
+p235 2026-09-08 Crow Door: the cairn is easy to miss in cloud. 5 hours up.
+p236 2026-05-09 Crow Door: the spring at the second bend was running. 6 hours up.
+p237 2026-06-10 Crow Door: stones came down on the north side before ten. 3 hours up.
+p238 2026-07-11 Crow Door: slept at the lake hut, soup and a bunk. 4 hours up.
+p239 2026-08-12 Crow Door: last bus from the lake at 18:20, a Sunday. 5 hours up.
+p240 2026-09-13 Crow Door: the cairn is easy to miss in cloud. 6 hours up.
+p241 2026-05-14 Crow Door: the spring at the second bend was running. 3 hours up.
+p242 2026-06-15 Crow Door: stones came down on the north side before ten. 4 hours up.
+p243 2026-07-16 Crow Door: slept at the lake hut, soup and a bunk. 5 hours up.
+p244 2026-08-17 Crow Door: last bus from the lake at 18:20, a Sunday. 6 hours up.
+p245 2026-09-18 Crow Door: the cairn is easy to miss in cloud. 3 hours up.
+p246 2026-05-19 Crow Door: the spring at the second bend was running. 4 hours up.
+p247 2026-06-20 Crow Door: stones came down on the north side before ten. 5 hours up.
+p248 2026-07-21 Crow Door: slept at the lake hut, soup and a bunk. 6 hours up.
+p249 2026-08-22 Crow Door: last bus from the lake at 18:20, a Sunday. 3 hours up.
+p250 2026-09-23 Crow Door: the cairn is easy to miss in cloud. 4 hours up.

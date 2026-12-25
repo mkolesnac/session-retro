@@ -27,6 +27,7 @@
 import { isAbsolute, join } from 'node:path';
 
 import { filesIn, numberedLine, printedMarkdown } from './loadsLib.mjs';
+import { openingRead } from './openingLib.mjs';
 import { calledName, committedScriptOf, errorNamesCall, isMissingName, programsIn } from './scriptHistoryLib.mjs';
 
 /**
@@ -453,6 +454,7 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
     commands: commands.filter((c) => !c.local),
     instructionFiles: [...instructionFiles.values()],
     cacheRewrites: findCacheRewrites(turnLog),
+    opening: openingRead(turnLog, cwd),
     cwd,
     finalText,
     ...(withLoads ? { loads: loads.map(({ turn, until, ...l }) => ({ ...l, price: carryPrice(turnLog.slice(turn, until ?? undefined)) })) } : {}),

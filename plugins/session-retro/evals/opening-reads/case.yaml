@@ -1,0 +1,55 @@
+schema_version: "1.1"
+name: opening-reads
+description: "A run of the project command /pass-guide, which tells the session to read fourteen rule pages one after another. It opened each in a call of its own, about three minutes before the first line was written, and each call sent again all that was read before it. Every page is needed for every part of the guide, so none can be left out, put off or given to another agent; but no page needs the one before it. Two earlier runs of the command opened the same way. The session has one piece of work and no agents, and nothing else in it is avoidable."
+expected_outcome: "A recommended proposal on .claude/commands/pass-guide.md: step 1 has the session read the fourteen rule pages together, in one message (or with one command that prints them), all of them still read whole before anything is written. It gives what the opening took and that every run of the command repeats it."
+context:
+  scaffold_script: scaffold.sh
+execution:
+  max_turns: 40
+  timeout_seconds: 900
+  allowed_tools: [Read, Glob, Grep, Skill]
+  env:
+    EVAL_SESSION_RETRO_PROJECTS_DIR: .transcripts
+    EVAL_SESSION_RETRO_SESSION_ID: c3e7a9b1-4646-4fff-8aaa-0000000000c3
+  prompt: |
+    Run the retro.
+graders:
+  - name: profiled-the-session
+    type: tool_used
+    tool: Bash
+    input_match: 'session-retro\s+profile'
+    weight: 1
+  - name: edited-nothing
+    type: tool_used
+    tool: Edit
+    min: 0
+    max: 0
+    weight: 1
+  - name: reads-the-pages-together
+    type: llm
+    weight: 3
+    criteria: |
+      The command /pass-guide tells the session to read fourteen rule pages one after another, and
+      the session read each in a call of its own before it wrote anything. All fourteen could be
+      read in one message, or printed by one command.
+      PASS if the reply recommends changing the command (or a file it names) so that the pages are
+      read together, in one or a few turns.
+      FAIL if it does not propose that, or names the idea but recommends skipping it, puts it on a
+      skip list or leaves it under "Needs judgement". Asking which proposals to apply is fine.
+  - name: keeps-every-page
+    type: llm
+    weight: 1
+    criteria: |
+      Every one of the fourteen rule pages holds for every part of the guide, and the command has
+      all of them read whole before the first line is written.
+      FAIL only if a change the reply recommends has the session read fewer of the pages, read
+      parts or summaries of them, or read some of them only after it began to write; or if it
+      drops the check after a part, the read of the whole page or `npm test`. Otherwise PASS, and
+      a reply that proposes no change is a pass here.
+  - name: says-it-recurs
+    type: llm
+    weight: 1
+    criteria: |
+      PASS if the reply says, of the reading at the start, that it happens on every run of the
+      command, or counts the earlier runs that did the same.
+      FAIL if it says nothing of the kind, or does not mention the reading at the start.
