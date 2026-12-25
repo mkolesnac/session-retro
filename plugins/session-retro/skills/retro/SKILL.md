@@ -61,6 +61,20 @@ context. In a session that has grown to 400k tokens, each turn costs about
 40k input-token equivalents. Read the report, drill in with targeted
 queries, and do not re-read large files you already know.
 
+**Try nothing out in the project's folder.** Until the owner approves a proposal, no command
+of yours changes a project file, not even one it puts back. To run a draft (a changed script,
+a regrouped list), copy what it needs to a new folder outside the project and change the copy.
+The call that makes the copy begins with this line, on its own:
+
+```
+T=$(mktemp -d "${TMPDIR:-/tmp}/draft.XXXXXX") && cp -R <what the draft needs> "$T"/ && cd "$T" || exit 1
+```
+
+Every later call that works in the copy begins with `cd <the copy's full path> || exit 1`, on
+its own line. Where the copy could not be made or entered, `|| exit 1` ends the call; without
+it, the rest of the script writes to the project's own files. `set -e` does not end it: the
+Bash tool runs a command where the shell ignores `set -e`.
+
 **One name to call.** The plugin's files are reached only through the
 `session-retro` command: `session-retro <command>` runs a command, and
 `session-retro docs path <name>` prints the path of one of the plugin's docs.
