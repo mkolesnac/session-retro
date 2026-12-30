@@ -88,7 +88,7 @@ export function entryFor(profile, { endedAt = null, noted = false, roots = [], h
   const last = Math.max(...agents.map((a) => a.lastTs ?? -Infinity));
   const wallMs = Number.isFinite(first) && Number.isFinite(last) ? last - first : 0;
   const askMs = sumBy((main.calls ?? []).filter((c) => c.name === 'AskUserQuestion'), (c) => c.durationMs);
-  const userWaitMs = Math.min((main.promptWaitMs ?? 0) + askMs, wallMs);
+  const userWaitMs = Math.min((main.promptWaitMs ?? 0) + (main.betweenTurnsMs ?? 0) + askMs, wallMs);
   const usage = { input: 0, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0, output: 0 };
   for (const a of agents) for (const k of Object.keys(usage)) usage[k] += a.usage?.[k] ?? 0;
   // A run over several sessions is profiled whole, but each of its sessions has a line of its own.

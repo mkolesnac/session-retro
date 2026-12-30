@@ -23,6 +23,12 @@ export const TOOLS = [
     summary: 'cost and wait profile of this session: per-agent tokens, repeats, friction, script history',
   },
   {
+    name: 'import',
+    run: 'node',
+    path: 'tools/import/import.mjs',
+    summary: 'a claude.ai project\'s thread, from its fetched messages, as a transcript the other commands read',
+  },
+  {
     name: 'watch',
     run: 'node',
     path: 'tools/watch/watch.mjs',

@@ -27,6 +27,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   hooks/hooks.json                  the session watcher's hooks: SessionEnd and SessionStart call `session-retro watch`
   schema/session-retro.schema.json  the settings file's schema (version 1)
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
+  tools/import/                     a claude.ai project's thread, from its fetched messages, as a transcript the profiler reads (the thread's own machine has none)
   tools/watch/                      the session watcher: notes a finished session worth a retro, shows it at the next start
   tools/ledger/                     the session ledger: one line per profiled session, kept by the watcher; `ledger` reads it per slash command
   tools/savings/                    the fixes a retro applied, and what each has saved since, estimated from the ledger
