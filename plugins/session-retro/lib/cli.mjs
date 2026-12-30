@@ -1,5 +1,5 @@
 /**
- * The dispatcher behind bin/session-retro. `route` decides what an argv asks
+ * The dispatcher behind cli/session-retro. `route` decides what an argv asks
  * for; `main` does it and returns the exit code.
  *
  * Every command is Claude's: the owner starts the plugin's skill, and the skill

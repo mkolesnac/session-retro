@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const PLUGIN_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-export const BIN = join(PLUGIN_ROOT, 'bin', 'session-retro');
+export const BIN = join(PLUGIN_ROOT, 'cli', 'session-retro');
 
 const made = [];
 

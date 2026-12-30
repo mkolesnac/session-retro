@@ -79,7 +79,8 @@ Bash tool runs a command where the shell ignores `set -e`.
 `session-retro` command: `session-retro <command>` runs a command, and
 `session-retro docs path <name>` prints the path of one of the plugin's docs.
 Never write or guess a path into the plugin, and never run a plugin file
-directly.
+directly. One exception: where the shell answers `session-retro: command not found`,
+run `"${CLAUDE_PLUGIN_ROOT}/cli/session-retro" <command>` in its place, in every call.
 
 ---
 

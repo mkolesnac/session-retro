@@ -76,12 +76,12 @@ describe('on disk', () => {
     expect(executablesIn(join(plugin, 'nowhere'))).toEqual([]);
   });
 
-  test('installedDispatchers reads Claude Code plugin files under its configuration folder', () => {
+  test('installedDispatchers adds this plugin\'s own dispatcher, and reads Claude Code plugin files under its configuration folder', () => {
     const { dir } = home();
-    expect(installedDispatchers(join(dir, '.claude'))).toEqual(['plotter']);
+    expect(installedDispatchers(join(dir, '.claude'))).toEqual(['plotter', 'session-retro']);
   });
 
-  test('is empty when the configuration folder holds no plugin files', () => {
-    expect(installedDispatchers(tempDir('sr-nohome-'))).toEqual([]);
+  test('is this plugin\'s own alone when the configuration folder holds no plugin files', () => {
+    expect(installedDispatchers(tempDir('sr-nohome-'))).toEqual(['session-retro']);
   });
 });

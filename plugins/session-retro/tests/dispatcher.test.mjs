@@ -168,7 +168,7 @@ describe('main', () => {
   });
 });
 
-describe('bin/session-retro', () => {
+describe('cli/session-retro', () => {
   test('is executable and finds the plugin root from its own location, through a symlink too', () => {
     const direct = runBin(['help']);
     expect(direct.code).toBe(0);

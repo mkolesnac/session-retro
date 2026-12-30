@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * session-retro — the one executable the plugin puts on the Bash tool's PATH.
+ * session-retro — the one executable the plugin puts on the Bash tool's PATH, through its
+ * SessionStart hook (hooks/hooks.json). It is not in a bin/ folder, which Claude Code would
+ * put there by itself, because claude.ai refuses a plugin that has one.
  *
  * The plugin root is found from this file's own location, symlinks followed
  * (${CLAUDE_PLUGIN_ROOT} is not in the Bash tool's environment, so nothing here
