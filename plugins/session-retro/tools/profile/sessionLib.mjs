@@ -21,6 +21,9 @@
  *     when the agent first touched its folder (`path`, `content`: path, type, content); and a `user` line with `isMeta` — text
  *     Claude Code added: a skill's, which starts "Base directory for this skill: <folder>",
  *     or a slash command's. These are the texts the session was given.
+ *   - `type: 'system'` with `subtype === 'between_turns'` — only in a thread `session-retro
+ *     import` made into a transcript: from `from` to its timestamp no turn ran, and no message
+ *     of the person's ended the wait (a notice did: another thread's message, a pull request's).
  *   - every line carries an ISO `timestamp`.
  */
 
@@ -228,6 +231,8 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
   let ended = false; // whether the last line ended the agent's work: a reply that asked for no tool, or its report handed to its parent (SubagentHandback)
   const quiet = []; // stretches of QUIET_MS or more without a line: { from, to, out, idle }
   let replyText = null; // the text of the last reply, until the user answers it
+  let toPerson = null; // what a project's thread sent the person with a tool, which is all they see of it: { text, card }
+  let betweenTurnsMs = 0;
   const userWaits = []; // each time the session waited on the user, `[from, to]`: before a typed prompt, and while a question was open
   const commands = [];
   const instructionFiles = new Map(); // path → { path, kind, chars }, the last size loaded
@@ -269,6 +274,13 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
     }
 
     if (cwd === null && typeof o.cwd === 'string') cwd = o.cwd;
+    if (o.type === 'system' && o.subtype === 'between_turns' && Number.isFinite(ts)) {
+      const from = Date.parse(o.from);
+      if (from < ts) {
+        userWaits.push([from, ts]);
+        betweenTurnsMs += ts - from;
+      }
+    }
     if (o.type === 'system' && o.subtype === 'compact_boundary') {
       compactions++;
       for (const l of loads) l.until ??= turnLog.length; // the summary took the place of what was loaded
@@ -314,6 +326,7 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
           finalText = block.text.slice(0, FINAL_TEXT_CHARS);
           replyText = block.text;
         }
+        if (block?.type === 'tool_use') toPerson = sentToPerson(block, toPerson);
         if (block?.type === 'tool_use' && turn) turn.tools.push(block.name);
         if (block?.type === 'tool_use' && block.id && !calls.has(block.id)) {
           calls.set(block.id, {
@@ -355,9 +368,10 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
           const words = typedWords(text);
           const prompt = { ts: Number.isFinite(ts) ? ts : null, text: text.slice(0, 2000), ...(words !== text ? { words: words.slice(0, 2000) } : {}), ...(human ? {} : { notice: true }) };
           prompts.push(prompt);
-          const question = human && replyText ? closingQuestion(replyText) : null;
+          const reply = toPerson?.text ?? replyText;
+          const question = !human || !reply ? null : toPerson?.card ? collapse(reply).slice(0, 200) : closingQuestion(reply);
           if (question) prompt.replyTo = question;
-          if (human) replyText = null;
+          if (human) replyText = toPerson = null;
           // A message typed after the first: the calls it led to, up to the next one typed.
           if (human && turnLog.length) followUp = { prompt, before: turnLog.at(-1).context, turns: [] };
           if (human && followUp) followUps.push(followUp);
@@ -449,6 +463,7 @@ export function profileTranscript(lines, { loads: withLoads = false } = {}) {
     hookBlockSamples,
     compactions,
     promptWaitMs,
+    betweenTurnsMs,
     userWaits,
     quiet,
     commands: commands.filter((c) => !c.local),
@@ -492,6 +507,17 @@ export function closingQuestion(text) {
   const last = String(text ?? '').trim().split(/\n\s*\n/).at(-1);
   const found = last.match(/[^.!?\n]*\?(?=[\s"'”’)*_]|$)/g);
   return found ? collapse(found.at(-1).replace(/^[\s"'“‘(*_-]+/, '')).slice(0, 200) || null : null;
+}
+
+/**
+ * What the person last got from a thread of a claude.ai project, where a reply's own text
+ * reaches no one: the message or the question card this call sends, else `before`. A card's
+ * question stands until it is answered, whatever message follows it.
+ */
+function sentToPerson(block, before) {
+  if (/__request_decision$/.test(block.name) && block.input?.question) return { text: String(block.input.question), card: true };
+  if (/__post_message$/.test(block.name) && block.input?.text && !before?.card) return { text: String(block.input.text), card: false };
+  return before;
 }
 
 /** How much of an agent's last text the profile keeps: a report longer than this is compared and searched in its first part. */

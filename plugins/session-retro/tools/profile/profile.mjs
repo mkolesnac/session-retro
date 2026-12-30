@@ -129,6 +129,10 @@
  * written to `<os tmpdir>/session-retro/<session>.json` for drilling in; its path is
  * the report's last line.
  *
+ * A thread of a claude.ai project has no transcript on the machine its commands run on. There the
+ * command fails with the steps to fetch the thread's messages, which `session-retro import`
+ * makes into a transcript this one reads.
+ *
  * Exit codes: 0 done, 1 the profile could not be made (no session id, no transcript, no
  * session before this one, an invalid settings file), 2 used wrongly (an unknown flag, a
  * `--session` that is not an id, `--session` with `--previous`).
@@ -270,9 +274,26 @@ function previousLine(p, auto) {
   return `${head}: no /clear links one to this session, so this is the newest other session of the project, ended ${when(p.at)}; ${first(p.session)}${close.length ? `. Also ended within 15 minutes before it: ${close.join('; ')}` : ''}`;
 }
 
+/**
+ * What to do about a session with no transcript, where it runs in the cloud: a claude.ai
+ * project's thread has none on the machine its commands run on, but its messages can be fetched
+ * and imported (tools/import/import.mjs). Empty anywhere else.
+ */
+function howToFetch(sessionId) {
+  const remote = process.env.CLAUDE_CODE_REMOTE === 'true' && process.env.CLAUDE_CODE_REMOTE_SESSION_ID;
+  if (!remote) return '';
+  const own = sessionId === process.env.CLAUDE_CODE_SESSION_ID;
+  return `
+This session runs in the cloud. The Claude of a claude.ai project's thread runs outside this machine, so its transcript is not here, but its messages can be fetched. Do that now, then profile:
+1. Call mcp__claude-code-remote__list_events (load it with ToolSearch if it is not listed) with session_id ${own ? `"${remote.replace(/^cse_/, 'session_')}" (this thread)` : 'of the thread'}, limit 100 and nothing else. The answer is saved to a file: do not read it.
+2. Run session-retro import <that file>. It names the next call, until it has the whole thread, and then the command that profiles it.
+To profile another thread of the project, use its id: mcp__hearthbot__list_threads lists them, and "cse_" at the start becomes "session_".
+Where that tool does not exist, this session cannot be profiled: say so and stop.`;
+}
+
 function loadSession(sessionId) {
   const session = sessionFiles().find((f) => f.id === sessionId);
-  if (!session) die(`no transcript for session ${sessionId} in ${project.transcriptDirs.length ? project.transcriptDirs.join(', ') : `any folder named ${project.projectSlug} or ${project.projectSlug}-- under the projects folder`}`);
+  if (!session) die(`no transcript for session ${sessionId} in ${project.transcriptDirs.length ? project.transcriptDirs.join(', ') : `any folder named ${project.projectSlug} or ${project.projectSlug}-- under the projects folder`}${howToFetch(sessionId)}`);
 
   const agents = [];
   const main = profileTranscript(readLines(session.path), { loads: true });
@@ -537,7 +558,7 @@ function report({ session, agents }, top, scripts, { run = null, known = null, o
   if (run) say(`run ${run.path} spans ${run.sessions.length} sessions; ${run.loaded.length} earlier one(s) are included as main@<id> (wall time includes the gaps between them)`);
   const time = runTime(agents, stalls);
   say(`wall ${fmtDur(last - first)} · cost ${fmtK(total)} input-eq tokens · main ${pct(main.cost)} · subagents ${subs.length} (${pct(total - main.cost)})`);
-  say(`run time ${fmtDur(time.runMs)}: the wall time without ${fmtDur(time.waitMs)} in which nothing ran and the session waited on the user${stalls.length ? `, and without ${fmtDur(time.stallMs)} in which it stood still (next line)` : ''}; a minute saved is a share of this, as a token saved is a share of the cost`);
+  say(`run time ${fmtDur(time.runMs)}: the wall time without ${fmtDur(time.waitMs)} in which nothing ran and the session waited on the user${main.betweenTurnsMs ? ' or, between its turns, on the next message' : ''}${stalls.length ? `, and without ${fmtDur(time.stallMs)} in which it stood still (next line)` : ''}; a minute saved is a share of this, as a token saved is a share of the cost`);
   if (stalls.length) {
     const longest = [...stalls].sort((a, b) => b[1] - b[0] - (a[1] - a[0]));
     say(`stood still for ${fmtDur(time.stallMs)} in ${stalls.length} stretch${stalls.length === 1 ? '' : 'es'} (${longest.slice(0, 5).map(([from, to]) => `${fmtDur(to - from)} at +${fmtDur(from - first)}`).join(', ')}${stalls.length > 5 ? ', …' : ''}): no agent wrote a line, the run was not waiting on the user, and no tool call accounts for it. A computer that slept, a connection or service that was down, a usage limit, or a permission prompt nobody answered: the transcripts do not say which. It is in no figure of the run time, the chain or the waits below`);

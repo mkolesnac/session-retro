@@ -15,7 +15,8 @@
  *   a worktree elsewhere (`git worktree add ../app-feature`) has a folder named by its own
  *   path, so the folders of every worktree `git worktree list` names, and of every one
  *   the session watcher saw a session in (`worktrees.json` in the user state folder, which keeps
- *   a removed worktree's), are read too;
+ *   a removed worktree's), are read too, and so is `imported/` in the user state folder, the
+ *   threads of a claude.ai project that `session-retro import` made into transcripts;
  * - project state lives under <main tree>/.session-retro/ (none today), user state
  *   under ~/.cache/session-retro/<slug>/; when CLAUDE_CONFIG_DIR names a configuration
  *   folder other than ~/.claude (a second Claude account, say), its sessions are other
@@ -24,7 +25,7 @@
  *   folder's path by the same rule as the project slug.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
@@ -156,6 +157,9 @@ export function userStateDir(slug, env = process.env, home = homedir()) {
   return join(base, 'configs', projectSlug(config), slug);
 }
 
+/** Where `session-retro import` writes the transcripts it makes, under the user state folder. */
+export const importedDir = (stateDir) => join(stateDir, 'imported');
+
 /** The absolute path of every worktree of the repository at `cwd`; empty outside git. */
 export function worktreePaths(cwd = process.cwd()) {
   try {
@@ -179,6 +183,7 @@ export function projectContext(cwd = process.cwd(), env = process.env) {
   const main = mainTree(cwd);
   const slug = projectSlug(main);
   const state = userStateDir(slug, env, env.HOME || homedir());
+  const imported = importedDir(state);
   const others = outsideWorktreeSlugs(main, [...worktreePaths(root), ...knownWorktrees(state)]);
   return {
     projectRoot: root,
@@ -187,6 +192,6 @@ export function projectContext(cwd = process.cwd(), env = process.env) {
     settingsPath: join(main, SETTINGS_FILE),
     stateDir: join(main, STATE_DIR),
     userStateDir: state,
-    transcriptDirs: transcriptDirs(slug, projectsDir(env, cwd), others),
+    transcriptDirs: [...transcriptDirs(slug, projectsDir(env, cwd), others), ...(existsSync(imported) ? [imported] : [])],
   };
 }
