@@ -15,7 +15,7 @@ marketplace. `README.md` says how it is installed and developed.
 plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at install)
   .claude-plugin/plugin.json        name, description, author, license, repository, userConfig (the option `watch`) — no "version": the commit is the version
   package.json, package-lock.json   "type": "module"; no runtime dependencies; vitest only; lockfileVersion 3
-  bin/session-retro                 the dispatcher, the one executable on the Bash PATH
+  cli/session-retro                 the dispatcher, the one executable on the Bash PATH
   lib/cli.mjs                       routing and the built-in commands (help, docs path, config show, setup)
   lib/tools.mjs                     the tool table: one row per `session-retro <tool>`
   lib/projectRoot.mjs               project root, main tree, project slug, transcript folders, state folders
@@ -24,7 +24,7 @@ plugins/session-retro/              the plugin root (${CLAUDE_PLUGIN_ROOT} at in
   lib/plugins.mjs                   the dispatchers of the installed plugins
   lib/transcripts.mjs               the project's transcript files: sessions, subagents, lines
   lib/setup.mjs                     `setup`: detects the settings and what it is unsure of, writes session-retro.json
-  hooks/hooks.json                  the session watcher's hooks: SessionEnd and SessionStart call `session-retro watch`
+  hooks/hooks.json                  the session watcher's hooks: SessionEnd and SessionStart call `session-retro watch`; and the one that puts cli/ on the Bash PATH
   schema/session-retro.schema.json  the settings file's schema (version 1)
   tools/profile/                    the transcript profiler: its CLI, its pure libs, their tests
   tools/import/                     a claude.ai project's thread, from its fetched messages, as a transcript the profiler reads (the thread's own machine has none)
@@ -51,9 +51,14 @@ owns them.
   project's own retro instructions file, and a change made for one project is written
   here in terms that hold for any project.
 - **No `${CLAUDE_PLUGIN_ROOT}` at run time.** It is not in the Bash tool's environment.
-  Only skill text and `hooks/hooks.json`, which Claude Code expands, name it. `bin/session-retro` finds the plugin root from its own
+  Only skill text and `hooks/hooks.json`, which Claude Code expands, name it. `cli/session-retro` finds the plugin root from its own
   location (symlinks followed); a tool started by the dispatcher gets it as
   `SESSION_RETRO_PLUGIN_ROOT`, or finds it from its own file.
+- **No top-level `bin/` in the plugin.** claude.ai refuses a plugin that has one, so nobody
+  could add it to their account, for chats, cloud sessions or project threads. The dispatcher is
+  in `cli/`, and a `SessionStart` hook writes that folder to `$CLAUDE_ENV_FILE`, which puts it
+  on the `PATH` of every Bash call of the session and its subagents. The hook has no matcher:
+  it runs at every kind of start, and whether or not the option `watch` is on.
 - **One name to call.** The skill, the docs and consuming projects call
   `session-retro <command>`, never a path into the plugin. A project reads a plugin doc
   through `session-retro docs path <name>`.
@@ -175,7 +180,7 @@ owns them.
   `npm test`; results go to `evals/results/` (not tracked); `git` does not run in the
   eval sandbox on macOS, so no case relies on committed scripts. Run the suite with
   `evals/run.sh`, which passes `claude plugin eval` the flags every run needs and puts
-  this plugin's `bin/` first on `PATH` (an eval run does not add it); further flags go
+  this plugin's `cli/` first on `PATH`, in place of an installed one; further flags go
   through (`--case <name>`, `--runs <n>`). A case's fixture session is written by
   `evals/fixtures.mjs` and checked for free by `tests/evals.test.mjs`. From the
   repository root:

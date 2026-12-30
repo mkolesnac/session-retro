@@ -2,7 +2,8 @@
  * The dispatchers of the installed Claude Code plugins: the executables in each
  * plugin's `bin/`, which Claude Code puts on the Bash tool's PATH. A Bash call
  * `<dispatcher> <tool>` runs a plugin's committed tool, so the profiler counts it
- * as one, whichever plugin owns the dispatcher.
+ * as one, whichever plugin owns the dispatcher. This plugin's own dispatcher is in cli/,
+ * not in bin/ (claude.ai refuses a plugin with a bin/), so its name is always added.
  *
  * Read from Claude Code's own files under ~/.claude/plugins/ ($CLAUDE_CONFIG_DIR/plugins/
  * when Claude Code's configuration folder is moved):
@@ -16,6 +17,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 import { claudeConfigDir } from './projectRoot.mjs';
+
+/** This plugin's own dispatcher (cli/session-retro). */
+const OWN = 'session-retro';
 
 /**
  * The plugin roots: [{ name, marketplace, root }]. `readMarketplace(installLocation)`
@@ -74,16 +78,16 @@ export function executablesIn(root) {
   }
 }
 
-/** Every installed plugin's dispatcher name; empty when Claude Code's plugin files are absent. */
+/** This plugin's dispatcher and every installed plugin's; only this one's when Claude Code's plugin files are absent. */
 export function installedDispatchers(configDir = claudeConfigDir()) {
   const dir = join(configDir, 'plugins');
   const installed = readJson(join(dir, 'installed_plugins.json'));
-  if (!installed) return [];
+  if (!installed) return [OWN];
   const known = readJson(join(dir, 'known_marketplaces.json')) ?? {};
   const roots = pluginRoots({
     installed,
     known,
     readMarketplace: (location) => readJson(join(location, '.claude-plugin', 'marketplace.json')),
   });
-  return dispatcherNames(roots, executablesIn);
+  return [...new Set([...dispatcherNames(roots, executablesIn), OWN])].sort();
 }

@@ -138,8 +138,10 @@ describe('the skill and the docs match the plugin', () => {
     expect(doc).toMatch(/## Step 1`? to `?## Step 5/);
   });
 
-  test('the skill names no path into the plugin', () => {
-    const skill = read(SKILL);
+  test('the skill names no path into the plugin but the one for a shell without the command', () => {
+    const fallback = '`"${CLAUDE_PLUGIN_ROOT}/cli/session-retro" <command>`';
+    expect(read(SKILL).split(fallback)).toHaveLength(2);
+    const skill = read(SKILL).replace(fallback, '');
     expect(skill).not.toMatch(/CLAUDE_PLUGIN_ROOT|plugins\/session-retro|tools\/profile|lib\/\w+\.mjs|bin\/session-retro|SESSION_RETRO_PLUGIN_ROOT/);
   });
 

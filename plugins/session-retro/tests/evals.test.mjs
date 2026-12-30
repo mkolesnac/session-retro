@@ -148,22 +148,22 @@ describe('the eval cases', () => {
     expect(fire('Stop')).toBe('watching\nchanged checks/sets.md\nchanged CLAUDE.md\n');
   });
 
-  test('run.sh: tests a copy of the plugin with the watcher added to its hooks, its bin/ first on PATH and no installed one, and refuses a second run beside it', () => {
+  test('run.sh: tests a copy of the plugin with the watcher added to its hooks, its cli/ first on PATH and no installed one, and refuses a second run beside it', () => {
     // From a copy, so the test never replaces the copy a paid run is using.
     const plugin = join(tempDir('sr-eval-plugin-'), 'plugin');
     stage(plugin);
     const bin = tempDir('sr-eval-bin-');
     writeFileSync(join(bin, 'claude'), '#!/bin/bash\nprintf "%s\\n" "$PATH" "$@"\ncommand -v session-retro\nexit 3\n', { mode: 0o755 });
-    const PATH = [bin, '/x/plugins/session-retro/bin', '/x/cache/session-retro/session-retro/fb989f51eb33/bin/', process.env.PATH].join(':');
+    const PATH = [bin, '/x/plugins/session-retro/cli', '/x/cache/session-retro/session-retro/fb989f51eb33/bin/', '/x/cache/session-retro/session-retro/0a1b2c3d4e5f/cli', process.env.PATH].join(':');
     const run = () => spawnSync('bash', [join(plugin, 'evals', 'run.sh'), '--case', 'x'], { env: { ...process.env, PATH }, encoding: 'utf8' });
     const first = run();
     expect(first.status, first.stderr).toBe(3);
     const [path, ...args] = first.stdout.trim().split('\n');
     const staged = join(plugin, 'evals', 'results', 'plugin');
-    expect(path.split(':').slice(0, 2)).toEqual([join(staged, 'bin'), bin]);
+    expect(path.split(':').slice(0, 2)).toEqual([join(staged, 'cli'), bin]);
     expect(path).not.toContain('/x/');
     expect(args.slice(0, 3)).toEqual(['plugin', 'eval', staged]);
-    expect(args.slice(-3)).toEqual(['--case', 'x', join(staged, 'bin', 'session-retro')]);
+    expect(args.slice(-3)).toEqual(['--case', 'x', join(staged, 'cli', 'session-retro')]);
     const own = JSON.parse(readFileSync(join(EVALS_DIR, '..', 'hooks', 'hooks.json'), 'utf8')).hooks;
     const { hooks } = JSON.parse(readFileSync(join(staged, 'hooks', 'hooks.json'), 'utf8'));
     expect(hooks.SessionStart[0]).toEqual(own.SessionStart[0]);

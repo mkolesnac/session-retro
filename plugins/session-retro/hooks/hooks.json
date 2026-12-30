@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/session-retro\" watch session-end"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/cli/session-retro\" watch session-end"
           }
         ]
       }
@@ -16,7 +16,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/session-retro\" watch session-start"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/cli/session-retro\" watch session-start"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -z \"$CLAUDE_ENV_FILE\" ] || grep -qsF \"${CLAUDE_PLUGIN_ROOT}/cli:\" \"$CLAUDE_ENV_FILE\" || printf 'export PATH=\"%s:$PATH\"\\n' \"${CLAUDE_PLUGIN_ROOT}/cli\" >> \"$CLAUDE_ENV_FILE\""
           }
         ]
       }

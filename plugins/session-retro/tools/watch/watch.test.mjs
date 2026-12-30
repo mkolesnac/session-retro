@@ -51,14 +51,33 @@ describe('the off switch', () => {
 });
 
 describe('the plugin\'s hooks', () => {
+  const { hooks } = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'hooks', 'hooks.json'), 'utf8'));
+
   test('call the watcher through the dispatcher when a session ends and when one starts afresh', () => {
-    const { hooks } = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'hooks', 'hooks.json'), 'utf8'));
-    const command = (event) => hooks[event].flatMap((m) => m.hooks.map((h) => h.command));
-    expect(command('SessionEnd')).toEqual(['"${CLAUDE_PLUGIN_ROOT}/bin/session-retro" watch session-end']);
-    expect(command('SessionStart')).toEqual(['"${CLAUDE_PLUGIN_ROOT}/bin/session-retro" watch session-start']);
+    const command = (groups) => groups.flatMap((m) => m.hooks.map((h) => h.command));
+    expect(command(hooks.SessionEnd)).toEqual(['"${CLAUDE_PLUGIN_ROOT}/cli/session-retro" watch session-end']);
+    expect(command([hooks.SessionStart[0]])).toEqual(['"${CLAUDE_PLUGIN_ROOT}/cli/session-retro" watch session-start']);
     // a resumed or compacted session already saw its notes when it started
     expect(hooks.SessionStart[0].matcher).toBe('startup|clear');
     expect(Object.keys(hooks).sort()).toEqual(['SessionEnd', 'SessionStart']);
+  });
+
+  test('put the dispatcher on the PATH at every kind of start, and the plugin has no bin/, which claude.ai refuses', () => {
+    expect(existsSync(join(PLUGIN_ROOT, 'bin'))).toBe(false);
+    const [, path] = hooks.SessionStart;
+    expect(path.matcher).toBeUndefined();
+    const envFile = join(tempDir('sr env-'), 'hook.sh');
+    writeFileSync(envFile, 'export KEPT=1\n');
+    const start = (env) => spawnSync('sh', ['-c', path.hooks[0].command], { env: { PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: PLUGIN_ROOT, ...env }, encoding: 'utf8' });
+    expect(start({ CLAUDE_ENV_FILE: envFile })).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    // resumed or compacted: the same file again, which gets no second line
+    expect(start({ CLAUDE_ENV_FILE: envFile })).toMatchObject({ status: 0, stdout: '', stderr: '' });
+    expect(readFileSync(envFile, 'utf8').match(/export PATH/g)).toHaveLength(1);
+    const found = spawnSync('bash', ['-c', `. "${envFile}"; echo "$KEPT"; command -v session-retro; command -v ls`], { env: { PATH: '/usr/bin:/bin' }, encoding: 'utf8' });
+    expect(found.stdout.split('\n').slice(0, 2)).toEqual(['1', join(PLUGIN_ROOT, 'cli', 'session-retro')]);
+    expect(found.stdout).toMatch(/\/ls\n$/);
+    // a Claude Code that gives no such file: nothing to do, and nothing said
+    expect(start({})).toMatchObject({ status: 0, stdout: '', stderr: '' });
   });
 });
 
